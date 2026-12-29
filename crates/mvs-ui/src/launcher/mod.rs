@@ -543,6 +543,7 @@ pub enum Action {
     /// (the port's own) The Mods page opened: the app looks at the folder at once.
     ModsOpened,
     InstallArchive(bool),
+    ReplaceCosmetic(bool),
     #[cfg(feature = "custom-fighters")]
     Fighters(FighterAction),
     Stages(LibraryAction),
@@ -1289,6 +1290,26 @@ mod navigation_tests {
         m.mods.applied = Applied::Failed("test".into());
         assert_eq!(click(&m, 1000., 560.), [Action::PlayWithoutMods]);
         assert_eq!(click(&m, 440., 618.), [Action::ModdingGuide]);
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    #[test]
+    fn cosmetic_replacement_handles_one_answer_per_frame() {
+        use super::{Action, FighterName, FighterSwap};
+        let Some((gpu, target, mut ui)) = launcher() else { return };
+        let mut m = Model { screen: Screen::Home, ..Model::default() };
+        ui.open_mods(true);
+        ui.frame(&gpu, &target, &m, Pointer::default(), &[], &[], 0.).unwrap();
+        let name = |n| FighterName { name: super::words::cosmetic_copy("Voice.pak", n), ..Default::default() };
+        m.mods.replace = Some(FighterSwap { old: name(5000000), new: name(6500000) });
+        let mut click = |x, keys: &[&str]| {
+            let p = Pointer { at: Some([x, 269.]), click: true, ..Pointer::default() };
+            ui.frame(&gpu, &target, &m, p, keys, &[], 1.).unwrap()
+        };
+        assert!(click(400., &[]).is_empty());
+        assert_eq!(click(400., &["Escape"]), [Action::ReplaceCosmetic(false)]);
+        assert_eq!(click(400., &[]), [Action::ReplaceCosmetic(true)]);
+        assert_eq!(click(495., &[]), [Action::ReplaceCosmetic(false)]);
     }
 
     #[cfg(feature = "custom-fighters")]

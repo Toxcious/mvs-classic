@@ -155,6 +155,21 @@ fn object_or_pak_path(paths: &BuildPaths, file: &str, base_len: usize) -> String
         .unwrap_or_else(|| file[..base_len].to_string())
 }
 
+pub(super) fn pak_info(path: &Path) -> ModInfo {
+    let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    match hash_file(path) {
+        Ok((bytes, hash)) => ModInfo { file, bytes, hash, ..Default::default() },
+        Err(e) => ModInfo {
+            // An empty hash marks a read failure. Keep the listed size so the launcher
+            // can still show the refusal beside this file.
+            bytes: path.metadata().map_or(0, |m| m.len()),
+            refused: Some(format!("{}: {e}", display_name(&file))),
+            file,
+            ..Default::default()
+        },
+    }
+}
+
 /// Opens each mod (refusing one that does not read, or one for the 2024 game), sorts its files (gameplay or not, by
 /// the classes of its headers), and opens the beta's paks with every mod that reads over them, gameplay packages left
 /// out, and the overlay of the look fields of the SkinData and CharacterData they give. `catalog`: the beta's, for
@@ -170,16 +185,8 @@ pub fn open(beta: &Arc<PakSet>, paths: &Arc<BuildPaths>, catalog: &Catalog, mods
     let mut files: Vec<Vec<ModFile>> = Vec::with_capacity(mods.len());
     let mut good: Vec<usize> = Vec::new();
     for (i, m) in mods.iter().enumerate() {
-        let file = m.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let mut info = ModInfo { file, ..Default::default() };
+        let mut info = pak_info(m);
         let mut groups = Vec::new();
-        match hash_file(m) {
-            Ok((bytes, hash)) => {
-                info.bytes = bytes;
-                info.hash = hash;
-            }
-            Err(e) => info.refused = Some(format!("{}: {e}", display_name(&info.file))),
-        }
         if info.refused.is_none() && is_relaunch(m) {
             info.refused = Some("a mod for the 2024 game (its .utoc / .ucas beside it), not for the beta".into());
         }

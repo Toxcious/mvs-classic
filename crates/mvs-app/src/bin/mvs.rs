@@ -752,6 +752,28 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
     Ok(a)
 }
 
+/// Only the owner may open or update this profile. A link can race the
+/// launcher between its last check and the child's first instruction.
+fn player_instance(
+    data: &std::path::Path,
+    open: Option<&mvs_ui::menu::online::OnlineCmd>,
+) -> mvs_app::Result<Option<mvs_app::online::link::Instance>> {
+    use mvs_app::online::link;
+    use mvs_net::service::api::SessionTarget;
+    use mvs_ui::menu::online::OnlineCmd;
+    if let Some(instance) = link::hold_instance(data) {
+        return Ok(Some(instance));
+    }
+    if link::running_game(data).is_none() {
+        return Err(mvs_app::Error::Platform(format!("Could not lock {}", data.display())));
+    }
+    if let Some(OnlineCmd::Open(SessionTarget::Join(code))) = open {
+        let code = link::plain_code(code).map_err(mvs_app::Error::Match)?;
+        link::hand_over(data, code).map_err(|e| mvs_app::Error::Platform(e.to_string()))?;
+    }
+    Ok(None)
+}
+
 fn run(a: Args) -> mvs_app::Result<()> {
     crash::install(&a.shell.data, crash::Program::Game);
     if let Some(t) = a.crash_test {
@@ -761,7 +783,15 @@ fn run(a: Args) -> mvs_app::Result<()> {
     // join links from its first moment (a link's launcher looks for it while the window opens)
     let player_run = a.online_config.is_none() && a.play && !a.run.script.active() && a.queue_fake.is_none();
     // (held to the run's end)
-    let instance = if player_run { mvs_app::online::link::hold_instance(&a.shell.data) } else { None };
+    let instance = if player_run {
+        let Some(owner) = player_instance(&a.shell.data, a.online_open.as_ref())? else { return Ok(()) };
+        Some(owner)
+    } else {
+        None
+    };
+    if a.layout.is_none() {
+        mvs_app::launcher::activate(&a.shell.data).map_err(mvs_app::Error::Match)?;
+    }
     let archive = mvs_app::mod_cache::Session::start(&a.shell.data);
     if a.refresh_cosmetics
         && instance.is_some()
@@ -1025,10 +1055,6 @@ fn main() -> ExitCode {
         } else {
             mvs_settings::data_dir(None)
         };
-        if let Err(e) = mvs_app::launcher::activate(&data) {
-            eprintln!("mvs: {e}");
-            return ExitCode::FAILURE;
-        }
         return ExitCode::from(mvs_app::map_pictures::maker_main(args, &data));
     }
     // The updater's jobs, with no window (mvs_app::update).
@@ -1082,12 +1108,6 @@ fn main() -> ExitCode {
     if a.play && a.shell.store.is_none() {
         return to_launcher(&a);
     }
-    if a.layout.is_none()
-        && let Err(e) = mvs_app::launcher::activate(&a.shell.data)
-    {
-        eprintln!("mvs: {e}");
-        return ExitCode::FAILURE;
-    }
     mvs_audio::out::wasapi::set_muted(a.muted);
     mvs_app::platform::set_background(a.background);
     let data = a.shell.data.clone();
@@ -1118,6 +1138,19 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_second_game_delivers_its_invitation_then_stops_before_loading() {
+        use mvs_app::online::link;
+        let dir = std::env::temp_dir().join(format!("mvs-join-race-{}", std::process::id()));
+        let owner = super::player_instance(&dir, None).unwrap().unwrap();
+        let join = super::online_open_of("join:ABCD").unwrap();
+        assert!(super::player_instance(&dir, Some(&join)).unwrap().is_none());
+        assert!(super::player_instance(&dir, None).unwrap().is_none());
+        assert_eq!(link::take_link(&dir).as_deref(), Some("ABCD"));
+        drop(owner);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn only_a_player_start_may_refresh_cosmetics() {
         let parse = |extra: &[&str]| {

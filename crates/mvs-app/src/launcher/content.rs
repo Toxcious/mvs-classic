@@ -143,10 +143,24 @@ pub fn activate(data: &Path) -> Result<(), String> {
         eprintln!("{why}");
     }
     let profile = Profile::read(data).unwrap_or_default();
-    let catalog = package::scan_indexed(
+    activate_stages(data, &profile, &[])?;
+    rules::activate(rules::scan_for_play(&data.join("mods"), |entry| {
+        !profile.rules_off && profile.checked(&Item::rule(entry))
+    }))
+}
+
+/// A picture job uses no rules and needs assets only for the maps in its batch.
+/// Read all stage headers so a duplicate ID still excludes both copies.
+pub(crate) fn activate_pictures(data: &Path, maps: &[String]) -> Result<(), String> {
+    activate_stages(data, &Profile::read(data).unwrap_or_default(), maps)
+}
+
+fn stage_catalog(data: &Path, profile: &Profile, maps: &[String]) -> package::Catalog {
+    package::scan_indexed(
         &data.join("mods"),
         |id, path| {
             !profile.stages_off
+                && (maps.is_empty() || maps.iter().any(|map| map.strip_prefix(package::MAP_PREFIX) == Some(id)))
                 && profile.copies.get(&format!("stage:{id}")).is_some_and(|c| c.on && c.path == real_path(path))
         },
         |stage| {
@@ -155,14 +169,15 @@ pub fn activate(data: &Path) -> Result<(), String> {
         },
         |stage| profile.materials(stage),
         false,
-    );
+    )
+}
+
+fn activate_stages(data: &Path, profile: &Profile, maps: &[String]) -> Result<(), String> {
+    let catalog = stage_catalog(data, profile, maps);
     for (path, reason) in &catalog.errors {
         eprintln!("{}: {reason}", path.display());
     }
-    package::activate_catalog(catalog)?;
-    rules::activate(rules::scan_for_play(&data.join("mods"), |entry| {
-        !profile.rules_off && profile.checked(&Item::rule(entry))
-    }))
+    package::activate_catalog(catalog)
 }
 
 #[derive(Clone, Debug)]
@@ -287,11 +302,13 @@ impl From<fs::Metadata> for Stamp {
 
 type Files = BTreeMap<PathBuf, Stamp>;
 
-/// Revalidating large scenes is expensive. Check file names, lengths and write times off the window
-/// thread. Always do a full check for an action and on game startup, including the contents of assets.
+const STAMP_LIMIT: usize = 65536;
+
+/// Check file names, lengths and write times off the window thread. These hints
+/// only cache menu rows. Approval and game startup still check the actual bytes.
 fn stamps(data: &Path) -> Files {
     fn add(files: &mut Files, path: PathBuf, depth: u8) {
-        if depth > 14 || files.len() >= 65536 {
+        if depth > 14 || files.len() >= STAMP_LIMIT {
             return;
         }
         let Ok(m) = path.symlink_metadata() else { return };
@@ -336,6 +353,41 @@ fn is_zip(p: &Path) -> bool {
     p.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip"))
 }
 
+struct Snapshot {
+    files: Files,
+    stages: BTreeMap<String, Item>,
+}
+
+impl Snapshot {
+    fn new(files: Files, items: &[Item]) -> Self {
+        let stages = items
+            .iter()
+            .filter(|i| i.tab() == ModTab::Stages && !i.included)
+            .map(|i| (i.id.clone(), i.clone()))
+            .collect();
+        Self { files, stages }
+    }
+
+    fn unchanged(&self, files: &Files, id: &str, path: &Path) -> Option<&Item> {
+        let item = self.stages.get(id)?;
+        if self.files.len() >= STAMP_LIMIT
+            || files.len() >= STAMP_LIMIT
+            || !files.contains_key(path)
+            || item.path != real_path(path)
+        {
+            return None;
+        }
+        let old = self.files.range(path.to_owned()..).take_while(|(p, _)| p.starts_with(path));
+        let mut current = files.range(path.to_owned()..).take_while(|(p, _)| p.starts_with(path));
+        for (p, s) in old {
+            if s.changed.is_none() || current.next() != Some((p, s)) {
+                return None;
+            }
+        }
+        current.next().is_none().then_some(item)
+    }
+}
+
 #[derive(Default)]
 struct Inventory {
     items: Vec<Item>,
@@ -345,12 +397,22 @@ struct Inventory {
 }
 
 impl Inventory {
-    fn scan(data: &Path, p: &Profile, files: &Files) -> Self {
+    fn scan(data: &Path, p: &Profile, files: &Files, previous: Option<&Snapshot>, recheck: Option<&str>) -> Self {
         let root = data.join("mods");
         let mut items = Vec::new();
+        let mut reused = Vec::new();
         let catalog = package::scan_indexed(
             &root,
-            |_, _| true,
+            |id, path| {
+                if recheck != Some(id)
+                    && let Some(item) = previous.and_then(|last| last.unchanged(files, id, path))
+                {
+                    reused.push(item.clone());
+                    false
+                } else {
+                    true
+                }
+            },
             |stage| {
                 items.push(Item::stage(stage));
                 false
@@ -358,15 +420,12 @@ impl Inventory {
             |stage| p.materials(stage),
             true,
         );
+        items.extend(reused);
+        items.sort_by(|a, b| b.included.cmp(&a.included).then_with(|| a.id.cmp(&b.id)));
         items.extend(rules::scan(&root).entries.iter().map(Item::rule));
-        let mut claims = BTreeMap::new();
-        for item in &items {
-            *claims.entry((item.kind == "stage", &item.id)).or_insert(0usize) += 1;
-        }
-        let mut stages = LibraryView { on: !p.stages_off, ..Default::default() };
-        let mut rules = LibraryView { on: !p.rules_off, ..Default::default() };
+        let mut inventory = Self { items, ..Default::default() };
         for (path, problem) in catalog.errors {
-            stages.rows.push(LibraryRow {
+            inventory.stages.rows.push(LibraryRow {
                 id: format!("!{}", path.display()),
                 name: super::mods::file_name(&path),
                 problem,
@@ -374,8 +433,20 @@ impl Inventory {
             });
         }
 
-        for item in &items {
-            let view = if item.tab() == ModTab::Stages { &mut stages } else { &mut rules };
+        inventory
+    }
+
+    /// Build the rows once, after any changes to the switches have been saved.
+    fn rows(&mut self, data: &Path, p: &Profile, files: &Files) {
+        let root = data.join("mods");
+        let mut claims = BTreeMap::new();
+        for item in &self.items {
+            *claims.entry((item.kind == "stage", &item.id)).or_insert(0usize) += 1;
+        }
+        self.stages.on = !p.stages_off;
+        self.rules.on = !p.rules_off;
+        for item in &self.items {
+            let view = if item.tab() == ModTab::Stages { &mut self.stages } else { &mut self.rules };
             let mut row = item.row(p);
             if item.scripted {
                 row.detail.push_str("  ·  ");
@@ -391,13 +462,12 @@ impl Inventory {
             }
             view.rows.push(row);
         }
-        let offer = files
+        self.offer = files
             .iter()
             .find(|(path, stamp)| {
                 path.parent() == Some(root.as_path()) && is_zip(path) && p.archives.get(*path) != Some(*stamp)
             })
             .map(|(path, stamp)| (path.clone(), *stamp));
-        Self { items, stages, rules, offer }
     }
 
     fn get(&self, tab: ModTab, id: &str) -> Result<Option<&Item>, String> {
@@ -521,25 +591,31 @@ fn perform(
 }
 
 struct Update {
-    files: Files,
+    snapshot: Snapshot,
     inventory: Inventory,
     response: Response,
 }
 
-fn work(data: &Path, tab: ModTab, action: Request, previous: Option<Arc<Files>>) -> Result<Option<Update>, String> {
+fn work(data: &Path, tab: ModTab, action: Request, previous: Option<Arc<Snapshot>>) -> Result<Option<Update>, String> {
     let watching = matches!(action, Request::Scan);
     let recovery = if previous.is_none() {
         managed::recover(data).err().map(|message| Note::new(message, Tone::Warn))
     } else {
         None
     };
-    let files = stamps(data);
-    if watching && previous.as_deref() == Some(&files) {
+    let mut files = stamps(data);
+    if watching && previous.as_ref().is_some_and(|last| last.files == files) {
         return Ok(None);
     }
     let (mut profile, reset) = Profile::recover(data)?;
     let recovered = reset.or(recovery);
-    let mut inventory = Inventory::scan(data, &profile, &files);
+    let recheck = match &action {
+        Request::Toggle(item) => Some(item.id.as_str()),
+        Request::Replace(pair) => Some(pair.old.id.as_str()),
+        _ => None,
+    }
+    .filter(|_| tab == ModTab::Stages);
+    let mut inventory = Inventory::scan(data, &profile, &files, previous.as_deref(), recheck);
     let mut response = Response { note: recovered, ..Default::default() };
     if !watching {
         fs::create_dir_all(data).map_err(io)?;
@@ -553,17 +629,28 @@ fn work(data: &Path, tab: ModTab, action: Request, previous: Option<Arc<Files>>)
         if stamps(data) != files {
             return Err(w::CHANGED.into());
         }
+        let publish = matches!(action, Request::Drop(_) | Request::Replace(_));
         response = perform(data, &mut profile, &inventory, tab, action)?;
         if response.pending.is_none() {
             profile.save(data)?;
-            inventory = Inventory::scan(data, &profile, &files);
+            if publish {
+                let snapshot = Snapshot::new(files, &inventory.items);
+                files = stamps(data);
+                inventory = Inventory::scan(data, &profile, &files, Some(&snapshot), None);
+            } else {
+                let profile_path = data.join("content.json");
+                if let Ok(meta) = profile_path.symlink_metadata() {
+                    files.insert(profile_path, meta.into());
+                }
+            }
         }
     }
-    let current = stamps(data);
-    if watching && current != files && response.note.is_none() {
+    if watching && stamps(data) != files && response.note.is_none() {
         return Ok(None);
     }
-    Ok(Some(Update { files: current, inventory, response }))
+    inventory.rows(data, &profile, &files);
+    let snapshot = Snapshot::new(files, &inventory.items);
+    Ok(Some(Update { snapshot, inventory, response }))
 }
 
 type Worker = Receiver<Result<Option<Update>, String>>;
@@ -572,7 +659,7 @@ type Worker = Receiver<Result<Option<Update>, String>>;
 #[derive(Default)]
 pub(super) struct Content {
     inventory: Inventory,
-    files: Option<Arc<Files>>,
+    snapshot: Option<Arc<Snapshot>>,
     worker: Option<(ModTab, Worker)>,
     writing: bool,
     pending: Option<Replace>,
@@ -627,7 +714,7 @@ impl Content {
     }
 
     pub fn refresh(&mut self) {
-        self.files = None;
+        self.snapshot = None;
         self.last_scan = None;
     }
 
@@ -645,7 +732,7 @@ impl Content {
             self.last_scan = Some(Instant::now());
             match result {
                 Ok(Some(mut update)) => {
-                    self.files = Some(Arc::new(update.files));
+                    self.snapshot = Some(Arc::new(update.snapshot));
                     let response = update.response;
                     self.pending = response.pending;
                     install = response.install;
@@ -670,7 +757,7 @@ impl Content {
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    self.files = None;
+                    self.snapshot = None;
                     let note = Note::new(error, Tone::Bad);
                     if tab == ModTab::Cosmetics {
                         self.inventory.stages.notes = vec![note.clone()];
@@ -693,11 +780,11 @@ impl Content {
                     .then_some((ModTab::Cosmetics, Request::Scan))
             });
             if let Some((tab, action)) = next {
-                if !matches!(action, Request::Scan) || self.files.is_none() {
+                if !matches!(action, Request::Scan) || self.snapshot.is_none() {
                     self.inventory.stages.checking = true;
                     self.inventory.rules.checking = true;
                 }
-                let previous = self.files.clone();
+                let previous = self.snapshot.clone();
                 let (tx, rx) = mpsc::channel();
                 let data = data.to_owned();
                 self.worker = Some((tab, rx));
@@ -739,6 +826,47 @@ mod tests {
 
     fn change(data: &Path, tab: ModTab, action: Request) -> Update {
         work(data, tab, action, None).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_picture_batch_checks_only_its_stages_but_rejects_duplicate_ids() {
+        let data = temp("picture-batch");
+        let mut profile = Profile::default();
+        for id in ["first", "second"] {
+            let folder = data.join("mods").join(id);
+            package::landing(&folder, id, id).unwrap();
+            let item = Item::load(&folder, Stages).unwrap();
+            profile.remember(&item, true, false);
+        }
+        let maps = ["map_stage_first".to_owned()];
+        let catalog = stage_catalog(&data, &profile, &maps);
+        assert!(catalog.stages.iter().any(|s| s.id == "first"));
+        assert!(catalog.disabled.iter().any(|s| s == "map_stage_second"));
+        assert!(stage_catalog(&data, &profile, &[]).stages.iter().any(|s| s.id == "second"));
+        package::landing(&data.join("mods/other"), "first", "Duplicate").unwrap();
+        let catalog = stage_catalog(&data, &profile, &maps);
+        assert!(catalog.invalid.contains(&maps[0]));
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn an_unrelated_switch_reuses_the_row_but_approval_rechecks_the_bytes() {
+        let data = temp("row-cache");
+        let folder = data.join("mods/stage");
+        package::landing(&folder, "landing", "Landing").unwrap();
+        let first = change(&data, Stages, Request::Scan);
+        let stage = first.inventory.get(Stages, "landing").unwrap().unwrap().clone();
+        // Simulate an edit that the folder watcher cannot see.
+        let header = folder.join("stage.toml");
+        let text = fs::read_to_string(&header).unwrap();
+        assert!(text.contains("Landing"));
+        fs::write(&header, text.replace("Landing", "Another")).unwrap();
+        let snapshot = Snapshot { files: stamps(&data), ..first.snapshot };
+        let next = work(&data, Rules, Request::Master, Some(Arc::new(snapshot))).unwrap().unwrap();
+        assert_eq!(next.inventory.get(Stages, "landing").unwrap().unwrap().name, "Landing");
+        assert!(work(&data, Stages, Request::Toggle(stage), Some(Arc::new(next.snapshot))).is_err());
+        assert!(Profile::read(&data).unwrap().copies.is_empty());
+        fs::remove_dir_all(data).unwrap();
     }
 
     #[test]

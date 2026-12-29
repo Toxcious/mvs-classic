@@ -163,11 +163,35 @@ impl Drop for Instance {
     }
 }
 
+/// Only the game holds an exclusive lock. A shared lock that succeeds
+/// after a failed exclusive claim means a probe held the file briefly.
+#[cfg(not(windows))]
+fn try_game_lock(file: &std::fs::File) -> Result<bool, std::fs::TryLockError> {
+    match file.try_lock() {
+        Ok(()) => Ok(true),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            file.try_lock_shared()?;
+            file.unlock().map_err(std::fs::TryLockError::Error)?;
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 #[cfg(not(windows))]
 fn claim_instance(data: &Path) -> Option<Instance> {
     let file = data.join(LOCK_FILE);
     let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&file);
-    let lock = match lock.map_err(std::fs::TryLockError::Error).and_then(|f| f.try_lock().map(|()| f)) {
+    let lock = lock.map_err(std::fs::TryLockError::Error).and_then(|f| {
+        for _ in 0..5 {
+            if try_game_lock(&f)? {
+                return Ok(f);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        f.try_lock().map(|()| f)
+    });
+    let lock = match lock {
         Ok(f) => f,
         Err(std::fs::TryLockError::WouldBlock) => {
             eprintln!("mvs: another game holds this data folder: join links go to it");
@@ -183,14 +207,12 @@ fn claim_instance(data: &Path) -> Option<Instance> {
 
 /// The game holding the data folder's instance: Some(its process id, when its pid file reads), None when no game
 /// holds it.
-// Deviation: the lock is tested by taking it on a file opened anew (flock locks per open file, so this process's
-// own instance refuses it too) and letting it go at once: a game starting in that moment finds it held and does not
-// take the instance, where opening the named mutex takes nothing.
+// Shared probes never mistake each other for an exclusive game owner.
 #[cfg(not(windows))]
 pub fn running_game(data: &Path) -> Option<Option<u32>> {
     // (no lock file: no game ever held the folder)
     let file = std::fs::File::open(data.join(LOCK_FILE)).ok()?;
-    match file.try_lock() {
+    match file.try_lock_shared() {
         Err(std::fs::TryLockError::WouldBlock) => {
             Some(std::fs::read_to_string(data.join(GAME_PID_FILE)).ok().and_then(|t| t.trim().parse().ok()))
         }
@@ -334,6 +356,24 @@ mod tests {
         assert_eq!(running_game(&dir), None);
         assert!(!dir.join(GAME_PID_FILE).exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_launcher_probe_is_distinct_from_a_game_owner() {
+        let dir = std::env::temp_dir().join(format!("mvs-probe-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(LOCK_FILE);
+        let claim = std::fs::File::options().read(true).write(true).create_new(true).open(&path).unwrap();
+        let probe = std::fs::File::open(&path).unwrap();
+        probe.try_lock_shared().unwrap();
+        assert_eq!(running_game(&dir), None);
+        assert!(!try_game_lock(&claim).unwrap());
+        drop(probe);
+        assert!(try_game_lock(&claim).unwrap());
+        assert_eq!(running_game(&dir), Some(None));
+        drop(claim);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(not(windows))]

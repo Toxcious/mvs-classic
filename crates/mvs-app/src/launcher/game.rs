@@ -112,14 +112,22 @@ pub struct Game {
 
 impl Game {
     /// Play, optionally joining a lobby. A failed spawn leaves the invitation for the next Play.
-    pub(super) fn start(args: &GameArgs, store: &Path, join: &mut Option<String>) -> std::io::Result<Game> {
-        args.start_with(store, join, |line| Game::spawn(args, line))
+    pub(super) fn start(
+        args: &GameArgs,
+        store: &Path,
+        join: &mut Option<String>,
+        base_only: bool,
+    ) -> std::io::Result<Game> {
+        args.start_with(store, join, |line| Game::spawn(args, line, base_only))
     }
 
-    fn spawn(args: &GameArgs, line: Vec<OsString>) -> std::io::Result<Game> {
+    fn spawn(args: &GameArgs, line: Vec<OsString>, base_only: bool) -> std::io::Result<Game> {
         let dir = args.exe.parent().map(Path::to_path_buf).unwrap_or_default();
         let mut cmd = Command::new(&args.exe);
         cmd.args(line).current_dir(dir);
+        if base_only {
+            cmd.env(crate::import::cosmetics::BASE_ONLY, "1");
+        }
         // (no log made, a full disk or a read-only folder: the game starts all the same, its lines where they went
         // before)
         let data = args.data_folder();

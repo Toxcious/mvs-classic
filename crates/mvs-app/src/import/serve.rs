@@ -438,6 +438,25 @@ fn state(req: &ImportRequest) -> Result<ImportState, Say> {
 /// The mods op: the layer of `req.mods` built over the store's beta, its report's problems logged.
 fn apply(req: &ImportRequest, out: &Out, cancel: &Arc<AtomicBool>) -> Result<(), Say> {
     let t0 = Instant::now();
+    let root = req.store.clone().unwrap_or_else(|| store_dir(&req.data_root));
+    let check_selection = || {
+        if let Some(data) = &req.mod_data
+            && super::cosmetics::selected(data).map_err(error)? != req.mods
+        {
+            return Err(error(mvs_ui::launcher::words::MODS_CHANGED));
+        }
+        Ok(())
+    };
+    out.log(LogLevel::Info, Say::Importing { store: root.clone() });
+    // Verifying an existing layer needs only its store and the selected files. In particular,
+    // a launcher using --store may have no import setup or beta files on this machine.
+    check_selection()?;
+    if req.mod_data.is_some() && mvs_import::mods::refresh_hints(&root, &req.mods).map_err(error)? {
+        check_selection()?;
+        out.log(LogLevel::Info, Say::ImportDone { secs: t0.elapsed().as_secs_f64() });
+        out.send(&ImportEvent::Done { kinds: Vec::new() });
+        return Ok(());
+    }
     let build = setup::build_list().map_err(error)?;
     let paks = match &req.store {
         // (a given store was imported without this data root's setup: the beta setup.json names when it holds,
@@ -462,7 +481,6 @@ fn apply(req: &ImportRequest, out: &Out, cancel: &Arc<AtomicBool>) -> Result<(),
     let files: Vec<PathBuf> = build.paks.iter().map(|p| paks.join(&p.name)).collect();
     let set = Arc::new(PakSet::open(&files, &key).map_err(error)?);
     let free = free_memory().min(super::job::own_memory_cap().unwrap_or(u64::MAX));
-    let root = req.store.clone().unwrap_or_else(|| store_dir(&req.data_root));
     let opts = ImportOptions {
         store: root.clone(),
         threads: (req.threads > 0).then_some(req.threads),
@@ -483,12 +501,7 @@ fn apply(req: &ImportRequest, out: &Out, cancel: &Arc<AtomicBool>) -> Result<(),
             });
         }
     };
-    out.log(LogLevel::Info, Say::Importing { store: root });
-    if let Some(data) = &req.mod_data
-        && super::cosmetics::selected(data).map_err(error)? != req.mods
-    {
-        return Err(error(mvs_ui::launcher::words::MODS_CHANGED));
-    }
+    check_selection()?;
     let report = mvs_import::mods::apply_mods(&set, &req.mods, &opts, &progress).map_err(|e| match e {
         ImportError::Cancelled => Say::Cancelled,
         e => error(e),

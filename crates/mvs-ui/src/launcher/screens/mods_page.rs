@@ -163,7 +163,18 @@ pub(super) fn window(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Ve
     let rise = st.sweep.as_mut().map_or(0., |s| s.section_offset(c.t, 0));
     let mark = c.p.mark();
     body(c, pane, &mut scroll, |c, top| {
-        let mut start = notes(c, &v.notes, x, wd, top + rise);
+        let mut start = top + rise;
+        if let Some(swap) = &v.replace {
+            let (next, answer) = prompt(c, &st.mod_cursor, swap, ModTab::Cosmetics, [x, start, wd]);
+            // Escape may already have rejected this copy in the same frame.
+            if let Some(accept) = answer
+                && !out.iter().any(|a| matches!(a, Action::ReplaceCosmetic(_)))
+            {
+                out.push(Action::ReplaceCosmetic(accept));
+            }
+            start = next;
+        }
+        start = notes(c, &v.notes, x, wd, start);
         if let Applied::Failed(why) = &v.applied {
             start += super::notice(c, x, start, wd, &w::mods_failed(why), Tone::Bad) + 12.;
         }
@@ -224,7 +235,8 @@ fn list(
         px >= pane[0] - 40.0 && px < pane[0] + pane[2] + 40.0 && py >= pane[1] - 200.0 && py < pane[1] + pane[3] + 200.0
     });
     // The drag: its landing place while held, its move when let go.
-    if !v.use_mods || st.drag.as_ref().is_some_and(|d| d.from >= n || v.rows[d.from].file != d.file) {
+    let active = v.use_mods && v.replace.is_none();
+    if !active || st.drag.as_ref().is_some_and(|d| d.from >= n || v.rows[d.from].file != d.file) {
         st.drag = None;
     }
     let mut landing = None;
@@ -251,13 +263,13 @@ fn list(
             st.drag = None;
         }
     }
-    let pressed = v.use_mods && c.pressed && in_pane;
+    let pressed = active && c.pressed && in_pane;
     let held = st.drag.clone();
     for (k, row) in v.rows.iter().enumerate() {
         let h = row_height(row);
         let top = tops[k];
         st.mod_cursor.mark(c, k, x, top, h);
-        if v.use_mods && st.mod_cursor.toggled(k) {
+        if active && st.mod_cursor.toggled(k) {
             out.push(Action::ToggleMod(row.file.clone()));
         }
         if top + h < pane[1] || top > pane[1] + pane[3] {
@@ -269,7 +281,7 @@ fn list(
             c.framed([x, top, wd, h], Fill::Solid(rgba(255, 255, 255, 0.015)), 1.0, LINE, 12.0);
             continue;
         }
-        let control = row_controls(c, row, [x, top, wd], false, v.use_mods, out);
+        let control = row_controls(c, row, [x, top, wd], false, active, out);
         if pressed && c.hover([x, top, wd, h]) && !c.hover(control) {
             st.drag = Some(Drag { file: row.file.clone(), from: k, y0: at.map_or(0.0, |p| p[1]), moved: false });
         }
@@ -428,7 +440,7 @@ fn footer(c: &mut Canvas, m: &Model, st: &PageState, area: [f32; 3], out: &mut V
             };
             (v.rows.len(), v.checking || v.replace.is_some(), action)
         }
-        _ => (m.mods.rows.len(), false, Action::ToggleUseMods),
+        _ => (m.mods.rows.len(), m.mods.replace.is_some(), Action::ToggleUseMods),
     };
     let mut top = y - 14.;
     if rows > 0 && active && cursor.at.is_some() {
@@ -482,7 +494,7 @@ fn awaiting_replacement(m: &Model) -> bool {
     if m.fighters.replace.is_some() {
         return true;
     }
-    m.stages.replace.is_some() || m.rules.replace.is_some()
+    m.mods.replace.is_some() || m.stages.replace.is_some() || m.rules.replace.is_some()
 }
 
 fn gameplay(c: &mut Canvas, m: &Model, st: &mut PageState, pane: [f32; 4], out: &mut Vec<Action>) {

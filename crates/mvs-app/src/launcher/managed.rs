@@ -40,7 +40,7 @@ pub(super) fn lock(data: &Path) -> Result<(fs::File, fs::File), String> {
 
 const WORK: &str = ".mod-install";
 
-fn destination(root: &Path, target: &str) -> Result<PathBuf, String> {
+pub(super) fn destination(root: &Path, target: &str) -> Result<PathBuf, String> {
     if target.starts_with('.')
         || target.chars().any(char::is_control)
         || target.contains(['<', '>', '"', '|', '?', '*'])
@@ -116,7 +116,7 @@ fn unique(root: &Path, dest: &Path, item: &Version) -> Result<(), String> {
 }
 
 /// Keep each previous copy under its own name, outside every mod scan and on the same volume.
-fn slot(root: &Path) -> Result<PathBuf, String> {
+pub(super) fn slot(root: &Path) -> Result<PathBuf, String> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let work = root.join(WORK);
     if !exists(&work)? {
@@ -213,10 +213,9 @@ impl Receipt {
 
 /// A present target always wins. The old copy becomes a permanent backup once the new one appears.
 fn finish(root: &Path, slot: &Path, only: Option<&str>) -> Result<(), String> {
-    directory(slot)?;
     let old = slot.join("old");
     if !exists(&old)? {
-        return Ok(());
+        return if only.is_none() { super::mods::recover_cosmetic(root, slot, None) } else { Ok(()) };
     }
     // Report damaged receipts on startup. A later action only settles a known copy of its own mod.
     let receipt = match Receipt::load(slot) {
@@ -241,17 +240,30 @@ fn finish(root: &Path, slot: &Path, only: Option<&str>) -> Result<(), String> {
 }
 
 pub(super) fn recover(data: &Path) -> Result<(), String> {
+    recover_with(data, |root, slot| finish(root, slot, None))
+}
+
+/// Before the launcher's first cosmetic scan, leave stage and rule recovery to their worker.
+pub(super) fn recover_cosmetics(data: &Path) -> Result<(), String> {
+    recover_with(data, |root, slot| super::mods::recover_cosmetic(root, slot, None))
+}
+
+fn recover_with(data: &Path, visit: impl Fn(&Path, &Path) -> Result<(), String>) -> Result<(), String> {
     if !exists(&data.join("mods").join(WORK))? {
         return Ok(());
     }
     let _locks = lock(data)?;
     let root = data.join("mods").canonicalize().map_err(io)?;
-    recover_pending(&root, None)
+    visit_slots(&root, |slot| visit(&root, slot))
 }
 
 /// Another profile could have been interrupted since this launcher's initial scan.
 /// Settle its pending backup before replacing the current target.
 fn recover_pending(root: &Path, only: Option<&str>) -> Result<(), String> {
+    visit_slots(root, |slot| finish(root, slot, only))
+}
+
+pub(super) fn visit_slots(root: &Path, visit: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
     let work = root.join(WORK);
     if !exists(&work)? {
         return Ok(());
@@ -262,7 +274,7 @@ fn recover_pending(root: &Path, only: Option<&str>) -> Result<(), String> {
         let item = item.map_err(io)?;
         if item.file_name().to_string_lossy().starts_with("install-")
             && item.file_type().map_err(io)?.is_dir()
-            && let Err(reason) = finish(root, &item.path(), only)
+            && let Err(reason) = directory(&item.path()).and_then(|()| visit(&item.path()))
         {
             errors.push(format!("{}: {reason}", item.path().display()));
         }
@@ -318,6 +330,7 @@ pub(super) fn publish(
     })();
     // Also undo a failed second rename. Never delete an old copy, even if recovery fails.
     if expected.is_some() {
+        directory(&slot)?;
         finish(&root, &slot, None)?;
     }
     if result.is_err() && directory(&slot).is_ok() && directory(&staged).is_ok() {

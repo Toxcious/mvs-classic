@@ -491,15 +491,50 @@ pub fn profile_paks(root: &Path, data: Option<&Path>) -> Result<Vec<PathBuf>, St
     Ok(list.mods.iter().filter(|m| m.on).filter_map(|m| found.path(&m.file).map(Path::to_owned)).collect())
 }
 
-/// Whether the layer in `store` was built from exactly `mods` (files, sizes, hashes) over the base store as it is
-/// now (each kind's version and build): false means `apply_mods` has to run before the game starts.
+/// Whether the layer is ready for Play. Defer verification of older layers to
+/// the import worker, which can remember each path once the contents match.
 pub fn mods_current(store: &Path, mods: &[PathBuf]) -> bool {
     let layer = layer_dir(store);
     if mods.is_empty() {
         return !layer.exists();
     }
     let (Ok(Some(l)), Ok(Some(base))) = (read_layer(&layer), read_manifest(store)) else { return false };
-    matches_layer(&layer, &l, &base, mods)
+    !needs_hints(&l) && matches_layer(&layer, &l, &base, mods)
+}
+
+fn needs_hints(layer: &LayerManifest) -> bool {
+    layer.mods.iter().any(|m| m.source.is_none() && !m.hash.is_empty())
+}
+
+/// Upgrade an otherwise current layer without rebuilding its packs. Only the import
+/// worker writes the manifest. Readers and shared preview stores stay read-only.
+pub fn refresh_hints(store: &Path, mods: &[PathBuf]) -> Result<bool, ImportError> {
+    let dir = layer_dir(store);
+    if mods.is_empty()
+        || !dir.symlink_metadata().is_ok_and(|m| m.is_dir())
+        || !read_layer(&dir).ok().flatten().as_ref().is_some_and(needs_hints)
+    {
+        return Ok(false);
+    }
+    let _lock = StoreLock::take(store)?;
+    let (Ok(Some(mut l)), Ok(Some(base))) = (read_layer(&dir), read_manifest(store)) else { return Ok(false) };
+    if !needs_hints(&l) {
+        return Ok(false);
+    }
+    // Never pair an older hash with the timestamp of a replacement file.
+    let stamps = || mods.iter().map(|p| (modified_ms(p), source_hint(p))).collect::<Vec<_>>();
+    let before = stamps();
+    if !matches_layer(&dir, &l, &base, mods) || stamps() != before {
+        return Ok(false);
+    }
+    for (m, (modified, source)) in l.mods.iter_mut().zip(before) {
+        if m.source.is_none() && !m.hash.is_empty() {
+            m.modified = modified;
+            m.source = source;
+        }
+    }
+    write_layer(&dir, &l)?;
+    Ok(true)
 }
 
 /// Check the exact layer this game opened, even if a different one has since been published.
@@ -528,6 +563,11 @@ fn matches_layer(dir: &Path, l: &LayerManifest, base: &Manifest, mods: &[PathBuf
         let Ok(meta) = std::fs::metadata(p) else { return false };
         if name != m.file || meta.len() != m.bytes || is_relaunch(p) != m.relaunch {
             return false;
+        }
+        // A failed read contributed no files. The rest of the layer can be used
+        // until this pak is readable again, even if its timestamp never changed.
+        if m.hash.is_empty() {
+            return mvs_pak::mods::hash_file(p).is_err();
         }
         // A pak in another folder can have the same name, length and archive timestamp.
         (m.modified != 0 && modified_ms(p) == m.modified && m.source.is_some() && source_hint(p) == m.source)

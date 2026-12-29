@@ -7,14 +7,19 @@
 //! Every file here is the player's, read as untrusted: a zip or a pak that does not read is a note, never a panic.
 
 use std::borrow::Cow;
+use std::collections::VecDeque;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Instant, SystemTime};
 
+mod transaction;
+
 use super::folders;
 use mvs_pak::mods::{Cosmetics, ModList, ModReport, display_name, mod_paks};
 use mvs_ui::launcher::mods::{Applied, ModFile, ModsView, on_count, rows};
-use mvs_ui::launcher::{Note, Tone, words as w};
+use mvs_ui::launcher::{FighterName, FighterSwap, Note, Tone, words as w};
+pub(super) use transaction::recover as recover_cosmetic;
 
 /// The folder is looked at this often, s.
 const SCAN_EVERY: f64 = 0.5;
@@ -79,7 +84,8 @@ pub struct Mods {
     conflicts: Vec<String>,
     last_scan: Option<Instant>,
     /// Current copy and its transient progress line. Completed notes stay visible meanwhile.
-    adding: Option<(Receiver<Vec<Note>>, Note)>,
+    adding: Option<(Receiver<Added>, Note)>,
+    replacements: VecDeque<Replacement>,
 }
 
 /// Keep the saved spelling for display and the actual path and stamp for the mod layer.
@@ -205,9 +211,12 @@ impl Drops {
         }
         #[cfg(feature = "custom-fighters")]
         if let Some(name) = self.fighter_result.take()
-            && !fighters.view.note.is_empty()
+            && let Some(mut note) = fighters.install_note.take()
         {
-            mods.notes.push(Note::new(w::mod_not_added(&name, &fighters.view.note), Tone::Bad));
+            if note.tone == Tone::Bad {
+                note.text = w::mod_not_added(&name, &note.text);
+            }
+            mods.notes.push(note);
         }
         if let Some(rx) = &self.worker {
             let item = match rx.try_recv() {
@@ -391,14 +400,16 @@ fn classify_checked(data: &Path, path: &Path, expected: Option<super::content::S
 
 impl Mods {
     pub fn adding(&self) -> bool {
-        self.adding.is_some()
+        self.adding.is_some() || !self.replacements.is_empty()
     }
 
     /// The mods of the data folder `data`: its list read (none: every mod on), the folder looked at.
     pub fn new(data: &Path) -> Mods {
         let file = data.join("mods.json");
         let dir = data.join(folders::COSMETICS);
-        let (list, read_only, migration) = match folders::profile(data) {
+        // Restore any interrupted pair before a scan can drop its position and switch.
+        let recovery = super::managed::recover_cosmetics(data).err();
+        let (list, read_only, mut migration) = match folders::profile(data) {
             Ok((list, note)) => {
                 let mut notes: Vec<_> = note.into_iter().collect();
                 notes.extend(folders::migrate(data, &list));
@@ -410,6 +421,9 @@ impl Mods {
                 vec![Note::new(w::library::cosmetics_unreadable(&e.to_string()), Tone::Bad)],
             ),
         };
+        if let Some(reason) = recovery {
+            migration.push(Note::new(reason, Tone::Warn));
+        }
         let mut m = Mods {
             dir,
             list,
@@ -428,6 +442,7 @@ impl Mods {
             conflicts: Vec::new(),
             last_scan: None,
             adding: None,
+            replacements: VecDeque::new(),
         };
         m.rescan();
         m.answered = m.changes;
@@ -476,7 +491,9 @@ impl Mods {
     /// library is offline, preserve the profile without applying a stale path.
     pub fn rescan(&mut self) -> bool {
         self.last_scan = Some(Instant::now());
-        if self.read_only {
+        // The worker briefly moves the previous pak into its backup. Scanning
+        // now would forget its switch and load order. Poll rescans on completion.
+        if self.read_only || self.adding.is_some() {
             return false;
         }
         let Some((root, found)) =
@@ -520,8 +537,9 @@ impl Mods {
         let mut done = false;
         if let Some((rx, _)) = &self.adding {
             match rx.try_recv() {
-                Ok(notes) => {
-                    self.notes.extend(notes);
+                Ok(added) => {
+                    self.notes.extend(added.notes);
+                    self.replacements.extend(added.replacements);
                     done = true;
                 }
                 Err(TryRecvError::Disconnected) => done = true,
@@ -608,15 +626,29 @@ impl Mods {
 
     /// Continue the same drop without losing the previous files' results.
     fn append(&mut self, paths: &[PathBuf]) {
+        self.start_copy(paths.to_vec(), None);
+    }
+
+    /// The caller keeps the unpacked ZIP alive while a replacement is waiting.
+    pub fn replace(&mut self, accept: bool) {
+        if self.adding.is_none()
+            && let Some(review) = self.replacements.pop_front()
+            && accept
+        {
+            self.start_copy(vec![review.from.clone()], Some(review));
+        }
+    }
+
+    fn start_copy(&mut self, paths: Vec<PathBuf>, approved: Option<Replacement>) {
         if self.read_only {
             return;
         }
         let names: Vec<String> = paths.iter().map(|p| file_name(p)).collect();
         let progress = Note::new(w::mods_adding(&names), Tone::Plain);
-        let (dir, paths) = (self.dir.clone(), paths.to_vec());
+        let dir = self.dir.clone();
         let (tx, rx) = channel();
         std::thread::spawn(move || {
-            let _ = tx.send(add_files(&dir, &paths));
+            let _ = tx.send(add_files(&dir, &paths, approved.as_ref()));
         });
         self.adding = Some((rx, progress));
     }
@@ -625,7 +657,9 @@ impl Mods {
     #[cfg(test)]
     fn finish_add(&mut self) {
         if let Some((rx, _)) = self.adding.take() {
-            self.notes.extend(rx.recv().unwrap_or_default());
+            let added = rx.recv().unwrap();
+            self.notes.extend(added.notes);
+            self.replacements.extend(added.replacements);
             self.rescan();
         }
     }
@@ -655,6 +689,7 @@ impl Mods {
             use_mods: self.list.use_mods,
             folder: self.dir.display().to_string(),
             rows: rows(&visible, &files, self.report.as_ref()),
+            replace: self.replacements.front().filter(|_| self.adding.is_none()).map(Replacement::prompt),
             applied,
             notes,
             on: on_count(&visible),
@@ -662,129 +697,168 @@ impl Mods {
     }
 }
 
-/// The files `paths` added to the mods folder `dir`; the notes of what each did.
-fn add_files(dir: &Path, paths: &[PathBuf]) -> Vec<Note> {
-    if let Err(e) = std::fs::create_dir_all(dir) {
-        return vec![Note::new(w::mod_not_added(&dir.display().to_string(), &e.to_string()), Tone::Bad)];
-    }
-    let data = dir.parent().unwrap_or(dir);
-    let _locks = match super::managed::lock(data) {
-        Ok(locks) => locks,
-        Err(e) => return vec![Note::new(w::mod_not_added(&dir.display().to_string(), &e), Tone::Bad)],
-    };
-    let dir = match dir.canonicalize() {
-        Ok(dir) => dir,
-        Err(e) => return vec![Note::new(w::mod_not_added(&dir.display().to_string(), &e.to_string()), Tone::Bad)],
-    };
-    let mut notes = Vec::new();
-    for p in paths {
-        let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        notes.extend(match ext.as_str() {
-            "pak"
-                if p.parent().is_some_and(|folder| {
-                    !same_file(folder, &dir) && mvs_pak::mods::manifest_kind(folder).is_some()
-                }) =>
-            {
-                vec![Note::new(w::library::PRIVATE, Tone::Bad)]
-            }
-            "pak" => add_pak(&dir, p),
-            _ => vec![Note::new(w::not_a_mod(&file_name(p)), Tone::Warn)],
-        });
-    }
-    notes
+#[derive(Debug, Default)]
+struct Added {
+    notes: Vec<Note>,
+    replacements: VecDeque<Replacement>,
 }
 
-/// Only a regular file can be replaced. Never follow a link at the destination or
-/// reuse another install's temporary file, including for a signature.
-fn destination(path: &Path) -> std::io::Result<bool> {
-    match path.symlink_metadata() {
-        Ok(meta) if meta.is_file() => Ok(true),
-        Ok(_) => Err(std::io::ErrorKind::InvalidInput.into()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e),
-    }
+type FileStamp = (u64, Option<SystemTime>, u64);
+
+/// The exact paths and both sides of the prompt. A missing signature matters too.
+#[derive(Debug, PartialEq, Eq)]
+struct Replacement {
+    from: PathBuf,
+    to: PathBuf,
+    old: [Option<FileStamp>; 2],
+    new: [Option<FileStamp>; 2],
 }
 
-fn write_file(
-    dir: &Path,
-    name: &str,
-    write: impl FnOnce(&mut std::fs::File) -> Result<(), String>,
-) -> Result<bool, String> {
-    let to = dir.join(name);
-    let part = dir.join(format!("{name}.part"));
-    let had = destination(&to).map_err(|e| e.to_string())?;
-    let mut out = std::fs::File::create_new(&part).map_err(|e| e.to_string())?;
-    let result = write(&mut out);
-    drop(out);
-    let done =
-        result.and_then(|()| destination(&to).and_then(|_| std::fs::rename(&part, &to)).map_err(|e| e.to_string()));
-    if done.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    done.map(|()| had)
-}
-
-/// A pak and its matching signature, with the pak published last.
-fn add_pak(dir: &Path, p: &Path) -> Vec<Note> {
-    use std::io::Read;
-    let name = file_name(p);
-    let to = dir.join(&name);
-    let failed = |why: &str| vec![Note::new(w::mod_not_added(&name, why), Tone::Bad)];
-    if !mvs_pak::mods::plain_name(&name) || name.starts_with('.') {
-        return failed(&std::io::Error::from(std::io::ErrorKind::InvalidInput).to_string());
-    }
-    if same_file(p, &to) {
-        return Vec::new();
-    }
-    let sig = p.with_extension("sig");
-    let mut files = vec![p];
-    match destination(&sig) {
-        Ok(true) => files.push(&sig),
-        Err(e) => return failed(&e.to_string()),
-        Ok(false) => {}
-    }
-    let mut bytes = 0;
-    for path in &files {
-        let meta = match path.symlink_metadata() {
-            Ok(meta) if meta.is_file() => meta,
-            Ok(_) => return failed(&std::io::Error::from(std::io::ErrorKind::InvalidInput).to_string()),
-            Err(e) => return failed(&e.to_string()),
+impl Replacement {
+    fn prompt(&self) -> FighterSwap {
+        let detail = |pair: [Option<FileStamp>; 2]| {
+            let path = if pair[0].is_some() { self.to.clone() } else { self.to.with_extension("sig") };
+            let size = pair.into_iter().flatten().map(|(bytes, ..)| bytes).fold(0_u64, u64::saturating_add);
+            FighterName { name: w::cosmetic_copy(&file_name(&path), size), ..Default::default() }
         };
-        if *path == p {
-            bytes = meta.len();
+        FighterSwap { old: detail(self.old), new: detail(self.new) }
+    }
+}
+
+/// The files added to the mods folder. Look again under the writer lock on confirmation.
+fn add_files(dir: &Path, paths: &[PathBuf], approved: Option<&Replacement>) -> Added {
+    let locked = || {
+        fs::create_dir_all(dir).map_err(io)?;
+        let locks = super::managed::lock(dir.parent().unwrap_or(dir))?;
+        let root = dir.canonicalize().map_err(io)?;
+        Ok::<_, String>((locks, root))
+    };
+    let mut result = Added::default();
+    let (_locks, root) = match locked() {
+        Ok(pair) => pair,
+        Err(e) => {
+            result.notes.push(Note::new(w::mod_not_added(&dir.display().to_string(), &e), Tone::Bad));
+            return result;
         }
-        if meta.len() > PAK_MOST {
-            return vec![Note::new(w::pak_too_large(&file_name(path), &w::size(meta.len())), Tone::Bad)];
-        }
-        let file = file_name(path);
-        if let Err(e) = destination(&dir.join(&file)) {
-            return failed(&e.to_string());
-        }
-        if dir.join(format!("{file}.part")).symlink_metadata().is_ok() {
-            return failed(&std::io::Error::from(std::io::ErrorKind::AlreadyExists).to_string());
+    };
+    for p in paths {
+        let name = file_name(p);
+        if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pak")) {
+            result.notes.push(Note::new(w::not_a_mod(&name), Tone::Warn));
+        } else if let Err(why) = add_pak(&root, p, approved, &mut result) {
+            result.notes.push(Note::new(w::mod_not_added(&name, &why), Tone::Bad));
         }
     }
-    let mut had = false;
-    for path in files.into_iter().rev() {
-        let copied = write_file(dir, &file_name(path), |out| {
-            let from = std::fs::File::open(path).map_err(|e| e.to_string())?;
-            let n = std::io::copy(&mut from.take(PAK_MOST + 1), out).map_err(|e| e.to_string())?;
-            if n > PAK_MOST {
-                return Err(w::pak_too_large(&name, &w::size(n)));
+    result
+}
+
+fn io(e: std::io::Error) -> String {
+    e.to_string()
+}
+
+/// NTFS can give an incoming signature the old signature's creation time on rename.
+/// The file index stays with the staged file on the same volume.
+#[cfg(windows)]
+fn file_id(file: &fs::File) -> Result<u64, String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the File owns the handle through the call and info is writable.
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }.map_err(|e| e.to_string())?;
+    Ok(u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow))
+}
+
+#[cfg(unix)]
+fn file_id(file: &fs::File) -> Result<u64, String> {
+    Ok(super::archive::identity(&file.metadata().map_err(io)?))
+}
+
+/// Only a regular file can be replaced. Refuse links, including on the optional signature.
+fn file_stamp(path: &Path) -> Result<Option<FileStamp>, String> {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() => {
+            #[cfg(windows)]
+            let id = {
+                use std::os::windows::fs::OpenOptionsExt;
+                use windows::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES};
+                let file = fs::File::options()
+                    .access_mode(FILE_READ_ATTRIBUTES.0)
+                    .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+                    .open(path)
+                    .map_err(io)?;
+                file_id(&file)?
+            };
+            #[cfg(unix)]
+            let id = super::archive::identity(&meta);
+            Ok(Some((meta.len(), meta.modified().ok(), id)))
+        }
+        Ok(_) => Err(io(std::io::ErrorKind::InvalidInput.into())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(io(e)),
+    }
+}
+
+fn pair(p: &Path) -> Result<[Option<FileStamp>; 2], String> {
+    Ok([file_stamp(p)?, file_stamp(&p.with_extension("sig"))?])
+}
+
+fn add_pak(dir: &Path, p: &Path, approved: Option<&Replacement>, result: &mut Added) -> Result<(), String> {
+    let name = file_name(p);
+    if !mvs_pak::mods::plain_name(&name) || name.starts_with('.') {
+        return Err(io(std::io::ErrorKind::InvalidInput.into()));
+    }
+    if p.parent().is_some_and(|folder| !same_file(folder, dir) && mvs_pak::mods::manifest_kind(folder).is_some()) {
+        return Err(w::library::PRIVATE.into());
+    }
+    let to = super::managed::destination(dir, &name)?;
+    super::managed::visit_slots(dir, |slot| recover_cosmetic(dir, slot, Some(&name)))?;
+    if same_file(p, &to) {
+        return Ok(());
+    }
+    let new = pair(p)?;
+    let (bytes, ..) = new[0].ok_or_else(|| io(std::io::ErrorKind::NotFound.into()))?;
+    for (path, stamp) in [p, &p.with_extension("sig")].into_iter().zip(new) {
+        if let Some((n, ..)) = stamp
+            && n > PAK_MOST
+        {
+            return Err(w::pak_too_large(&file_name(path), &w::size(n)));
+        }
+    }
+    // The profile compares names without regard to case even on a case-sensitive drive.
+    // Refuse to add a second spelling that would hide the installed copy.
+    #[cfg(unix)]
+    {
+        let signature = file_name(&to.with_extension("sig"));
+        for item in dir.read_dir().map_err(io)? {
+            let entry = item.map_err(io)?.file_name();
+            if let Some(actual) = entry.to_str()
+                && [&name, &signature]
+                    .into_iter()
+                    .any(|wanted| actual != wanted.as_str() && actual.eq_ignore_ascii_case(wanted))
+            {
+                return Err(w::cosmetic_conflict(actual, &name));
             }
-            Ok(())
-        });
-        match copied {
-            Ok(replaced) => had = replaced,
-            Err(e) => return failed(&e),
         }
     }
-    let said = if had { w::mod_replaced(&display_name(&name)) } else { w::mod_added(&display_name(&name)) };
-    let mut notes = vec![Note::new(said, Tone::Ok)];
-    if bytes >= 2 << 30 {
-        notes.push(Note::new(w::large_mod(bytes), Tone::Warn));
+    let old = pair(&to)?;
+    let replacing = old.iter().any(Option::is_some);
+    let review = Replacement { from: p.to_owned(), to, old, new };
+    if let Some(expected) = approved {
+        if expected != &review {
+            return Err(w::library::CHANGED.into());
+        }
+    } else if replacing {
+        result.replacements.push_back(review);
+        return Ok(());
     }
-    notes
+    transaction::publish(dir, &review)?;
+    let said = if replacing { w::mod_replaced(&display_name(&name)) } else { w::mod_added(&display_name(&name)) };
+    result.notes.push(Note::new(said, Tone::Ok));
+    if bytes >= 2 << 30 {
+        result.notes.push(Note::new(w::large_mod(bytes), Tone::Warn));
+    }
+    Ok(())
 }
 
 /// Whether two paths name one file (a pak added from the mods folder itself).
@@ -799,7 +873,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 mod tests {
     use super::*;
 
-    fn temp(tag: &str) -> PathBuf {
+    pub(super) fn temp(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("mvs-launcher-mods-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -1555,7 +1629,15 @@ mod tests {
                 }
                 fs::hard_link(data.join("outside"), &link).unwrap();
             }
-            assert_eq!(add_pak(&root, &data.join("skin.pak"))[0].tone, Tone::Bad);
+            let result = add_files(&root, &[data.join("skin.pak")], None);
+            if file.ends_with(".part") {
+                // Older launchers may have left these behind. Never reuse or remove them.
+                assert_eq!(result.notes[0].tone, Tone::Ok);
+                fs::remove_file(root.join("skin.pak")).unwrap();
+                fs::remove_file(root.join("skin.sig")).unwrap();
+            } else {
+                assert_eq!(result.notes[0].tone, Tone::Bad);
+            }
             assert_eq!(fs::read(data.join("outside")).unwrap(), b"keep");
             assert_eq!(fs::read(&link).unwrap(), b"keep");
             fs::remove_file(link).unwrap();
@@ -1597,10 +1679,135 @@ mod tests {
         assert!(!data.join("evil.pak").exists());
         let pak = data.join("Outfit.pak");
         fs::write(&pak, b"newer").unwrap();
-        mods.append(&[pak]);
+        mods.append(std::slice::from_ref(&pak));
         mods.finish_add();
+        assert!(mods.view(false, false).replace.is_some());
+        assert_eq!(fs::read(mods.dir.join("Outfit.pak")).unwrap(), b"pak bytes");
+        mods.replace(true);
+        mods.finish_add();
+        assert!(!mods.dir.join("Outfit.sig").exists());
         assert_eq!(fs::read(mods.dir.join("Outfit.pak")).unwrap(), b"newer");
+        let backup = fs::read_dir(mods.dir.join(".mod-install")).unwrap().next().unwrap().unwrap().path();
+        assert_eq!(fs::read(backup.join("Outfit.pak")).unwrap(), b"pak bytes");
+        assert_eq!(fs::read(backup.join("Outfit.sig")).unwrap(), b"sig");
         assert_eq!(mods.notes.last().unwrap().text, w::mod_replaced("Outfit"));
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn conflicting_case_cannot_hide_a_cosmetic() {
+        let data = temp("case-conflict");
+        let root = data.join("mods");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("Voice.pak"), b"old").unwrap();
+        fs::write(data.join("voice.pak"), b"new").unwrap();
+        let added = add_files(&root, &[data.join("voice.pak")], None);
+        assert_eq!(added.notes[0].tone, Tone::Bad);
+        assert_eq!(fs::read(root.join("Voice.pak")).unwrap(), b"old");
+        assert!(!root.join("voice.pak").exists());
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn a_scan_during_replacement_preserves_the_saved_switch() {
+        let data = temp("scan-mid-copy");
+        let mut mods = Mods::new(&data);
+        fs::create_dir_all(mods.dir()).unwrap();
+        let pak = mods.dir.join("Voice.pak");
+        fs::write(&pak, b"old").unwrap();
+        mods.rescan();
+        mods.toggle("Voice.pak");
+        let (tx, rx) = channel();
+        mods.adding = Some((rx, Note::default()));
+        fs::rename(&pak, data.join("backup.pak")).unwrap();
+        mods.last_scan = None;
+        assert!(!mods.poll());
+        fs::write(&pak, b"new voice").unwrap();
+        tx.send(Added::default()).unwrap();
+        assert!(mods.poll());
+        assert!(!mods.list.mods[0].on);
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn cosmetic_replacement_checks_both_files_after_confirmation() {
+        use std::fs;
+        let data = temp("confirm-change");
+        fs::create_dir(data.join("mods")).unwrap();
+        let pak = data.join("Skin.pak");
+        let sig = data.join("mods/Skin.sig");
+        fs::write(&pak, b"new").unwrap();
+        fs::write(pak.with_extension("sig"), b"new sig").unwrap();
+        fs::write(&sig, b"loose").unwrap();
+        let mut mods = Mods::new(&data);
+        mods.append(std::slice::from_ref(&pak));
+        mods.finish_add();
+        assert!(mods.view(false, false).replace.is_some());
+        fs::write(&sig, b"manual edit").unwrap();
+        mods.replace(true);
+        mods.finish_add();
+        assert_eq!(mods.notes.last().unwrap().tone, Tone::Bad);
+        assert_eq!(fs::read(&sig).unwrap(), b"manual edit");
+        assert!(!mods.dir.join("Skin.pak").exists());
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    #[test]
+    fn mixed_zip_keeps_the_installed_cosmetic_until_confirmed() {
+        use std::fs;
+        let data = temp("mixed-confirm");
+        let archive = data.join("drop.zip");
+        fs::write(
+            &archive,
+            zip_of(&[
+                ("bot/fighter.toml", b"format=2\nid='mod.test.bot'\nversion=1\nname='Bot'\nspeed=1400\n"),
+                ("sound/Voice.pak", b"new voice"),
+                ("sound/Voice.sig", b"new sig"),
+            ]),
+        )
+        .unwrap();
+        fs::create_dir(data.join("mods")).unwrap();
+        let pak = data.join("mods/Voice.pak");
+        let sig = pak.with_extension("sig");
+        fs::write(&pak, b"original").unwrap();
+        fs::write(&sig, b"original sig").unwrap();
+        let mut mods = Mods::new(&data);
+        mods.toggle("Voice.pak");
+        let mut fighters = crate::packages::install::Library::open(&data);
+        let mut drops = Drops::default();
+        for accept in [false, true] {
+            drops.queue(vec![archive.clone()]);
+            let start = Instant::now();
+            let mut asked = false;
+            while drops.busy() || mods.adding() || fighters.view.checking {
+                drops.advance(&data, &mut fighters, &mut mods);
+                mods.poll();
+                fighters.poll(&data);
+                if fighters.view.replace.is_some() {
+                    fighters.change(&data, mvs_ui::launcher::FighterAction::Cancel);
+                }
+                if mods.view(false, false).replace.is_some() {
+                    assert!(!asked);
+                    asked = true;
+                    assert_eq!(fs::read(&pak).unwrap(), b"original");
+                    assert_eq!(fs::read(&sig).unwrap(), b"original sig");
+                    mods.replace(accept);
+                }
+                assert!(start.elapsed().as_secs() < 30, "{:?}", mods.notes);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            assert!(asked && !mods.list.mods[0].on);
+            if accept {
+                assert_eq!(fs::read(&pak).unwrap(), b"new voice");
+                assert_eq!(fs::read(&sig).unwrap(), b"new sig");
+            } else {
+                assert_eq!(fs::read(&pak).unwrap(), b"original");
+                assert_eq!(fs::read(&sig).unwrap(), b"original sig");
+            }
+        }
+        drop(fighters);
         fs::remove_dir_all(data).unwrap();
     }
 

@@ -17,7 +17,7 @@ mod content;
 pub(crate) mod folders;
 pub(crate) mod managed;
 pub use content::activate;
-pub(crate) use content::apply_rules;
+pub(crate) use content::{activate_pictures, apply_rules};
 mod fort;
 pub mod game;
 pub mod host;
@@ -1097,7 +1097,7 @@ impl Launcher {
             }
             PlayStep::Start => {}
         }
-        match Game::start(&host.game, &Self::store(host), &mut self.join) {
+        match Game::start(&host.game, &Self::store(host), &mut self.join, !self.mods.list.use_mods) {
             Ok(g) => {
                 self.game = Some(g);
                 self.game_mods_on = !self.mods.paks().0.is_empty();
@@ -1118,6 +1118,11 @@ impl Launcher {
     /// state says so; not when the last apply was built from the paks on as they are now, nor with no mods on and no
     /// layer to take out.
     fn mods_pending(&self, host: &Host) -> bool {
+        // A paused or unreadable profile can always start on the base store,
+        // even if clearing its old layer would fail.
+        if !self.mods.list.use_mods {
+            return false;
+        }
         let paks = self.mods.cached_paks();
         if paks.is_empty() && !mvs_import::mods::layer_dir(&Self::store(host)).exists() {
             return false;
@@ -1602,6 +1607,7 @@ impl Launcher {
             Action::Stages(a) => self.drops.content.change(mvs_settings::ModTab::Stages, a),
             Action::Rules(a) => self.drops.content.change(mvs_settings::ModTab::Rules, a),
             Action::InstallArchive(yes) => self.drops.content.archive(yes),
+            Action::ReplaceCosmetic(yes) => self.mods.replace(yes),
             Action::ModsOpened => {
                 self.drops.content.refresh();
                 #[cfg(feature = "custom-fighters")]
@@ -1649,7 +1655,7 @@ impl Launcher {
                     self.log(&w::open_failed(&e), Tone::Warn, "");
                 }
             }
-            // Apply the empty layer before Play if a previous set of cosmetics is still installed.
+            // Bypass both the failed import and the game's own refresh on this launch.
             Action::PlayWithoutMods => {
                 self.mods.failed = None;
                 self.mods.set_use(false);

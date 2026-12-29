@@ -77,7 +77,7 @@ impl PageState {
                 ModTab::Fighters => m.fighters.replace.as_ref(),
                 ModTab::Stages => m.stages.replace.as_ref(),
                 ModTab::Rules => m.rules.replace.as_ref(),
-                _ => None,
+                _ => m.mods.replace.as_ref(),
             };
             swap.map(|value| (tab, value))
         });
@@ -122,7 +122,7 @@ impl PageState {
             ModTab::Rules => {
                 (m.rules.rows.len(), m.rules.replace.as_ref().map(|_| Action::Rules(LibraryAction::Cancel)))
             }
-            _ => (m.mods.rows.len(), None),
+            _ => (m.mods.rows.len(), m.mods.replace.as_ref().map(|_| Action::ReplaceCosmetic(false))),
         };
         if keys.contains(&"Escape") {
             if let Some(action) = cancel {
@@ -248,6 +248,17 @@ mod tests {
         st.mod_keys(&m, &["Escape"], Pointer::default(), &mut out);
         assert!(st.mods);
         assert_eq!(out, [Action::Stages(LibraryAction::Cancel)]);
+
+        out.clear();
+        m.mods.replace = m.stages.replace.take();
+        assert!(st.review_changed(&m));
+        assert_eq!(st.mod_tab, ModTab::Cosmetics);
+        st.mod_keys(&m, &["Enter"], Pointer::default(), &mut out);
+        assert_eq!(st.mod_cursor.key, Key::None);
+        st.mod_keys(&m, &["RightShift", "Enter"], Pointer::default(), &mut out);
+        assert_eq!(st.mod_cursor.key, Key::Confirm);
+        st.mod_keys(&m, &["Escape"], Pointer::default(), &mut out);
+        assert_eq!(out, [Action::ReplaceCosmetic(false)]);
     }
 
     #[test]

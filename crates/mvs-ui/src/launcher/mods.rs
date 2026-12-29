@@ -64,6 +64,7 @@ pub struct ModsView {
     /// The mods folder, as shown beside its buttons.
     pub folder: String,
     pub rows: Vec<ModRow>,
+    pub replace: Option<super::FighterSwap>,
     pub applied: Applied,
     /// Lines of what the last add did (a mod added, a zip's files left in it, a file refused) and of the folder's
     /// problems (a mod inside a folder of its own).

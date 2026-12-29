@@ -10,8 +10,8 @@
 //! that process when its store opens and a picture is missing; until a picture's file is there, and when its file
 //! does not read, its map's picture draws its base map's (`mvs_render::assets::Assets::set_map_picture`), and it
 //! swaps in once the process has ended and the picture is on the GPU. A match does not run beside it: one that
-//! starts ends it ([`MapPictures::pause`]) and the next menu frame starts it again. A maker that fails (or hangs past
-//! its time) leaves a mark in the folder, so the same pictures are not tried at each start. A scripted run waits for
+//! starts ends it ([`MapPictures::pause`]) and the next menu frame starts it again. A failed maker leaves a mark
+//! in the folder. Slow batches get another chance on the next launch. A scripted run waits for
 //! it, so its frames are the same each run.
 //!
 //! The holidays' news page's picture is made the same way (`NEWS`): a beta stage (`map_pictures::NEWS_STAGE`) with
@@ -121,7 +121,8 @@ fn failed_mark(store_dir: &Path, files: &[PathBuf]) -> PathBuf {
     let mut names: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
     names.sort_unstable();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    store_dir.join(FOLDER).join(format!("failed-{:016x}", fnv(&names)))
+    // Previous markers include timeouts while reading the whole library.
+    store_dir.join(FOLDER).join(format!("failed-batch-{:016x}", fnv(&names)))
 }
 
 /// A custom map's picture as the game wants it.
@@ -169,6 +170,7 @@ pub struct MapPictures {
     changed: Option<Instant>,
     /// The maker was ended for a match: the next menu frame starts it again.
     resume: bool,
+    retry_later: bool,
 }
 
 impl MapPictures {
@@ -200,6 +202,7 @@ impl MapPictures {
             priority: Vec::new(),
             changed: None,
             resume: false,
+            retry_later: false,
         };
         p.launch(assets);
         p
@@ -335,11 +338,12 @@ impl MapPictures {
     fn timed_out(&mut self, assets: &Assets) {
         let Some(m) = self.maker.take() else { return };
         let secs = m.since.elapsed().as_secs_f64();
-        self.next = m.through;
+        let through = m.through;
+        self.retry_later = true;
         m.kill();
         let missing = self.register(assets);
         eprintln!("mvs: the custom maps' pictures: the maker ended after {secs:.0} s, hung; {missing} missing");
-        self.finish_batch(missing);
+        self.finish_batch(through, missing, false);
     }
 
     fn ended(&mut self, assets: &Assets, ok: bool) {
@@ -350,11 +354,16 @@ impl MapPictures {
             if ok { "" } else { " with an error" },
             m.since.elapsed().as_secs_f64()
         );
-        self.next = m.through;
-        self.finish_batch(missing);
+        self.finish_batch(m.through, missing, ok);
     }
 
-    fn finish_batch(&mut self, missing: usize) {
+    fn finish_batch(&mut self, through: usize, missing: usize, ok: bool) {
+        // The worker reads the current profile. A stage disabled or moved
+        // since this game started can be absent even after a successful job.
+        if ok && self.wanted[self.next..through].iter().any(|w| !w.file.is_file()) {
+            self.retry_later = true;
+        }
+        self.next = through;
         if missing > 0 && self.next < self.wanted.len() {
             self.resume = true;
         } else if missing > 0 {
@@ -366,6 +375,9 @@ impl MapPictures {
 
     /// The mark that the maker failed on the pictures wanted now: not started for them again.
     fn mark_failed(&self) {
+        if self.retry_later {
+            return;
+        }
         let files = self.missing_files();
         let mark = failed_mark(&self.store_dir, &files);
         let names: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
@@ -457,6 +469,7 @@ pub fn maker_main(args: impl Iterator<Item = String>, data: &Path) -> u8 {
 /// Each named custom map's picture made that is missing (each shipped one when `maps` is empty; all of them to
 /// `out`); false when one failed (logged).
 fn make(store_dir: &Path, data: &Path, adapter: Option<&str>, out: Option<&Path>, maps: &[String]) -> Result<bool> {
+    crate::launcher::activate_pictures(data, maps).map_err(Error::Match)?;
     let store = crate::import::cosmetics::open(store_dir, data)?;
     let mut todo: Vec<(String, Option<mvs_stage::Layout>, PathBuf)> = mvs_ui::bundle::selectable_layouts()
         .into_iter()
@@ -671,6 +684,48 @@ mod tests {
         assert_ne!(a, b, "a new key is tried again");
         assert!(a.starts_with(Path::new("s").join(FOLDER)));
         assert_eq!(failed_mark(Path::new("s"), &[a.clone(), b.clone()]), failed_mark(Path::new("s"), &[b, a]));
+    }
+
+    #[test]
+    fn a_timeout_does_not_permanently_skip_the_missing_pictures() {
+        let dir = std::env::temp_dir().join(format!("mvs-slow-pictures-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(FOLDER)).unwrap();
+        let mut jobs = MapPictures { store_dir: dir.clone(), retry_later: true, ..Default::default() };
+        let mark = failed_mark(&dir, &[]);
+        jobs.finish_batch(0, 1, false);
+        assert!(!mark.exists());
+        jobs.retry_later = false;
+        jobs.finish_batch(0, 1, false);
+        assert!(mark.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_successful_batch_skipping_a_stage_leaves_it_retryable() {
+        let dir = std::env::temp_dir().join(format!("mvs-skipped-pictures-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(FOLDER)).unwrap();
+        let wanted = ["first", "second"]
+            .map(|map| Wanted {
+                map: map.into(),
+                picture: String::new(),
+                base: String::new(),
+                file: file(&dir, map, "1234"),
+            })
+            .to_vec();
+        std::fs::write(&wanted[1].file, b"ready").unwrap();
+        let mut jobs = MapPictures { store_dir: dir.clone(), wanted, ..Default::default() };
+        let mark = failed_mark(&dir, &jobs.missing_files());
+        jobs.finish_batch(1, 1, true);
+        assert!(jobs.resume);
+        jobs.finish_batch(2, 1, true);
+        assert!(!mark.exists());
+        // A genuine failure in a prior batch must still be remembered.
+        jobs.next = 0;
+        jobs.retry_later = false;
+        jobs.finish_batch(1, 1, false);
+        jobs.finish_batch(2, 1, true);
+        assert!(mark.exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

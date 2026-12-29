@@ -596,6 +596,8 @@ fn list(folder: &Path) -> Listed {
 #[derive(Default)]
 pub(crate) struct Library {
     pub view: FighterView,
+    /// The last add's own error or warning, independent of subsequent scans.
+    pub(crate) install_note: Option<mvs_ui::launcher::Note>,
     worker: Option<mpsc::Receiver<Result<Pending, String>>>,
     scan: Option<mpsc::Receiver<Scan>>,
     stamp: Option<Arc<Stamp>>,
@@ -714,11 +716,12 @@ impl Library {
         if self.pending.is_some() || self.worker.is_some() {
             return;
         }
+        self.install_note = None;
         if self.lock.is_none() {
             match lock_file(&data.join(SCRATCH), "lock").and_then(|f| f.lock_shared().map(|()| f).map_err(io)) {
                 Ok(f) => self.lock = Some(f),
                 Err(e) => {
-                    self.view.note = e;
+                    self.install_error(e);
                     return;
                 }
             }
@@ -735,6 +738,12 @@ impl Library {
             }));
         });
     }
+    fn install_error(&mut self, e: String) {
+        use mvs_ui::launcher::{Note, Tone};
+        self.install_note = Some(Note::new(e.clone(), Tone::Bad));
+        self.view.note = e;
+    }
+
     pub fn poll(&mut self, data: &Path) {
         self.poll_scan(data);
         let Some(rx) = &self.worker else { return };
@@ -746,7 +755,7 @@ impl Library {
         self.worker = None;
         self.view.checking = false;
         match result {
-            Err(e) => self.view.note = e,
+            Err(e) => self.install_error(e),
             Ok(p) => {
                 self.view.note.clear();
                 if let Some((old, _)) = &p.previous {
@@ -795,7 +804,17 @@ impl Library {
     }
     pub fn change(&mut self, data: &Path, a: FighterAction) {
         let confirm = matches!(a, FighterAction::Confirm);
-        self.view.note = self.apply(data, a).unwrap_or_else(|e| e);
+        let cancel = matches!(a, FighterAction::Cancel);
+        let result = self.apply(data, a);
+        if confirm || cancel {
+            use mvs_ui::launcher::{Note, Tone};
+            self.install_note = match &result {
+                Err(e) => Some(Note::new(e.clone(), Tone::Bad)),
+                Ok(message) if !message.is_empty() => Some(Note::new(message.clone(), Tone::Warn)),
+                _ => None,
+            };
+        }
+        self.view.note = result.unwrap_or_else(|e| e);
         if confirm && self.view.replace.is_none() {
             // A new installation has no confirmation prompt for retry.
             // Release its staging folder even if the writer was busy.
@@ -807,7 +826,7 @@ impl Library {
             self.show_settings(data);
         }
     }
-    /// The note to show, empty when all went well.
+    /// A successful add can carry a size warning.
     fn apply(&mut self, data: &Path, a: FighterAction) -> Result<String, String> {
         if matches!(a, FighterAction::Cancel) {
             self.pending = None;
@@ -1140,6 +1159,21 @@ mod tests {
         assert!(!lib.view.rows[0].managed);
         assert!(stage(data, &d.zip("Other")).is_err());
         assert!(manual.join("kept.txt").exists());
+    }
+
+    #[test]
+    fn a_large_fighter_warning_is_not_an_installation_failure() {
+        let d = Data::new("large-warning");
+        let mut lib = Library::open(&d.0);
+        let mut p = stage(&d.0, &d.zip("Big")).unwrap();
+        p.bytes = 1 << 30;
+        lib.pending = Some(p);
+        lib.change(&d.0, FighterAction::Confirm);
+        wait(&mut lib, &d.0);
+        let note = lib.install_note.take().unwrap();
+        assert_eq!(note.tone, mvs_ui::launcher::Tone::Warn);
+        assert_eq!(note.text, mvs_ui::launcher::words::large_mod(1 << 30));
+        assert!(lib.view.rows[0].managed);
     }
 
     #[test]

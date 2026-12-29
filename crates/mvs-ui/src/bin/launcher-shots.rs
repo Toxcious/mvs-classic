@@ -328,6 +328,7 @@ fn mods_view(f: &ModsFacts, applied: bool) -> ModsView {
         use_mods: f.list.use_mods,
         folder: f.folder.clone(),
         rows: rows(&f.list, &f.files, report),
+        replace: None,
         applied: if applied { Applied::Current } else { Applied::Pending },
         notes: Vec::new(),
         on: on_count(&f.list),
@@ -618,6 +619,10 @@ fn main() -> Result<(), String> {
     let empty = ModsView { use_mods: true, folder: facts.folder.clone(), ..ModsView::default() };
     let mut failed_view = mods_view(&facts, false);
     failed_view.applied = Applied::Failed("the mod layer is not built yet".into());
+    let mut replace = mods_view(&facts, false);
+    let voice =
+        |bytes| mvs_ui::launcher::FighterName { name: w::cosmetic_copy("Voice.pak", bytes), ..Default::default() };
+    replace.replace = Some(mvs_ui::launcher::FighterSwap { old: voice(8_000_000), new: voice(12_000_000) });
     let mod_shots: Vec<(&str, ModsView, bool)> = vec![
         #[cfg(feature = "custom-fighters")]
         ("mods-fighters", mods_view(&facts, false), true),
@@ -626,6 +631,7 @@ fn main() -> Result<(), String> {
         ("mods-stage-error", empty.clone(), true),
         ("mods-empty", empty, true),
         ("mods-list", mods_view(&facts, false), true),
+        ("mods-replace", replace, true),
         ("mods-clash", mods_view(&facts, true), true),
         ("mods-failed", failed_view.clone(), true),
         ("home-mods-on", mods_view(&facts, true), false),

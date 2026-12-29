@@ -11,6 +11,9 @@ use mvs_ui::launcher::{import_view::ImportEvent, words};
 use super::{ImportRequest, Worker, WorkerOp, serve, store_dir};
 use crate::launcher::setup_os;
 
+/// Only the game launched without cosmetics and its picture workers inherit this choice.
+pub(crate) const BASE_ONLY: &str = "MVS_PLAY_WITHOUT_COSMETICS";
+
 pub(super) fn selected(data: &Path) -> Result<Vec<PathBuf>, String> {
     let root = data.join("mods");
     if matches!(root.try_exists(), Ok(false)) {
@@ -22,7 +25,14 @@ pub(super) fn selected(data: &Path) -> Result<Vec<PathBuf>, String> {
 /// Recheck after opening. A launcher might have applied another profile to a shared
 /// store, or a folder might have acquired a manifest between Play and the game.
 pub(crate) fn open(dir: &Path, data: &Path) -> mvs_store::Result<Store> {
+    open_for_play(dir, data, std::env::var_os(BASE_ONLY).is_some())
+}
+
+fn open_for_play(dir: &Path, data: &Path, base_only: bool) -> mvs_store::Result<Store> {
     let store = Store::open(dir)?;
+    if base_only {
+        return Ok(store.base());
+    }
     match selected(data) {
         Ok(mods) if matches_open_store(&store, &mods) => return Ok(store),
         Ok(_) => eprintln!("mvs: cosmetic layer does not match the enabled paks, using the base store"),
@@ -56,6 +66,9 @@ fn request(data: &Path, dir: &Path) -> Option<ImportRequest> {
 
 /// Run only on a normal Play with this data folder's game lock, before opening the store.
 pub fn prepare(data: &Path, dir: &Path) {
+    if std::env::var_os(BASE_ONLY).is_some() {
+        return;
+    }
     let Some(req) = request(data, dir) else { return };
     let mut worker = match Worker::start(WorkerOp::Mods, &req) {
         Ok(worker) => worker,
@@ -113,8 +126,21 @@ fn direct_play_refreshes_only_the_configured_store_and_ignores_a_stale_layer() {
         kinds: Default::default(),
     };
     write_layer(&layer_dir(&dir), &layer).unwrap();
+    let mut req = request(&data, &dir).expect("verify a layer without path hints once");
+    // A launcher with an explicit store can verify the old layer without a local beta setup.
+    req.store = Some(dir.clone());
+    req.data_root = data.join("no-setup");
+    assert_eq!(serve::serve(WorkerOp::Mods, &req, &serve::Out::default(), &Default::default()), 0);
     assert!(request(&data, &dir).is_none());
     assert!(open(&dir, &data).unwrap().mods_layer().is_some());
+    assert!(open_for_play(&dir, &data, true).unwrap().mods_layer().is_none());
+    let profile = data.join("mods.json");
+    fs::create_dir(&profile).unwrap();
+    assert!(selected(&data).is_err());
+    assert!(request(&data, &dir).is_none());
+    assert!(open_for_play(&dir, &data, true).unwrap().mods_layer().is_none());
+    assert!(Store::open(&dir).unwrap().mods_layer().is_some());
+    fs::remove_dir(&profile).unwrap();
     fs::write(folder.join("fighter.toml"), b"[").unwrap();
     assert!(request(&data, &dir).is_none());
     assert!(open(&dir, &data).unwrap().mods_layer().is_none());

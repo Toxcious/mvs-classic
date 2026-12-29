@@ -131,6 +131,63 @@ fn a_layer_is_current_until_a_mod_or_the_base_changes() {
 }
 
 #[test]
+fn verify_legacy_paks_once_before_remembering_their_paths() {
+    let dir = tmp("hints");
+    let file = dir.join("a.pak");
+    let mods = std::slice::from_ref(&file);
+    std::fs::write(&file, b"ours").unwrap();
+    store_with_layer(&dir, mods);
+    let layer = layer_dir(&dir);
+    let mut m = read_layer(&layer).unwrap().unwrap();
+    m.mods[0].source = None;
+    write_layer(&layer, &m).unwrap();
+    let other = dir.join("folder/a.pak");
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::write(&other, b"else").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&other)
+        .unwrap()
+        .set_modified(file.metadata().unwrap().modified().unwrap())
+        .unwrap();
+    assert!(!refresh_hints(&dir, &[other]).unwrap());
+    assert!(!mods_current(&dir, mods));
+    assert!(read_layer(&layer).unwrap().unwrap().mods[0].source.is_none());
+    let lock = StoreLock::take(&dir).unwrap();
+    assert!(refresh_hints(&dir, mods).is_err());
+    drop(lock);
+    assert!(refresh_hints(&dir, mods).unwrap());
+    assert!(mods_current(&dir, mods));
+    assert_eq!(read_layer(&layer).unwrap().unwrap().mods[0].source, source_hint(&file));
+    assert!(matches_open_store(&mvs_store::Store::open(&dir).unwrap(), mods));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn a_locked_pak_leaves_the_other_cosmetics_applied_until_it_can_be_retried() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tmp("locked");
+    let mods = [dir.join("good.pak"), dir.join("busy.pak")];
+    std::fs::write(&mods[0], b"good").unwrap();
+    std::fs::write(&mods[1], b"busy").unwrap();
+    store_with_layer(&dir, &mods);
+    let layer = layer_dir(&dir);
+    let mut m = read_layer(&layer).unwrap().unwrap();
+    let busy = std::fs::File::options().read(true).share_mode(0).open(&mods[1]).unwrap();
+    let refused = view::pak_info(&mods[1]);
+    assert!(refused.refused.is_some());
+    assert_eq!(refused.bytes, 4);
+    m.mods[1] = layer_mod(&mods[1], &refused);
+    write_layer(&layer, &m).unwrap();
+    assert!(mods_current(&dir, &mods));
+    assert!(matches_open_store(&mvs_store::Store::open(&dir).unwrap(), &mods));
+    drop(busy);
+    assert!(!mods_current(&dir, &mods));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn no_mods_delete_the_layer() {
     let dir = tmp("clear");
     let m = dir.join("x_P.pak");

@@ -720,6 +720,9 @@ pub fn large_mod(bytes: u64) -> String {
 pub fn mod_added(name: &str) -> String {
     format!("Added {name}.")
 }
+pub fn cosmetic_copy(file: &str, bytes: u64) -> String {
+    format!("{file}  \u{b7}  {}", size(bytes))
+}
 pub fn mod_replaced(name: &str) -> String {
     format!("Replaced {name} with the new copy.")
 }
