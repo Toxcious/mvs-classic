@@ -954,15 +954,19 @@ impl Gpu {
 
     /// Keep the material's culling and winding. The rect only affects the
     /// clipped state, so a normal draw after this needs no rect reset.
-    pub(crate) fn clipped_raster(&self, raster: StateId, [left, top, right, bottom]: [i32; 4]) -> StateId {
+    pub(crate) fn clipped_raster(&self, raster: StateId, rect: [i32; 4]) -> StateId {
         let key = match &self.cache().states[raster.0 as usize] {
             State::Raster(_, key) => *key,
             s => panic!("{raster:?} is not a rasterizer state: {s:?}"),
         };
+        self.set_scissor(rect);
+        self.state(StateKey::Clipped(key))
+    }
+
+    pub(crate) fn set_scissor(&self, [left, top, right, bottom]: [i32; 4]) {
         let rect = mvs_d3d::Foundation::RECT { left, top, right, bottom };
         // SAFETY: the immediate context copies the single rect during this call.
         unsafe { self.ctx.RSSetScissorRects(Some(&[rect])) };
-        self.state(StateKey::Clipped(key))
     }
 
     /// Sets the blend, rasterizer and depth-stencil states and the stencil reference.

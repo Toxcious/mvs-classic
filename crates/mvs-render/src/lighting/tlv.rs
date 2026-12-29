@@ -8,7 +8,7 @@ use mvs_d3d::Direct3D11::*;
 use mvs_d3d::Dxgi::Common::*;
 use mvs_data::stage::TlvShadow;
 use mvs_material::jsonbin::{BodyRef, JsonBin};
-use mvs_material::{Frequency, ShaderCode};
+use mvs_material::{Frequency, Sha1};
 use mvs_view::Camera;
 use serde::Deserialize;
 
@@ -112,6 +112,7 @@ struct StaticShadow {
 struct Inject {
     ps: ShaderId,
     shadow_register: u32,
+    bounded: bool,
 }
 
 /// The volume's two cascades' bounds: the box's minimum corner and its size (a cube).
@@ -119,6 +120,46 @@ struct Inject {
 pub struct Cascade {
     pub min: [f32; 3],
     pub size: f32,
+}
+
+/// A half-open box of volume texels, ordered x, y, slice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct InjectionBox {
+    lo: [u32; 3],
+    hi: [u32; 3],
+}
+
+impl InjectionBox {
+    const FULL: Self = Self { lo: [0; 3], hi: [DIM; 3] };
+
+    fn empty(self) -> bool {
+        (0..3).any(|k| self.lo[k] >= self.hi[k])
+    }
+
+    fn local(c: Cascade, p: [f32; 3], inv_radius: f32) -> Self {
+        // Both point permutations discard outside 1 / (InvRadius * InvRadius) in squared
+        // distance before computing the light or sampling its shadow. Use the uploaded f32
+        // position. The PS takes x/y at grid lines and z at slice centres. Pad by two cells
+        // for the half-cell offset, inclusive radius test, interpolation and float roundoff.
+        let voxel = c.size / DIM as f32;
+        if !(1.0..=1024.0).contains(&voxel)
+            || !(0.000001..=1.0).contains(&inv_radius)
+            || !p.into_iter().chain(c.min).all(|x| x.abs() <= 1_000_000.0)
+        {
+            return Self::FULL;
+        }
+        // Inflate before rounding outwards, including when the radius dwarfs a cell.
+        let radius = 1.001 / f64::from(inv_radius);
+        let mut b = Self::FULL;
+        for (k, position) in p.into_iter().enumerate() {
+            let d = f64::from(position) - f64::from(c.min[k]);
+            let lower = (d - radius) / f64::from(voxel) - 2.0;
+            let upper = (d + radius) / f64::from(voxel) + 2.0;
+            b.lo[k] = lower.floor().clamp(0.0, f64::from(DIM)) as u32;
+            b.hi[k] = upper.ceil().clamp(0.0, f64::from(DIM)) as u32;
+        }
+        b
+    }
 }
 
 #[derive(Debug)]
@@ -144,6 +185,7 @@ pub struct Tlv {
     add: StateId,
     opaque: StateId,
     raster: StateId,
+    clipped: StateId,
     depth: StateId,
     point_clamp: StateId,
     bilinear_clamp: StateId,
@@ -162,12 +204,12 @@ fn bad(what: &str, why: impl Into<String>) -> Error {
 }
 
 /// The global shader `ty` (permutation 0) at `freq`, created.
-fn global(gpu: &Gpu, assets: &Assets, ty: &str, freq: Frequency) -> Result<(ShaderId, std::sync::Arc<ShaderCode>)> {
+fn global(gpu: &Gpu, assets: &Assets, ty: &str, freq: Frequency) -> Result<(ShaderId, Sha1)> {
     let g = assets.global_shaders();
     let row = g.find(ty, 0, freq).ok_or_else(|| bad("global shader cache", format!("no {ty} at {freq:?}")))?;
     let sha = g.shaders.code(row);
     let code = assets.code(sha)?;
-    Ok((gpu.shader_by(sha, &code)?, code))
+    Ok((gpu.shader_by(sha, &code)?, sha))
 }
 
 /// A volume texture of the cascades: PF_FloatRGBA, DIM cubed.
@@ -365,8 +407,12 @@ pub fn level_shadows<'a>(
 
 impl Tlv {
     pub fn new(gpu: &Gpu, assets: &Assets) -> Result<Tlv> {
-        let (vs, _) = global(gpu, assets, "FWriteToSliceVS", Frequency::Vertex)?;
-        let (gs, _) = global(gpu, assets, "FWriteToSliceGS", Frequency::Geometry)?;
+        let (vs, vs_code) = global(gpu, assets, "FWriteToSliceVS", Frequency::Vertex)?;
+        let (gs, gs_code) = global(gpu, assets, "FWriteToSliceGS", Frequency::Geometry)?;
+        // Only these slice shaders and local light shaders have verified UVs, MinZ
+        // and a radius discard before shadow sampling. Other versions draw in full.
+        let known_slices = Some(vs_code) == Sha1::parse("2BBED87C942EF2459E122636BAD5A15C322F2D81")
+            && Some(gs_code) == Sha1::parse("39E3BC937C9A3C90AEFF11549859EDDD416EC743");
         let (filter, _) = global(gpu, assets, "FFilterTranslucentVolumePS", Frequency::Pixel)?;
         let m = assets.material(INJECT_MATERIAL)?;
         let inject = |ty: &str, shadow_register: u32| -> Result<Inject> {
@@ -386,7 +432,11 @@ impl Tlv {
             if names[..3] != ["", "View", "DeferredLightUniforms"] {
                 return Err(bad(ty, format!("uniform buffers {names:?}")));
             }
-            Ok(Inject { ps: gpu.shader_by(sha, &code)?, shadow_register })
+            let bounded = known_slices
+                && ty != INJECT_DIRECTIONAL
+                && (Some(sha) == Sha1::parse("D2E0C2B10BF4753DE33083744BDDF90E8A71A68C")
+                    || Some(sha) == Sha1::parse("E9A0DCEFC4727C40F87112716A7B552282BF6DC0"));
+            Ok(Inject { ps: gpu.shader_by(sha, &code)?, shadow_register, bounded })
         };
         // (000b5744: t0 the atmosphere transmittance, t1 the static shadow, t2 the cloud shadow; 0011641b: t0
         // the static shadow)
@@ -409,6 +459,13 @@ impl Tlv {
         };
         add.targets[0] = one_one;
         add.targets[1] = one_one;
+        let raster = RasterKey {
+            fill: D3D11_FILL_SOLID.0 as u8,
+            cull: D3D11_CULL_NONE.0 as u8,
+            front_ccw: false,
+            depth_bias: 0,
+            slope_scaled_depth_bias: 0,
+        };
         Ok(Tlv {
             warmed: false,
             vs,
@@ -427,13 +484,8 @@ impl Tlv {
             filtered: [[volume(gpu)?, volume(gpu)?], [volume(gpu)?, volume(gpu)?]],
             add: gpu.state(StateKey::Blend(add)),
             opaque: gpu.state(StateKey::Blend(BlendKey::OPAQUE)),
-            raster: gpu.state(StateKey::Raster(RasterKey {
-                fill: D3D11_FILL_SOLID.0 as u8,
-                cull: D3D11_CULL_NONE.0 as u8,
-                front_ccw: false,
-                depth_bias: 0,
-                slope_scaled_depth_bias: 0,
-            })),
+            raster: gpu.state(StateKey::Raster(raster)),
+            clipped: gpu.state(StateKey::Clipped(raster)),
             depth: gpu.state(StateKey::Depth(DepthKey {
                 depth_write: false,
                 depth_func: D3D11_COMPARISON_ALWAYS.0 as u8,
@@ -480,6 +532,10 @@ impl Tlv {
     /// Clears the volume, injects every light that affects translucency (no lighting channel test; the light set
     /// holds no Static light), then filters each cascade, each light with its static shadow map of `shadows` (by name).
     pub fn draw(&mut self, fr: &Frame, shadows: TlvShadows<'_>) -> Result<()> {
+        self.draw_view(fr, shadows, false)
+    }
+
+    pub(crate) fn draw_view(&mut self, fr: &Frame, shadows: TlvShadows<'_>, stage: bool) -> Result<()> {
         let maps = match shadows {
             TlvShadows::Stage => Some(&self.shadows),
             TlvShadows::Menu(m) => m,
@@ -500,41 +556,77 @@ impl Tlv {
         gpu.viewport([0, 0, DIM, DIM]);
         gpu.set_states(self.add, self.raster, self.depth, 0);
         gpu.set_geometry_shader(Some(self.gs));
+        self.bind_quad(gpu)?;
         let lights = &fr.lights;
-        // Deviation: every translucent light is injected (no ShouldRenderLight frustum / screen-radius cull),
-        // each over the whole volume (the build rasterizes a local light's bounds; the PS discards past the
-        // radius). The inverse-squared shader is picked by a 0 falloff exponent, not bInverseSquared (no stage light
-        // has one).
+        let point = gpu.sampler(self.point_clamp);
+        let samplers = [Some(point.clone()), Some(point.clone()), Some(point)];
+        let cbs = [Some(self.ps_globals.buf.clone()), Some(fr.scene.view.buf.clone()), Some(self.light.buf.clone())];
+        // SAFETY: buffers and samplers of this device. Both cascades read the same buffers as they are updated.
+        unsafe {
+            gpu.ctx.VSSetConstantBuffers(0, Some(&[Some(self.vs_globals.buf.clone())]));
+            gpu.ctx.PSSetConstantBuffers(0, Some(&cbs));
+            gpu.ctx.PSSetSamplers(0, Some(&samplers));
+        }
+        let mut last_rect = [0, 0, DIM, DIM];
+        let mut clipped = false;
+        // Deviation: the build rasterizes a local light's bounds. Use padded bounds on stages and
+        // the whole volume elsewhere or for an unknown shader. No ShouldRenderLight frustum or
+        // screen-radius cull. A zero falloff exponent selects inverse square (no stage light has one).
         for l in lights.directional.iter().chain(&lights.radial).filter(|l| l.translucent) {
             let inject = match (l.kind, l.falloff_exponent == 0.0) {
                 (LightKind::Directional, _) => &self.directional,
                 (_, false) => &self.local,
                 (_, true) => &self.local_inverse_squared,
             };
+            let bounds = if stage && inject.bounded {
+                let p = l.position.map(|v| v as f32);
+                self.cascades.map(|c| InjectionBox::local(c, p, l.inv_radius))
+            } else {
+                [InjectionBox::FULL; 2]
+            };
+            if bounds.iter().all(|b| b.empty()) {
+                continue;
+            }
             gpu.write_rows(&self.light, &light_rows(l));
             let shadow = maps.and_then(|m| m.0.iter().find(|s| s.light == l.name));
             gpu.set_shaders(self.vs, Some(inject.ps));
             let mut srvs: [Option<ID3D11ShaderResourceView>; 3] = [None, None, None];
             srvs[inject.shadow_register as usize] = shadow.map_or(&self.white, |s| &s.texture).srv.clone();
-            let point = gpu.sampler(self.point_clamp);
-            let samplers = [Some(point.clone()), Some(point.clone()), Some(point)];
-            for c in 0..2 {
+            // SAFETY: views of this device, unchanged between the cascades.
+            unsafe { gpu.ctx.PSSetShaderResources(0, Some(&srvs)) };
+            for (c, b) in bounds.into_iter().enumerate() {
+                if b.empty() {
+                    continue;
+                }
+                // Keep the full viewport and UVs. FWriteToSliceVS adds MinZ to SV_InstanceID.
+                if vs[0][0] != b.lo[2] {
+                    vs[0][0] = b.lo[2];
+                    gpu.write_rows(&self.vs_globals, &vs);
+                }
+                let rect = [b.lo[0], b.lo[1], b.hi[0], b.hi[1]];
+                if rect != last_rect {
+                    gpu.set_scissor(rect.map(|x| x as i32));
+                    if !clipped {
+                        gpu.set_states(self.add, self.clipped, self.depth, 0);
+                        clipped = true;
+                    }
+                    last_rect = rect;
+                }
                 gpu.write_rows(&self.ps_globals, &inject_globals(l, shadow, c as u32));
                 let rtvs = [self.raw[c][0].rtv.clone(), self.raw[c][1].rtv.clone()];
-                let cbs =
-                    [Some(self.ps_globals.buf.clone()), Some(fr.scene.view.buf.clone()), Some(self.light.buf.clone())];
-                // SAFETY: the pipeline set above; buffers, views and samplers of this device.
+                // SAFETY: this cascade's views and the four vertices bound above.
                 unsafe {
                     gpu.ctx.OMSetRenderTargets(Some(&rtvs), None);
-                    gpu.ctx.VSSetConstantBuffers(0, Some(&[Some(self.vs_globals.buf.clone())]));
-                    gpu.ctx.PSSetConstantBuffers(0, Some(&cbs));
-                    gpu.ctx.PSSetShaderResources(0, Some(&srvs));
-                    gpu.ctx.PSSetSamplers(0, Some(&samplers));
+                    gpu.ctx.DrawInstanced(4, b.hi[2] - b.lo[2], 0, 0);
                 }
-                self.rasterize(gpu)?;
             }
         }
 
+        // The filter always reads and writes whole cascades, starting at slice zero.
+        if vs[0][0] != 0 {
+            vs[0][0] = 0;
+            gpu.write_rows(&self.vs_globals, &vs);
+        }
         // FilterTranslucentVolumeLighting: TexelSize 1 / Dim.
         let mut fg = [[0u32; 4]; 3];
         put(&mut fg, 36, &[1.0 / DIM as f32]);
@@ -548,12 +640,11 @@ impl Tlv {
             // SAFETY: as above; the raw volume is read while the filtered one is written.
             unsafe {
                 gpu.ctx.OMSetRenderTargets(Some(&rtvs), None);
-                gpu.ctx.VSSetConstantBuffers(0, Some(&[Some(self.vs_globals.buf.clone())]));
                 gpu.ctx.PSSetConstantBuffers(0, Some(&[Some(self.filter_globals.buf.clone())]));
                 gpu.ctx.PSSetShaderResources(0, Some(&srvs));
                 gpu.ctx.PSSetSamplers(0, Some(&[Some(bilinear.clone()), Some(bilinear.clone())]));
+                gpu.ctx.DrawInstanced(4, DIM, 0, 0);
             }
-            self.rasterize(gpu)?;
             // SAFETY: unbinds the targets before the next cascade reads nothing of them.
             unsafe { gpu.ctx.OMSetRenderTargets(None, None) };
         }
@@ -568,7 +659,7 @@ impl Tlv {
     }
 
     /// RasterizeToVolumeTexture: the quad once per slice (the geometry shader routes each to its slice).
-    fn rasterize(&self, gpu: &Gpu) -> Result<()> {
+    fn bind_quad(&self, gpu: &Gpu) -> Result<()> {
         let elems = [
             InputElement {
                 semantic: ATTRIBUTE,
@@ -593,7 +684,6 @@ impl Tlv {
         unsafe {
             gpu.ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
             gpu.ctx.IASetVertexBuffers(0, 2, Some(vbs.as_ptr()), Some(strides.as_ptr()), Some(offsets.as_ptr()));
-            gpu.ctx.DrawInstanced(4, DIM, 0, 0);
         }
         Ok(())
     }
@@ -658,6 +748,46 @@ mod tests {
             // UE view axes from world: X right = world Y, Y up = world Z, Z forward = world X.
             translated_world_to_view: [[0.0, 0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0; 4]],
             view_to_clip: p,
+        }
+    }
+
+    #[test]
+    fn local_bounds_keep_every_sample_in_reach_of_the_light() {
+        // A narrow light at a different offset on each axis catches transposed bounds.
+        let c = Cascade { min: [-20.0, 40.0, 200.0], size: DIM as f32 };
+        let b = InjectionBox::local(c, [-14.0, 62.0, 247.0], 1.0);
+        for (k, centre) in [6, 22, 47].into_iter().enumerate() {
+            assert!((b.lo[k]..b.hi[k]).contains(&centre));
+        }
+        // Check each axis at the sample positions reconstructed by the injection shader.
+        for (min, voxel) in [(0.0, 1.0), (-999_900.0, 1.125), (930_000.0, 37.125)] {
+            let c = Cascade { min: [min; 3], size: voxel * DIM as f32 };
+            let mut cropped = false;
+            let mut skipped = false;
+            for x in [-20.0, -0.5, 0.0, 14.5, 32.0, 63.5, 64.0, 96.0] {
+                for inv in [0.125, 1.0 / voxel, 0.001] {
+                    let p = min + x * voxel;
+                    let b = InjectionBox::local(c, [p; 3], inv);
+                    cropped |= !b.empty() && b != InjectionBox::FULL;
+                    skipped |= b.empty();
+                    for i in 0..DIM {
+                        let t = i as f32 + 0.5;
+                        let xy = (t / DIM as f32) / c.size.recip() + min - voxel * 0.5;
+                        let z = t * voxel + min;
+                        for (k, s) in [xy, xy, z].into_iter().enumerate() {
+                            if (s - p) * (s - p) <= 1.0 / (inv * inv) {
+                                assert!((b.lo[k]..b.hi[k]).contains(&i));
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(cropped && skipped);
+            for inv in [0.0, f32::NAN] {
+                assert_eq!(InjectionBox::local(c, [0.0; 3], inv), InjectionBox::FULL);
+            }
+            let bad = Cascade { min: [f32::NAN; 3], ..c };
+            assert_eq!(InjectionBox::local(bad, [0.0; 3], 1.0), InjectionBox::FULL);
         }
     }
 

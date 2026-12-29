@@ -1599,7 +1599,7 @@ impl Renderer {
                 || (passes.particles && self.particles.reads_volume())
             {
                 let shadows = if menu { self.menu.tlv_shadows() } else { crate::lighting::tlv::TlvShadows::Stage };
-                self.tlv.draw(&fr, shadows)?;
+                self.tlv.draw_view(&fr, shadows, stage)?;
                 self.translucency.set_volume(self.tlv.srvs());
             } else {
                 self.translucency.set_volume(Default::default());
