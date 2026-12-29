@@ -514,20 +514,56 @@ impl SkinnedActor {
         }
     }
 
+    fn local_bone(&self, i: usize) -> Mat4 {
+        let p = &self.bones;
+        let f = |v: &[f32], k: usize| f64::from(v[k]);
+        let t = [f(&p.t, i * 3), f(&p.t, i * 3 + 1), f(&p.t, i * 3 + 2)];
+        let s = [f(&p.s, i * 3), f(&p.s, i * 3 + 1), f(&p.s, i * 3 + 2)];
+        math::compose(t, p.quat(i), s)
+    }
+
     /// The bones' component-space matrices in the view's space (three's matrixWorld under the model: the plain
     /// product down each chain).
     pub fn bones_cs(&self) -> Vec<Mat4> {
         let p = &self.bones;
         let mut out: Vec<Mat4> = Vec::with_capacity(p.n);
         for i in 0..p.n {
-            let f = |v: &[f32], k: usize| f64::from(v[k]);
-            let t = [f(&p.t, i * 3), f(&p.t, i * 3 + 1), f(&p.t, i * 3 + 2)];
-            let s = [f(&p.s, i * 3), f(&p.s, i * 3 + 1), f(&p.s, i * 3 + 2)];
-            let local = math::compose(t, p.quat(i), s);
+            let local = self.local_bone(i);
             let pa = self.parents.get(i).copied().unwrap_or(-1);
             out.push(if pa < 0 { local } else { math::mul(&out[pa as usize], &local) });
         }
         out
+    }
+
+    /// One attachment point in the current pose, even while the mesh is hidden.
+    pub(crate) fn bone_world(&self, bone: usize) -> Option<Xform> {
+        if bone >= self.bones.n {
+            return None;
+        }
+        // Keep the usual wrist chain on the stack. A longer rig can spill the rest.
+        let mut path = [0; 32];
+        let mut len = 0;
+        let mut spill = Vec::new();
+        let mut root = bone;
+        while let Ok(parent) = usize::try_from(self.parents.get(root).copied().unwrap_or(-1)) {
+            if parent >= root {
+                return None;
+            }
+            if len < path.len() {
+                path[len] = root;
+                len += 1;
+            } else {
+                spill.push(root);
+            }
+            root = parent;
+        }
+        // As in bones_cs, start with the root itself and multiply towards the child.
+        let mut cs = self.local_bone(root);
+        for &i in path[..len].iter().chain(&spill).rev() {
+            cs = math::mul(&cs, &self.local_bone(i));
+        }
+        let world = crate::actors::xform_mat(&self.xf);
+        Some(crate::actors::mat_xform(&math::mul(&world, &math::to_ue(&cs))))
     }
 
     /// Every bone's UE world transform now, by name (a bone follow's bone: a mirrored one with its Y
@@ -559,6 +595,57 @@ mod tests {
 
     fn at(x: f64) -> Xform {
         Xform { loc: [x, 0.0, 0.0], rot: IDENT, scale: [1.0; 3] }
+    }
+
+    #[test]
+    fn one_bone_matches_the_full_pose_through_a_blend() {
+        // Bones 2 and 3 share a parent. The branch from 3 runs past 64 links.
+        let mut parents: Vec<i32> = (-1..69).collect();
+        parents[3] = 1;
+        let n = parents.len();
+        let skeleton = crate::mesh::SkeletonEntry {
+            path: "rig".into(),
+            bones: (0..n).map(|i| format!("bone{i}")).collect(),
+            parents,
+            pose: vec![0.0; 10 * n],
+            modes: Vec::new(),
+        };
+        let mut p = Pose { n, t: [0.1, -0.2, 0.3].repeat(n), r: [0.0, 0.0, 0.0, 1.0].repeat(n), s: vec![1.0; 3 * n] };
+        p.r[..4].copy_from_slice(&[0.0, 0.6, 0.0, 0.8]);
+        p.r[40 * 4..41 * 4].copy_from_slice(&[0.0, 0.0, 0.6, 0.8]);
+        p.s[3] = 1.25;
+        p.t[6] = 50.0;
+        let info = Arc::new(MeshInfo {
+            path: "m".into(),
+            slots: Vec::new(),
+            sections: Vec::new(),
+            skeleton: Some(skeleton),
+            inv_ref: Vec::new(),
+            rest: p.clone(),
+            used_joints: Vec::new(),
+        });
+        let mut v = SkinnedActor::new(info, &[]);
+        v.ticked(1);
+        v.set(&at(4.0));
+        v.show(&p);
+        p.r[12..16].copy_from_slice(&[0.6, 0.0, 0.0, 0.8]);
+        p.t[3] = -0.7;
+        v.ticked(2);
+        v.set(&Xform { scale: [1.5, -2.0, 0.75], ..at(-8.0) });
+        v.show(&p);
+        v.visible = false;
+
+        let bits = |x: Xform| (x.loc.map(f64::to_bits), x.rot.map(f64::to_bits), x.scale.map(f64::to_bits));
+        for alpha in [0.25, 0.75, 1.0] {
+            v.present(alpha);
+            let mut all = Vec::new();
+            v.bones_world(&mut all);
+            assert_eq!(all.len(), n);
+            for (i, (_, expected)) in all.into_iter().enumerate() {
+                assert_eq!(bits(v.bone_world(i).unwrap()), bits(expected), "bone {i} at {alpha}");
+            }
+        }
+        assert!(v.bone_world(n).is_none());
     }
 
     /// ticked(): every set() of a tick keeps the tick's place, present(a) blends from the previous tick's last one.

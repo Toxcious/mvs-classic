@@ -151,9 +151,7 @@ pub(super) fn unscale(m: &Rows) -> (Rows, V3) {
 /// `boneUE`: bone `b` of a skinned view as last set and shown: its world location and rows with its world scale in
 /// them.
 pub(super) fn bone_ue(sk: &SkinnedActor, b: usize) -> Option<(V3, Rows)> {
-    let mut all = Vec::new();
-    sk.bones_world(&mut all);
-    let x = &all.get(b)?.1;
+    let x = sk.bone_world(b)?;
     Some((x.loc, std::array::from_fn(|n| x.rot[n] * x.scale[n / 3])))
 }
 
