@@ -33,7 +33,7 @@ fn reference(row: &Header, entry: &Entry) -> FighterRef {
         id: entry.id.clone(),
         name: entry.name.clone(),
         version: row.version,
-        play: hex(&entry.play),
+        play: hex(&row.replay_play(entry)),
         visual: hex(&entry.visual),
         revision: hex(&entry.digest),
     }
@@ -101,7 +101,11 @@ fn exact(row: &Header, pin: &FighterRef, setup: &MatchSetup) -> Result<Entry, St
     }
     let slots = row.slots(setup).ok_or(REPLAY_FIGHTER_INVALID)?;
     let entry = row.load_slots(inspector::enabled(), slots)?;
-    if reference(row, &entry) != *pin {
+    let mut expected = reference(row, &entry);
+    if row.base.is_some() && expected.play != pin.play && row.early_variant_play(&pin.play)? {
+        expected.play.clone_from(&pin.play);
+    }
+    if expected != *pin {
         return Err(replay_fighter_missing(&pin.id, &pin.revision));
     }
     Ok(entry)
@@ -206,10 +210,42 @@ mod tests {
         let data = with_variant("replay-alt", "eclipse");
         let file = data.0.join("mods/brook/fighter.toml");
         let pair = setup(ALT, ALT);
-        let plan = Plan::installed(&data.0, false).unwrap().select(&pair).unwrap();
+        let mut plan = Plan::installed(&data.0, false).unwrap().select(&pair).unwrap();
         let refs = pins(&plan, &pair).unwrap();
         assert_eq!(refs.len(), 1);
         assert_eq!(refs[0].id, ALT);
+        // The first format 4 recordings used this variant's online hash.
+        let (bytes, source) = mvs_fighter_format::author::load(&file).unwrap();
+        let mut manifest: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let fields = manifest.as_object_mut().unwrap();
+        fields.remove("name");
+        fields.remove("version");
+        fields.insert("perks".into(), serde_json::json!([]));
+        let legacy = |numerics: u32| {
+            use sha2::{Digest, Sha256};
+            let mut play = Sha256::new();
+            play.update(b"mvs-fighter:variant:1\0");
+            play.update(mvs_pak::setup::build_id().unwrap());
+            play.update([0]);
+            play.update(1_212_780_478_003_u64.to_le_bytes());
+            play.update(numerics.to_le_bytes());
+            play.update(manifest.to_string());
+            play.update((source.len() as u64).to_le_bytes());
+            play.update(source.as_bytes());
+            let mut old = refs.clone();
+            old[0].play = hex(&play.finalize().into());
+            old
+        };
+        let old = legacy(7);
+        assert!(resolve(&data.0, &old, &pair).is_ok(), "the previous numerics version");
+        assert!(resolve(&data.0, &legacy(3), &pair).is_ok(), "the first variant recording");
+        assert!(resolve(&data.0, &legacy(2), &pair).is_err(), "before variants existed");
+        // New recordings do not change with the online compatibility hash.
+        Arc::make_mut(&mut Arc::make_mut(&mut plan.0)[0]).play[0] ^= 1;
+        assert_eq!(pins(&plan, &pair).unwrap(), refs);
+        let mut changed = refs.clone();
+        changed[0].play = "00".repeat(32);
+        assert!(resolve(&data.0, &changed, &pair).is_err());
         fs::remove_dir_all(data.0.join("mods/eclipse")).unwrap();
         assert!(available(&data.0, &refs, &pair).is_ok());
         let load = || resolve(&data.0, &refs, &pair);
@@ -232,10 +268,12 @@ mod tests {
         fs::write(&settings, b"broken settings").unwrap();
         assert!(available(&data.0, &refs, &pair).is_ok());
         let held = load().unwrap();
+        assert!(resolve(&data.0, &old, &pair).is_ok(), "the old recording uses the approved archive");
         assert_eq!(fs::read(&settings).unwrap(), b"broken settings");
         let copy = mod_cache::lookup(&data.0, "fighter", ALT, &refs[0].revision).unwrap();
         fs::write(copy.join("fighter.toml"), variant("taz")).unwrap();
         assert!(load().is_err(), "revalidate cached bytes on Watch");
+        assert!(resolve(&data.0, &old, &pair).is_err(), "legacy pins still check the archived bytes");
         assert_eq!(held.select(&pair).unwrap(), plan, "the admitted match holds its bytes");
     }
 
@@ -322,7 +360,7 @@ mod tests {
         use mvs_sim::InputState;
         let root = std::env::var_os("MVS_STORE").map_or_else(mvs_store::dev_store_dir, std::path::PathBuf::from);
         let Ok(store) = mvs_store::Store::open(root) else {
-            eprintln!("note: no store; replay simulation not checked");
+            eprintln!("skip: no store; replay simulation not checked");
             return;
         };
         let data = with_variant("replay-roundtrip", "spark");

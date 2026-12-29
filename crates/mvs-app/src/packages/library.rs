@@ -268,7 +268,7 @@ pub(super) fn online_catalog(data: &Path) -> Result<Arc<Catalog>, String> {
     if !settings.on || settings.enabled.is_empty() {
         return Ok(Arc::default());
     }
-    required(data, settings.enabled)
+    required(data, settings.enabled, false)
 }
 
 pub(super) fn online_subset(data: &Path, ids: BTreeSet<String>) -> Result<Arc<Catalog>, String> {
@@ -276,10 +276,11 @@ pub(super) fn online_subset(data: &Path, ids: BTreeSet<String>) -> Result<Arc<Ca
     if !settings.on || !ids.is_subset(&settings.enabled) {
         return Err("Enabled fighters changed since joining.".into());
     }
-    required(data, ids)
+    let subset = ids != settings.enabled;
+    required(data, ids, subset)
 }
 
-fn required(data: &Path, ids: BTreeSet<String>) -> Result<Arc<Catalog>, String> {
+fn required(data: &Path, ids: BTreeSet<String>, subset: bool) -> Result<Arc<Catalog>, String> {
     super::rig::cache_at(data);
     let expected = ids.len();
     let limit = mvs_protocol::fighters::MAX_FIGHTERS;
@@ -287,7 +288,15 @@ fn required(data: &Path, ids: BTreeSet<String>) -> Result<Arc<Catalog>, String> 
         return Err(mvs_ui::menu::custom_text::fighter_limit(limit));
     }
     let root = data.join(crate::launcher::folders::FIGHTERS);
-    let catalog = kept(root, Some(ids.clone()))?;
+    // A match reads the selected fighters' pictures from their pinned entries.
+    // Leave the full menu catalog on its shelf for results and the next lobby.
+    let catalog = if subset {
+        let catalog = Catalog::headers(&root, Some(&ids), true)?;
+        stamp(&root, &catalog, true)?;
+        Arc::new(catalog)
+    } else {
+        kept(root, Some(ids.clone()))?
+    };
     if catalog.rows.len() != expected {
         let mut problems = Vec::new();
         for id in &ids {
@@ -384,6 +393,12 @@ mod tests {
         let refreshed = online_catalog(&data).unwrap();
         assert!(!Arc::ptr_eq(&one, &refreshed));
         assert_eq!(wait(ask(&refreshed)).unwrap(), roster);
+        save(&["mod.test.here", "mod.test.more"]);
+        assert!(!online_catalog(&data).unwrap().warnings.is_empty());
+        let subset = online_subset(&data, BTreeSet::from(["mod.test.here".into()])).unwrap();
+        assert_eq!(subset.rows.len(), 1);
+        assert!(subset.warnings.is_empty(), "a shared subset need not decode the menu portraits again");
+        assert_eq!(wait(ask(&subset)).unwrap(), roster);
         let limit = mvs_protocol::fighters::MAX_FIGHTERS;
         let enabled = (0..=limit).map(|i| format!("mod.test.f{i}")).collect();
         Settings { on: true, enabled }.save(&data).unwrap();

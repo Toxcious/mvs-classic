@@ -152,6 +152,21 @@ fn manifest(path: &Path, bytes: Vec<u8>) -> Result<(Manifest, Vec<u8>, Definitio
     Ok((m, bytes, definition))
 }
 
+fn start_play(gameplay: &str, source: &str, variant: Option<(&str, u64, u32)>) -> Sha256 {
+    let mut play = Sha256::new();
+    if let Some((build, importer, numerics)) = variant {
+        play.update(b"mvs-fighter:variant:1\0");
+        play.update(build);
+        play.update([0]);
+        play.update(importer.to_le_bytes());
+        play.update(numerics.to_le_bytes());
+    }
+    play.update(gameplay);
+    play.update((source.len() as u64).to_le_bytes());
+    play.update(source.as_bytes());
+    play
+}
+
 fn hash_simulation(hash: &mut Sha256, play: &mut Sha256, json: &[u8], samples: &[u8]) {
     for digest in [hash, play] {
         digest.update(b"mvs-fighter:simulation:1\0");
@@ -226,6 +241,50 @@ impl Header {
         }
     }
 
+    /// A variant's base and overrides live in its manifest. Its online hash
+    /// also depends on the game's import and simulation versions, which can
+    /// change between recording and playback with the same package installed.
+    pub(super) fn replay_play(&self, entry: &Entry) -> [u8; 32] {
+        if self.base.is_some() { self.digest } else { entry.play }
+    }
+
+    fn play_manifest(&self, bytes: &[u8]) -> Result<String, String> {
+        let mut gameplay: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        let fields = gameplay.as_object_mut().ok_or("invalid fighter")?;
+        for key in [
+            "name",
+            "creator",
+            "page",
+            "version",
+            "roster",
+            "recommended",
+            "default_skin",
+            "costumes",
+            "move_list",
+            "rig",
+            "presentation",
+        ] {
+            fields.remove(key);
+        }
+        fields.insert("perks".into(), serde_json::json!(self.perks.iter().map(|p| &p.id).collect::<Vec<_>>()));
+        Ok(gameplay.to_string())
+    }
+
+    /// Early format 4 used the online hash with one importer and numerics 3 through 7.
+    /// Only variants with a legacy pin need a second read of their manifest.
+    pub(super) fn early_variant_play(&self, pin: &str) -> Result<bool, String> {
+        let (bytes, source) = author::load(&self.file)?;
+        if self.digest != <[u8; 32]>::from(Sha256::digest(&bytes)) {
+            return Ok(false);
+        }
+        let gameplay = self.play_manifest(&bytes)?;
+        let build = mvs_pak::setup::build_id().map_err(|why| why.to_string())?;
+        Ok((3..=7).rev().any(|n| {
+            let hash = start_play(&gameplay, &source, Some((&build, 1_212_780_478_003, n)));
+            super::online::hex(&hash.finalize().into()) == pin
+        }))
+    }
+
     /// The digest [`Entry::play`] holds, without the model and the sounds.
     pub(super) fn play(&self) -> Result<[u8; 32], String> {
         self.gameplay().map(|g| g.play)
@@ -249,39 +308,16 @@ impl Header {
         if self.digest != <[u8; 32]>::from(Sha256::digest(&bytes)) {
             return Err(at("manifest changed, reopen the Lab".into()));
         }
-        let mut gameplay: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        let fields = gameplay.as_object_mut().ok_or("invalid fighter")?;
-        for key in [
-            "name",
-            "creator",
-            "page",
-            "version",
-            "roster",
-            "recommended",
-            "default_skin",
-            "costumes",
-            "move_list",
-            "rig",
-            "presentation",
-        ] {
-            fields.remove(key);
-        }
-        fields.insert("perks".into(), serde_json::json!(m.perks.iter().map(|p| &p.id).collect::<Vec<_>>()));
-        let mut play = Sha256::new();
-        if m.variant.is_some() {
-            // The manifest includes the resolved roster key and every override.
-            // Peers must also agree on the import format and variant rules.
-            play.update(b"mvs-fighter:variant:1\0");
-            play.update(mvs_pak::setup::build_id().map_err(|why| at(why.to_string()))?);
-            play.update([0]);
-            let kind = mvs_import::kinds::kind(mvs_data::KIND).ok_or("missing gamedata importer")?;
-            play.update(kind.version().to_le_bytes());
-            play.update(mvs_sim::NUMERICS_VERSION.to_le_bytes());
-        }
-        play.update(gameplay.to_string());
+        let gameplay = self.play_manifest(&bytes)?;
         let source = rig::bake_paths(path, source, m.profile.half_height)?;
-        play.update((source.len() as u64).to_le_bytes());
-        play.update(source.as_bytes());
+        let mut play = if m.variant.is_some() {
+            // Peers must also agree on the import format and variant rules.
+            let build = mvs_pak::setup::build_id().map_err(|why| at(why.to_string()))?;
+            let kind = mvs_import::kinds::kind(mvs_data::KIND).ok_or("missing gamedata importer")?;
+            start_play(&gameplay, &source, Some((&build, kind.version(), mvs_sim::NUMERICS_VERSION)))
+        } else {
+            start_play(&gameplay, &source, None)
+        };
         let mut hash = Sha256::new();
         hash.update(u64::try_from(bytes.len()).expect("bounded manifest").to_le_bytes());
         hash.update(&bytes);

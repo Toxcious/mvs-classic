@@ -350,18 +350,53 @@ pub(crate) fn join_on_exit(handle: JoinHandle<()>) {
     WRITES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(handle);
 }
 
+/// The browser can open on the frame after a match. Keep its directory read
+/// pending through the file rename, without waiting for any large mod copies.
+static PUBLISHING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+pub(super) struct Publishing(PathBuf);
+
+impl Publishing {
+    pub(super) fn begin(folder: PathBuf) -> Self {
+        PUBLISHING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(folder.clone());
+        Self(folder)
+    }
+
+    pub(super) fn in_folder(folder: &Path) -> bool {
+        PUBLISHING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|p| p == folder)
+    }
+
+    pub(super) fn publish(self, file: &ReplayFile) -> std::io::Result<PathBuf> {
+        write_now(file, &self.0)
+    }
+}
+
+impl Drop for Publishing {
+    fn drop(&mut self) {
+        // Also runs when spawning the writer fails.
+        let mut pending = PUBLISHING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(i) = pending.iter().position(|p| p == &self.0) {
+            pending.swap_remove(i);
+        }
+    }
+}
+
 /// The replay written to `folder` on a thread of its own. Every replay stays: the player clears the folder.
 pub fn write(file: ReplayFile, folder: PathBuf) {
     let stage = file.header.map.as_deref().and_then(mvs_stage::package::find).and_then(|p| p.resident());
+    let writing = Publishing::begin(folder.clone());
     let spawned = std::thread::Builder::new().name("replay-write".to_owned()).spawn(move || {
+        match writing.publish(&file) {
+            Ok(path) => eprintln!("mvs: replay: {}", path.display()),
+            Err(e) => {
+                eprintln!("mvs: replay: in {}: {e}", folder.display());
+                return;
+            }
+        }
         if let Some(data) = folder.parent()
             && let Err(e) = super::stage::remember(data, &file.header, stage.as_deref())
         {
             eprintln!("mvs: replay: stage copy unavailable ({e})");
-        }
-        match write_now(&file, &folder) {
-            Ok(path) => eprintln!("mvs: replay: {}", path.display()),
-            Err(e) => eprintln!("mvs: replay: in {}: {e}", folder.display()),
         }
     });
     match spawned {

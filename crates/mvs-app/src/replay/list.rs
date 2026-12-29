@@ -37,8 +37,12 @@ impl Pending {
             self.0 = None;
         }
         if state.wanted && self.0.is_none() {
+            let folder = data.join(super::REPLAY_DIR);
+            if super::record::Publishing::in_folder(&folder) {
+                return;
+            }
             let data = data.to_owned();
-            self.0 = Some(mvs_load::spawn(move || entries_in(&data.join(super::REPLAY_DIR), &data)));
+            self.0 = Some(mvs_load::spawn(move || entries_in(&folder, &data)));
         }
         if self.0.as_mut().is_some_and(|job| wait || job.is_ready())
             && let Some(job) = self.0.take()
@@ -496,6 +500,34 @@ mod tests {
         h.kind = ReplayKind::Watch;
         h.winners = vec![1];
         assert_eq!(row_of(p, &h).result, ReplayResult::Watched { winner: "b".into() });
+    }
+
+    #[test]
+    fn opening_during_publication_waits_for_the_replay_only() {
+        let data = scratch("writing");
+        let folder = data.join(super::super::REPLAY_DIR);
+        let writing = super::super::record::Publishing::begin(folder.clone());
+        let mut s = ReplaysState { wanted: true, ..Default::default() };
+        serve_with(&mut s, &data, |_, _| {});
+        assert!(s.wanted, "a read before the rename would miss the replay");
+        let file = super::super::file::ReplayFile {
+            header: header("2026-11-27T10:00:00.000Z", ReplayKind::Custom),
+            streams: vec![Default::default()],
+            events: vec![],
+            hashes: vec![],
+        };
+        let path = writing.publish(&file).unwrap();
+        // An optional stage copy may still be running.
+        serve_with(&mut s, &data, |_, _| {});
+        assert!(!s.wanted);
+        assert_eq!(s.rows.len(), 1);
+        assert_eq!(s.rows[0].path, path.to_string_lossy());
+        let failed = super::super::record::Publishing::begin(folder.clone());
+        drop(failed);
+        s.wanted = true;
+        serve_with(&mut s, &data, |_, _| {});
+        assert!(!s.wanted, "a failed worker cannot leave the list waiting");
+        std::fs::remove_dir_all(&data).unwrap();
     }
 
     #[test]
