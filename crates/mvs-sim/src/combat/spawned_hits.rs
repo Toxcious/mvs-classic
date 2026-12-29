@@ -691,8 +691,7 @@ fn clank(w: &mut World, a: ActorRef, b: ActorRef, hit: &mut HitPacket, is_clank:
     true
 }
 
-/// The end of a clanking dealer's pfgDoDamage @21484: BPI_SetIsProjectileClanking(false), whose destroy a hit queued
-/// meanwhile then runs (as `spawned_hit`'s end).
+/// pfgDoDamage @21484 clears BPI_SetIsProjectileClanking even on a failed hit and runs any queued destroy.
 fn clank_end(w: &mut World, a: ActorRef) {
     set_clanking(w, a, false);
     if queue_destroy(w, a) && !dead(w, a) {
@@ -1001,7 +1000,7 @@ fn spawned_overlap(w: &mut World, a: ActorRef, b: ActorRef, set: Set, key: Actor
 
 /// `spawnedHit`: pfgDoDamage of a spawned actor's hitbox handler on another
 /// spawned actor when one of the two is an item: the rules of `projectileHitsProjectile` (clank, DestroyProjectiles,
-/// DamageAndLaunch on another team, the dealer's HitNonPlayer). Returns Hit (CanBeHitBy passed on the
+/// DamageAndLaunch on another team, the dealer's HitNonPlayer). Returns Hit (CanTakeDamage and CanBeHitBy passed on the
 /// DamageAndLaunch path). `packet`: `None` is the default (`clankHit` for a clank, else `hit`).
 /// `rows`: OnHitBuffsParam (`DamageCall::rows`).
 pub fn spawned_hit(
@@ -1073,6 +1072,11 @@ fn spawned_hit_with(
         }
         return false;
     }
+    // DamageAndLaunch @51 returns Hit = false before an item can spend its throw on a fire wall.
+    if cannot_take_damage(w, b) {
+        clank_end(w, a);
+        return false;
+    }
     if charged(w, a) {
         dmg *= elem::charge_dmg(w, a); // DamageAndLaunch @7835 (no Comp_Armor)
     }
@@ -1111,10 +1115,7 @@ fn spawned_hit_with(
         force_knockback_tail(w, b, can, &hit, hd, at, a);
     }
     // NotifyAllyOfHit @21344: nothing to give (`damage_spawned_actor`).
-    set_clanking(w, a, false);
-    if queue_destroy(w, a) && !dead(w, a) {
-        spawning::destroy_spawned(w, a);
-    }
+    clank_end(w, a);
     can
 }
 
