@@ -78,6 +78,10 @@ When the launcher replaces a fighter, it saves the previous files in
 ## Cosmetic mods
 
 Use `.pak` files made for the **2022–2023 Open Beta**. The 2024 game uses a different format.
+If a pak has the same file name as one already installed, choose **Replace** to update it
+or **Cancel** to keep your copy. The launcher backs up the old pak and its signature, if it
+has one, together under `data/mods/.mod-install/`.
+
 The launcher applies cosmetics when you press **Play**. If that fails, choose **Play without cosmetics**.
 See [what a cosmetic can change](#what-a-cosmetic-mod-can-change) for details.
 
@@ -99,8 +103,9 @@ the previous copy in `data/mods/.mod-install/`.
 
 ## Rules
 
-Enable the rules you want in **Rules**. In an offline custom game or a private online lobby,
-the host chooses **Experimental → Custom rules → Mode and mutators**.
+Enable the rules you want in **Rules**. In an offline or online custom game,
+the host chooses **Experimental → Custom rules → Mode and mutators**. New online rooms
+are public by default. Choose **Private** if you only want invited players to join.
 
 A **mutator** adds an effect, such as a falling hazard. A **mode** changes how you score or win.
 Choose up to four rules, including at most one mode. Some rules need a stage with a particular

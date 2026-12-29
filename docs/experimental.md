@@ -27,7 +27,7 @@ None of them changes a fighter's moves or feel (`AGENTS.md` "What the game is").
 
 ## Custom rules
 
-In an offline custom game or a private online lobby, the host can choose **Custom rules**
+In offline, public and private custom games, the host can choose **Custom rules**
 after enabling rule packages in the launcher. Each
 [mutator or mode](making-rules.md) has its own ID, revision and settings. Select up to four,
 including at most one scoring mode. The lobby checks compatibility with teams and stages.
@@ -204,6 +204,8 @@ builds the rule itself, as it builds a queue match's tables).
   Meeseeks) have no pool of their own; a fighter off the screen keeps its pool where it stands. Drawn by the look
   in `tools/looks/blackout`, off the match's ticks, so the KO cam, the play of the match, replays and
   spectators show it as the players saw it.
+- On stages without a main floor, Rising Lava, Black Hole, Flood and Storm Flood use the
+  lowest playable islands as their starting point.
 - The wheel's combat rules (`mvs-sim` `world/wheel_combat.rs`) use fighters and combat events on any stage.
   They ignore allies and stage damage. Only damage that gets through grey health counts. The bonus damage
   and blasts never trigger other wheel rules. Each new window clears the counters, and respawning clears

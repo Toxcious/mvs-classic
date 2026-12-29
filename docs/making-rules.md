@@ -28,8 +28,8 @@ Up to four rules can play together. Choosing a second mode replaces the first. T
 selects the rules for the lobby. Each rule that a seated player can't use is skipped for
 that set. The host's settings stay selected for the next group. Check **Mods** to see
 what's shared. A spectator who lacks an active rule waits in the room. Custom rules stay
-out of matchmaking, Local Play and the Lab. They work in offline custom games and private
-online lobbies. Career progress follows the usual rules for that kind of match.
+out of matchmaking, Local Play and the Lab. They work in offline custom games and in both
+public and private online lobbies. Career progress follows the usual rules for that kind of match.
 
 Each rematch starts with fresh scores and timers. Replays remember the exact rules and
 settings. The game keeps a local copy of the approved manifests and scripts when it can.
@@ -65,8 +65,9 @@ knockback = 1200
 ```
 
 Every `interval` ticks the rule picks the next player in a cycle, starting from the match
-seed. A warning marks that player's column at the main floor. The hazard falls 600 stage
-units, hitting each player in its path at most once and launching them upward. It ends at
+seed. A warning marks that player's column at the main floor. On a stage without a main
+floor, it uses the landing below the player or the nearest ledge. The hazard falls 600
+stage units, hitting each player in its path at most once and launching them upward. It ends at
 the marked height. The stage hazards switch controls the stage's own hazards independently.
 
 | Field | Range | Meaning |

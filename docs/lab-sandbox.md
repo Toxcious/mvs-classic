@@ -61,7 +61,8 @@ rules, input tracks and bots. A layout that overlaps the new stage is skipped as
   editor. Recording starts on your first input. Playback skips any initial idle time in older
   tracks and preserves pauses after the first input. Set **Playback delay** to **None** to start
   immediately, or add a delay in frames (60 per second). **Wait for my input to play** lets
-  you cue playback yourself. Press F1 or R3 again to stop the track.
+  you cue playback yourself. Press F1 or R3 to reopen the editor and pause the fight.
+  Choose **Stop recording** or **Stop playback** to end the track.
   Load the checkpoint to repeat the exchange. A checkpoint keeps
   the exact situation in this visit. A saved preset can include your recordings.
 - **Stay inside the arena.** Under **Match** > **Physics**, disable blast zones. The lower edge
@@ -112,7 +113,7 @@ keeps supplying the resource.
 | --- | --- | --- |
 | Show or hide Lab Tools | F1 | Press the right stick (RS or R3) |
 | Close editor | Esc | B or Circle |
-| Open Lab while editor is closed | Esc | Menu or Options |
+| Open Lab while editor is closed | Esc | Release Menu or Options |
 | Change section | Q and E | Shoulders |
 | Change tab | Left or right on the tab row | LT and RT or L2 and R2 |
 | Move and edit | Arrow keys | D-pad or left stick |
@@ -125,6 +126,7 @@ The default keyboard actions are F3 to freeze or resume, F4 to repeat a spawn
 and End to refill. If another action uses one of those keys, the game looks for a free key.
 
 Hold the reset key or button combination for 0.8 seconds to reset, even during placement.
+Either button can come first. If you hold only Menu or Options, the Lab opens when you release it.
 
 At the limit the counter stays visible. Trying to mark another spot plays a short sound
 and briefly highlights the count. Undo a marker or spawn the group. To make room for more,
