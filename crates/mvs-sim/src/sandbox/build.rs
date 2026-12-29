@@ -161,8 +161,7 @@ impl Block {
 #[derive(Clone, Debug, Default)]
 pub(super) struct State {
     contacts: interactions::Contacts,
-    lifts: Arc<[Lift]>,
-    phase: u16,
+    lifts: Vec<Lift>,
     blocks: Arc<[Block]>,
     ids: Arc<[i32]>,
     next: i32,
@@ -479,27 +478,43 @@ pub(super) fn replace(w: &mut World, layout: &[Block]) -> Result<(), String> {
         }
         added.push(id);
     }
-    dock(w);
     if !removed.is_empty() {
         stage::remove_lab_floors(w, &removed);
     }
     super::physics::refresh_floors(w, &removed, &added);
-    let slots = w
+    let slots: IndexMap<_, _> = w
         .runtime_solids
         .iter()
         .flatten()
         .enumerate()
         .filter_map(|(i, s)| (s.spec >= FIRST).then_some((s.spec, i)))
         .collect();
-    let lifts = lifts(w, layout, &ids).into();
-    w.sandbox.as_mut().expect("active Sandbox").build =
-        State { blocks: layout.into(), ids: ids.into(), next, slots: Arc::new(slots), lifts, ..Default::default() };
+    let mut lifts = lifts(w, layout, &ids);
+    let state = &mut w.sandbox.as_mut().expect("active Sandbox").build;
+    for lift in &mut lifts {
+        if let Some(old) = state.lifts.iter().find(|old| old.id == lift.id) {
+            if old.travel == lift.travel {
+                lift.phase = old.phase;
+            } else if let Some(solid) = w.runtime_solids.as_mut().and_then(|l| l.get_mut(*slots.get(&lift.id)?)) {
+                // A new obstruction changed this route. Dock only that ship before starting its new trip.
+                let m = &mut solid.state.m;
+                [m.dx, m.mx, m.vx, m.dy, m.my, m.vy] = [0.; 6];
+            }
+        }
+    }
+    state.contacts.edited(&removed);
+    state.lifts = lifts;
+    state.blocks = layout.into();
+    state.ids = ids.into();
+    state.next = next;
+    state.slots = Arc::new(slots);
     Ok(())
 }
 
 /// Last successful activation of a spring or trap, for its reaction animation.
 pub fn triggered_at(w: &World, index: usize) -> Option<i32> {
-    w.sandbox.as_ref()?.build.contacts.activated.get(&index).copied()
+    let state = &w.sandbox.as_ref()?.build;
+    state.contacts.activated.get(state.ids.get(index)?).copied()
 }
 
 /// Keep the saved anchor independent of the platform's travel and of undo history.
@@ -519,9 +534,12 @@ pub fn visible(w: &World, i: usize) -> Block {
 struct Lift {
     id: i32,
     travel: [Real; 2],
+    phase: u16,
 }
 
 fn lifts(w: &World, layout: &[Block], ids: &[i32]) -> Vec<Lift> {
+    const HEADROOM: Real = 330.;
+    const TRAVEL: Real = 650.;
     let mut result = Vec::new();
     for (&b, &id) in layout.iter().zip(ids).filter(|(b, _)| b.kind == Kind::Ship) {
         // Test the lift's path in its local frame. Opposite corners still
@@ -531,53 +549,39 @@ fn lifts(w: &World, layout: &[Block], ids: &[i32]) -> Vec<Lift> {
         let mut ceiling = math::max(local(blast.left, blast.bottom)[1], local(blast.right, blast.top)[1]);
         let [width, height] = b.kind.size();
         let top = height * 0.5;
-        let mut limit = |g: Ground| {
+        let mut limit = |g: Ground, motion: [Real; 2]| {
             let [x, y] = local(math::narrow(g.left), math::narrow(g.bottom));
             let [u, v] = local(math::narrow(g.right), math::narrow(g.top));
             let bottom = math::min(y, v);
-            if bottom >= top - CONTACT && math::max(x, u) > -width * 0.5 && math::min(x, u) < width * 0.5 {
-                ceiling = math::min(ceiling, bottom);
+            // Reserve the swept width of a crossing ship. Two opposing ships
+            // split the available travel and leave a single gap between them.
+            let left = math::min(x, u) + math::min(motion[0], 0.);
+            let right = math::max(x, u) + math::max(motion[0], 0.);
+            if bottom >= top - CONTACT && right > -width * 0.5 && left < width * 0.5 {
+                let approach = if motion[1] < 0. { math::max(0., bottom - top - HEADROOM) * 0.5 } else { 0. };
+                ceiling = math::min(ceiling, bottom - approach);
             }
         };
-        stage_boxes(w, &mut limit);
+        stage_boxes(w, |g| limit(g, [0.; 2]));
         for other in layout.iter().filter(|o| o.kind.solid()) {
-            limit(other.ground());
+            let motion =
+                if other.kind == Kind::Ship { b.local_vector(other.rotate_vector([0., TRAVEL])) } else { [0.; 2] };
+            limit(other.ground(), motion);
         }
-        // Leave headroom for a rider even under a low ceiling.
-        let distance = math::max(0., math::min(ceiling - top - 330., 650.));
-        result.push(Lift { id, travel: b.rotate_vector([0., distance]) });
+        let distance = math::max(0., math::min(ceiling - top - HEADROOM, TRAVEL));
+        result.push(Lift { id, travel: b.rotate_vector([0., distance]), phase: 0 });
     }
     result
-}
-
-fn dock(w: &mut World) {
-    if let Some(s) = &mut w.sandbox {
-        s.build.phase = 0;
-        for lift in s.build.lifts.iter() {
-            if let Some(solid) = w.runtime_solids.as_mut().and_then(|l| l.get_mut(*s.build.slots.get(&lift.id)?)) {
-                let m = &mut solid.state.m;
-                m.dx = 0.;
-                m.mx = 0.;
-                m.vx = 0.;
-                m.dy = 0.;
-                m.my = 0.;
-                m.vy = 0.;
-            }
-        }
-    }
 }
 
 pub(super) fn before(w: &mut World) {
     let Some(s) = &mut w.sandbox else { return };
     let state = &mut s.build;
-    if state.lifts.is_empty() {
-        return;
-    }
-    // A six second round trip with eased turns. Only touch our own moving bases.
-    state.phase = (state.phase + 1) % 360;
-    let t = Real::from(state.phase.min(360 - state.phase)) / 180.;
-    let progress = t * t * (3. - 2. * t);
-    for lift in state.lifts.iter() {
+    // A six second round trip with eased turns. New ships start at their own anchors.
+    for lift in &mut state.lifts {
+        lift.phase = (lift.phase + 1) % 360;
+        let t = Real::from(lift.phase.min(360 - lift.phase)) / 180.;
+        let progress = t * t * (3. - 2. * t);
         if let Some(solid) = w.runtime_solids.as_mut().and_then(|l| l.get_mut(*state.slots.get(&lift.id)?)) {
             let m = &mut solid.state.m;
             let [x, y] = lift.travel.map(|v| v * progress);
@@ -791,8 +795,16 @@ mod tests {
         assert!(raised.y > ship.y + 100.);
         assert!(lift.fighter(me).body.on_floor);
         assert!((body::floor_top(&lift, me) - raised.y - height * 0.5).abs() < 1.);
-        dock(&mut lift);
-        assert_eq!(visible(&lift, 0), ship);
+        // Inserting an unrelated piece changes the index, but neither the phase nor the rider's base.
+        let mut unchanged = sandbox::fork(&lift);
+        edit(&mut lift, vec![spare, ship]).unwrap();
+        assert_eq!(visible(&lift, 1), raised);
+        for _ in 0..10 {
+            lift.step(&[NO_INPUT; 2]);
+            unchanged.step(&[NO_INPUT; 2]);
+            assert_eq!(visible(&lift, 1), visible(&unchanged, 0));
+            assert_eq!(body::floor_top(&lift, me), body::floor_top(&unchanged, me));
+        }
         edit(&mut lift, vec![]).unwrap();
         assert!(lift.runtime_solids.is_none());
         let mut horizontal = sandbox::fork(&parked);
@@ -805,7 +817,12 @@ mod tests {
         let moved = visible(&horizontal, 0);
         assert_eq!(moved.y, sideways.y);
         assert!(moved.x > sideways.x + 100.);
-        dock(&mut horizontal);
-        assert_eq!(visible(&horizontal, 0), sideways);
+        let opposite = Block { x: sideways.x + 1325., ..sideways.turned().turned() };
+        edit(&mut horizontal, vec![sideways, opposite]).unwrap();
+        for _ in 0..360 {
+            before(&mut horizontal);
+            let (left, right) = (visible(&horizontal, 0), visible(&horizontal, 1));
+            assert!(right.x - left.x >= sideways.w + 330. - CONTACT);
+        }
     }
 }

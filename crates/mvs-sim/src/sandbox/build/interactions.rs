@@ -14,14 +14,14 @@ use std::sync::Arc;
 struct Sensor {
     piece: Block,
     exit: Option<Block>,
-    key: usize,
+    key: i32,
 }
 
 // One immutable list per edit. Skip ordinary walls and moving ships. Both ends of
 // a pair share a key so arriving cannot send the actor straight back.
-fn sensors(layout: &[Block]) -> Arc<[Sensor]> {
+fn sensors(layout: &[Block], ids: &[i32]) -> Arc<[Sensor]> {
     let mut list = Vec::new();
-    let mut pieces = layout.iter().copied().enumerate();
+    let mut pieces = ids.iter().copied().zip(layout.iter().copied());
     while let Some((key, piece)) = pieces.next() {
         if piece.kind.paired() {
             if let Some((_, other)) = pieces.next() {
@@ -37,13 +37,20 @@ fn sensors(layout: &[Block]) -> Arc<[Sensor]> {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Contacts {
-    pub(super) activated: IndexMap<usize, i32>,
+    pub(super) activated: IndexMap<i32, i32>,
     sensors: Option<Arc<[Sensor]>>,
-    last: IndexMap<(ActorRef, usize), u8>,
-    now: IndexMap<(ActorRef, usize), u8>,
+    last: IndexMap<(ActorRef, i32), u8>,
+    now: IndexMap<(ActorRef, i32), u8>,
 }
 
 impl Contacts {
+    // Keys are stable spec IDs, so inserting or removing a different piece does not rearm a sensor.
+    pub(super) fn edited(&mut self, removed: &[i32]) {
+        self.sensors = None;
+        self.activated.retain(|id, _| removed.binary_search(id).is_err());
+        self.last.retain(|(_, id), _| removed.binary_search(id).is_err());
+    }
+
     fn trigger(&mut self, a: ActorRef, s: &Sensor) -> bool {
         let key = (a, s.key);
         if self.now.contains_key(&key) {
@@ -130,7 +137,13 @@ fn transfer(
     (at, speed)
 }
 
-fn fighter_step(w: &mut World, f: FighterId, list: &[Sensor], contacts: &mut Contacts) {
+fn fighter_step<'a>(
+    w: &mut World,
+    f: FighterId,
+    list: &'a [Sensor],
+    contacts: &mut Contacts,
+    crossed: &mut Vec<(Real, &'a Sensor)>,
+) {
     let Some(fi) = w.fighters.get(f) else { return };
     let settings = sandbox::settings(w, f);
     if fi.life.dead != 0.
@@ -150,15 +163,24 @@ fn fighter_step(w: &mut World, f: FighterId, list: &[Sensor], contacts: &mut Con
         to: [body.x, y],
         half: [fighter::cap_radius(w, f), half],
     };
-    let [vx, vy] = [body.vx, body.vy];
-    let mut route = None;
+    crossed.clear();
     for s in list {
         let b = s.piece;
         if matches!(b.kind, Kind::Accelerator | Kind::ShieldWall | Kind::ShieldPlatform) {
             continue;
         }
-        let Some(t) = path.entry(b) else { continue };
-        let [along, outward] = b.local_vector([vx, vy]);
+        if let Some(t) = path.entry(b) {
+            crossed.push((t, s));
+        }
+    }
+    // A portal ends the incoming path. Check clearance in travel order and carry the
+    // velocity from any spring crossed before the entrance, even in the same step.
+    crossed.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for &(_, s) in crossed.iter() {
+        let b = s.piece;
+        let body = &w.fighter(f).body;
+        let velocity = [body.vx, body.vy];
+        let [along, outward] = b.local_vector(velocity);
         if b.kind == Kind::BouncePad
             && (outward > 0. || b.local_vector([path.from[0] - b.x, path.from[1] - b.y])[1] < 0.)
         {
@@ -168,8 +190,9 @@ fn fighter_step(w: &mut World, f: FighterId, list: &[Sensor], contacts: &mut Con
             continue;
         }
         if let Some(exit) = s.exit {
-            if route.is_none_or(|(time, _, _)| t < time) {
-                route = Some((t, b, exit));
+            let (at, speed) = transfer(w, b, exit, velocity, path.half, 1800.);
+            if physics::redirect(w, f, Some(at), Some(speed)).is_ok() {
+                break;
             }
             continue;
         }
@@ -179,7 +202,7 @@ fn fighter_step(w: &mut World, f: FighterId, list: &[Sensor], contacts: &mut Con
         match b.kind {
             Kind::BouncePad => {
                 let speed = if fighter::in_hitstun(w, f) { 4200. } else { 3500. };
-                if physics::launch(w, f, None, Some(b.rotate_vector([along, speed]))).is_ok() {
+                if physics::redirect(w, f, None, Some(b.rotate_vector([along, speed]))).is_ok() {
                     contacts.activated.insert(s.key, w.flow.tick);
                     fighter::moves::cancel_jump(w, f);
                     let ff = &mut w.fighter_mut(f).fast_fall;
@@ -210,11 +233,6 @@ fn fighter_step(w: &mut World, f: FighterId, list: &[Sensor], contacts: &mut Con
             }
             _ => {}
         }
-    }
-    if let Some((_, entry, exit)) = route {
-        let (at, speed) = transfer(w, entry, exit, [vx, vy], path.half, 1800.);
-        // Use the ordinary teleport clearance check at a blocked exit.
-        let _ = physics::launch(w, f, Some(at), Some(speed));
     }
 }
 
@@ -280,14 +298,15 @@ fn projectile_step(w: &mut World, id: ProjectileId, list: &[Sensor], contacts: &
 pub(super) fn step(w: &mut World) {
     let Some(s) = &mut w.sandbox else { return };
     let state = &mut s.build;
-    let list = state.contacts.sensors.get_or_insert_with(|| sensors(&state.blocks));
+    let list = state.contacts.sensors.get_or_insert_with(|| sensors(&state.blocks, &state.ids));
     if list.is_empty() {
         return;
     }
     let list = list.clone();
     let mut contacts = std::mem::take(&mut state.contacts);
+    let mut crossed = Vec::new();
     for f in sandbox::fighters(w) {
-        fighter_step(w, f, &list, &mut contacts);
+        fighter_step(w, f, &list, &mut contacts, &mut crossed);
     }
     // A projectile's end hooks can spawn children. Only visit this tick's actors.
     let ids: Vec<_> = w.actors.projectiles.iter().map(|(id, _)| id).collect();
@@ -313,7 +332,7 @@ mod tests {
     #[test]
     fn fast_crossing_hits_the_correct_pair_and_misses_a_parallel_path() {
         let layout = [-900., -300., 300., 900.].map(|x| piece(Kind::Portal, x));
-        let list = sensors(&layout);
+        let list = sensors(&layout, &[10, 11, 12, 13]);
         assert_eq!(list[2].exit, Some(layout[3]));
         assert_eq!(list[3].exit, Some(layout[2]));
         assert_ne!(list[0].key, list[2].key);
@@ -364,6 +383,11 @@ mod tests {
                     assert_eq!(body.vy > 0., kind == Kind::Tunnel);
                     step(&mut w);
                     assert_eq!(w.fighter(f).body.x, x + 650., "no immediate return");
+                    let mut layout = super::super::blocks(&w).to_vec();
+                    layout.insert(0, object(Kind::Block, -1000.));
+                    sandbox::apply(&mut w, &Command::Build(layout)).unwrap();
+                    step(&mut w);
+                    assert_eq!(w.fighter(f).body.x, x + 650., "changing indices keeps the exit occupied");
                     at(&mut w, -600.);
                     step(&mut w);
                     at(&mut w, 650.);
@@ -372,6 +396,10 @@ mod tests {
                 }
                 Kind::Trap => {
                     assert!(effects::active(&w, f, "stun"));
+                    let triggered = super::super::triggered_at(&w, 0).unwrap();
+                    let layout = vec![object(Kind::Block, -1000.), object(Kind::Trap, 0.)];
+                    sandbox::apply(&mut w, &Command::Build(layout)).unwrap();
+                    assert_eq!(super::super::triggered_at(&w, 1), Some(triggered));
                     step(&mut w);
                     assert_eq!(w.fighter(f).stats.damage, 5.);
                     at(&mut w, -600.);
@@ -397,6 +425,28 @@ mod tests {
             step(&mut w);
             assert_eq!(w.fighter(f).body.vx, speed, "{kind:?} launches right");
         }
+        // A fast sweep hits the spring before the portal and never reaches the trap.
+        // Placement order is the reverse, and the second hit exceeds the manual throw limit.
+        for vx in [60_000., 125_000.] {
+            let mut w = sandbox::fork(&base);
+            let layout = vec![
+                object(Kind::Trap, 250.),
+                object(Kind::Portal, 0.),
+                object(Kind::Portal, 650.),
+                object(Kind::BouncePad, -400.),
+            ];
+            sandbox::apply(&mut w, &Command::Build(layout)).unwrap();
+            at(&mut w, 250.);
+            let body = &mut w.fighter_mut(f).body;
+            body.prev_x = x - 750.;
+            body.vx = vx;
+            step(&mut w);
+            assert_eq!(w.fighter(f).stats.damage, 0.);
+            assert_eq!(w.fighter(f).body.x, x + 650.);
+            assert_eq!(w.fighter(f).body.vx, vx);
+            assert_eq!(w.fighter(f).body.vy, 3500.);
+        }
+
         let mut floor = sandbox::fork(&base);
         let entry = object(Kind::Portal, 0.);
         let mut exit = object(Kind::Portal, 650.).turned();

@@ -199,19 +199,32 @@ pub fn statics_among(w: &World, list: &[Ground], out: &mut Vec<Ground>) {
         }
         None => None,
     };
-    for g in list {
-        let solid = all.is_some_and(|all| {
-            all.all.iter().any(|x| match x {
-                Solid::Box(_, b) => {
-                    !b.dead && run.is_some_and(|r| r.solids[b.solid as usize].is_static) && solid_box_ground(w, b) == *g
-                }
-                Solid::Poly(_) => false,
-            })
+    let marked = || {
+        let stage = all.into_iter().flat_map(|s| &s.all).filter_map(|x| {
+            let Solid::Box(_, b) = x else { return None };
+            (!b.dead && run?.solids[b.solid as usize].is_static).then(|| solid_box_ground(w, b))
         });
-        if solid || crate::world::stage::runtime_floor_boxes(w).any(|s| s.state.is_static && s.ground() == *g) {
-            out.push(*g);
-        }
+        let floors = crate::world::stage::runtime_floor_boxes(w).filter(|s| s.state.is_static).map(|s| s.ground());
+        stage.chain(floors)
+    };
+    filter_static_boxes(list, marked, out);
+}
+
+// Keep the order and duplicates of the queried boxes. Short queries (including a single
+// box) need no index. In a large Lab layout, walk the marked floors just once per pass.
+fn filter_static_boxes<I: Iterator<Item = Ground>>(list: &[Ground], marked: impl Fn() -> I, out: &mut Vec<Ground>) {
+    if list.len() <= 16 {
+        out.extend(list.iter().copied().filter(|g| marked().any(|m| m == *g)));
+        return;
     }
+    // Ground equality treats signed zeros alike and never matches a NaN.
+    let key = |g: Ground| {
+        let v = [g.left, g.right, g.bottom, g.top];
+        (!v.into_iter().any(f64::is_nan)).then(|| v.map(|x| if x == 0.0 { 0 } else { x.to_bits() }))
+    };
+    let mut boxes = indexmap::IndexSet::with_capacity(list.len());
+    boxes.extend(marked().filter_map(key));
+    out.extend(list.iter().copied().filter(|g| key(*g).is_some_and(|k| boxes.contains(&k))));
 }
 
 /// `isStaticSolid` of a box of `World::blockers` (see [`statics_among`]).
@@ -1220,5 +1233,30 @@ pub fn spawned_edges_end(w: &mut World, o: ActorRef) {
     };
     if let Some(seq) = seq {
         crate::fighter::traces::edges::spawned_removed(w, seq);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_blocker_list_visits_each_static_floor_once_and_preserves_query_order() {
+        let tile = |i| Ground { left: f64::from(i), right: f64::from(i + 1), bottom: 0., top: 1. };
+        let invalid = Ground { top: f64::NAN, ..tile(0) };
+        let zero = Ground { left: -0., ..tile(0) };
+        let mut query: Vec<_> = (0..2400).rev().map(tile).collect();
+        query.extend([invalid, tile(2400), zero, tile(900)]);
+        let mut out = Vec::new();
+        let visits = std::cell::Cell::new(0);
+        filter_static_boxes(
+            &query,
+            || (0..2400).map(tile).chain([invalid]).inspect(|_| visits.set(visits.get() + 1)),
+            &mut out,
+        );
+        assert_eq!(visits.get(), 2401);
+        assert_eq!(&out[..2400], &query[..2400]);
+        assert_eq!(&out[2400..], &[zero, tile(900)]);
+        assert_eq!(out[2400].left.to_bits(), zero.left.to_bits());
     }
 }

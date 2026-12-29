@@ -412,6 +412,19 @@ pub(super) fn to_spawn(w: &mut World, f: FighterId) -> Result<(), String> {
 /// Targets are capsule centres in stage coordinates. Throwing releases an
 /// editor pin, while moving a pinned dummy moves its anchor with it.
 pub fn launch(w: &mut World, f: FighterId, pos: Option<[Real; 2]>, velocity: Option<[Real; 2]>) -> Result<(), String> {
+    if velocity.is_some_and(|v| v.iter().any(|x| x.abs() > 100_000.)) {
+        return Err("Throw velocity is out of range".into());
+    }
+    redirect(w, f, pos, velocity)
+}
+
+// A portal can redirect momentum from a hit above the editor's manual throw limit.
+pub(super) fn redirect(
+    w: &mut World,
+    f: FighterId,
+    pos: Option<[Real; 2]>,
+    velocity: Option<[Real; 2]>,
+) -> Result<(), String> {
     if w.sandbox.is_none() {
         return Err("Lab Tools are off".into());
     }
@@ -423,7 +436,7 @@ pub fn launch(w: &mut World, f: FighterId, pos: Option<[Real; 2]>, velocity: Opt
         return Err("Wait for the fighter to return or detach".into());
     }
     let speed = velocity.unwrap_or([0.0; 2]);
-    if !speed.iter().all(|v| v.is_finite() && v.abs() <= 100_000.0) {
+    if !speed.iter().all(|v| v.is_finite()) {
         return Err("Throw velocity is out of range".into());
     }
     if let Some([x, y]) = pos {

@@ -1058,6 +1058,14 @@ fn apply_ally_buffs(w: &mut World, f: FighterId) {
 /// piece by SafeMoveUpdatedComponent's rule (Projectile.safeMove, read in the exe) and an item is pushed out of the
 /// box; the physics body of an item in penetration is not read.
 pub fn projectiles_pass(w: &mut World) {
+    if w.actors.projectiles.is_empty() {
+        // Keep the stage marks made by blockers_into and the pass boundary for late spawns.
+        if w.stage_run.as_ref().is_some_and(|r| !r.solids.is_empty()) {
+            crate::fighter::traces::stage_solids(w);
+        }
+        w.scratch.projectiles_ticked = true;
+        return;
+    }
     let mut all = std::mem::take(&mut w.scratch.blockers);
     w.blockers_into(BlockKind::Nav, &mut all);
     // `staticOf(platforms)` of a root that ignores Platform (`Projectile.platBoxes`): the same list for every
