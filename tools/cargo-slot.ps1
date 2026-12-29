@@ -130,13 +130,17 @@ function Open-BuildLock($key) {
     }
 }
 
+# Resolve the checkout and its Git lock once. A public checkout without the pool scripts needs neither.
+$disk = Join-Path $PSScriptRoot 'disk.ps1'
+$roots = if (Test-Path -LiteralPath $disk) {
+    @(git rev-parse --path-format=absolute --show-toplevel --git-common-dir --absolute-git-dir 2>$null)
+}
+$top = if ($roots.Count -eq 3) { [IO.Path]::GetFullPath($roots[0]) }
+
 # The size of this tree's target/, kept in a file for an hour. Only a warning: a clean in the middle of someone's
 # work would take the exes they are comparing. Nothing here may stop the build.
 try {
-    $disk = Join-Path $PSScriptRoot 'disk.ps1'
-    $top = if (Test-Path $disk) { git rev-parse --show-toplevel 2>$null }
     if ($top) {
-        $top = [System.IO.Path]::GetFullPath($top)
         $sizeFile = Join-Path $dir ('size-' + ($top -replace '[^A-Za-z0-9]', '_') + '.txt')
         if (-not (Test-Path $sizeFile) -or (Get-Item $sizeFile).LastWriteTime -lt (Get-Date).AddHours(-1)) {
             $size = & powershell -NoProfile -File $disk -SizeOf (Join-Path $top 'target')
@@ -201,7 +205,24 @@ $queued = $timer.ElapsedMilliseconds
 $waited = $false
 $mask = [long]0
 $taken = 0
+$treeJob = $null
 try {
+    # Keep one handle from before the handoff check to the end of the command. The queue ticket
+    # goes away at admission and some jobs (fmt, a replay after linking) have no profile lock.
+    if ($top -and $roots[1] -ne $roots[2]) {
+        $treeKey = (Join-Path $top 'target') -replace '[^A-Za-z0-9]', '_'
+        $treeJob = [IO.FileStream]::new((Join-Path $dir "tree-${treeKey}_$PID.lock"), [IO.FileMode]::CreateNew,
+            [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
+        $pool = Join-Path $roots[1] 'mvs-worktree.lock'
+        while ([IO.File]::Exists($pool)) {
+            if ($timer.ElapsedMilliseconds - $queued -gt 15000) { throw 'Worktree pool is busy. Retry the build.' }
+            Start-Sleep -Milliseconds 100
+        }
+        $lock = Join-Path $roots[2] 'locked'
+        if ([IO.File]::Exists($lock) -and [IO.File]::ReadAllText($lock).StartsWith('mvs-cache wt')) {
+            throw 'This worktree was released. Take it on a new branch before building.'
+        }
+    }
     while (-not $held.Count) {
         $ready = Test-First
         if ($ready -and $profileKey) {
@@ -236,6 +257,9 @@ try {
             Start-Sleep -Milliseconds 200
         }
     }
+} catch {
+    if ($treeJob) { $treeJob.Dispose() }
+    throw
 } finally {
     $ticket.Dispose()
 }
@@ -301,6 +325,7 @@ try {
     if ($watch) { $watch.Stop() }
     foreach ($handle in $held) { $handle.Dispose() }
     if ($profileLock) { $profileLock.Dispose() }
+    if ($treeJob) { $treeJob.Dispose() }
     if ($copy) {
         [Console]::Error.WriteLine("cargo-slot: replay ran for $($timer.ElapsedMilliseconds) ms")
         [IO.File]::Delete($copy)
