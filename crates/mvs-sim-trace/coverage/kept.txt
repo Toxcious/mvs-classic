@@ -1,5 +1,5 @@
 # The default set of a plain sim-trace run: each match runs a region of the sim no other kept match runs
-# (tools/check/sim-coverage.js, 275175 regions over 163 matches, at commit 45416a38521a9370a24b9af79d8185887117a557).
+# (tools/check/sim-coverage.js, 275294 regions over 163 matches, at commit e324d9b8e6a27bb31eb996a6cb4e8b0ebc05c7b2).
 arya-arya
 arya-combat
 batman-batman
