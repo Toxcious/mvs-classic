@@ -355,18 +355,26 @@ fn four_players_with_a_beta_fighter() {
     check("four players", &Match::new(players, vec![links, contacts, team], KoZoomRule::Off), 2000);
 }
 
+fn local_folder() -> Option<std::ffi::OsString> {
+    let folder = std::env::var_os("MVS_ROLLBACK_FIGHTER").filter(|p| !p.is_empty());
+    if folder.is_none() {
+        eprintln!("skip: set MVS_ROLLBACK_FIGHTER to the folder containing fighter.toml");
+    }
+    folder
+}
+
 /// Set MVS_ROLLBACK_FIGHTER to the folder containing fighter.toml. Set MVS_ROLLBACK_OTHER
 /// to a different fighter folder to also exercise the pair in reversed catalog order.
 #[test]
 #[ignore = "needs MVS_STORE and MVS_ROLLBACK_FIGHTER"]
 fn local_package() {
-    let Ok(folder) = std::env::var("MVS_ROLLBACK_FIGHTER") else { return };
+    let Some(folder) = local_folder() else { return };
     let (id, def, perks) = read(Path::new(&folder));
     let me = MatchPlayer { perks, ..player(&id) };
     for (name, other) in [("local mirror", me.clone()), ("local against a beta fighter", player("shaggy"))] {
         check(name, &Match::new(vec![me.clone(), other], vec![def.clone()], KoZoomRule::Off), 6000);
     }
-    if let Ok(other) = std::env::var("MVS_ROLLBACK_OTHER") {
+    if let Some(other) = std::env::var_os("MVS_ROLLBACK_OTHER").filter(|p| !p.is_empty()) {
         let (key, second, perks) = read(Path::new(&other));
         let foe = MatchPlayer { perks, ..player(&key) };
         check("two local fighters", &Match::new(vec![me, foe], vec![def, second], KoZoomRule::Off), 6000);
@@ -424,7 +432,7 @@ fn read(folder: &Path) -> (String, Definition, Vec<String>) {
 #[test]
 #[ignore = "isolated timing, needs MVS_STORE and MVS_ROLLBACK_FIGHTER"]
 fn rollback_cost() {
-    let Ok(folder) = std::env::var("MVS_ROLLBACK_FIGHTER") else { return };
+    let Some(folder) = local_folder() else { return };
     let (id, def, perks) = read(Path::new(&folder));
     let me = MatchPlayer { perks, ..player(&id) };
     let local = Match::new(vec![me; 2], vec![def], KoZoomRule::Off);

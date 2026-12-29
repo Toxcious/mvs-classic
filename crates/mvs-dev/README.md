@@ -11,6 +11,9 @@ guide that uses them.
   `with_args` puts the developer's arguments after `--`.
 - `src/fighters.rs` builds the custom fighter test targets together, then runs the binaries Cargo reported.
   The focused checks use `test_run.rs` to reject passes that lacked their inputs.
+- `src/test_run.rs` splits Cargo and test arguments, discovers tests, runs the programs and counts
+  missing inputs from their output. Named tests and `--strict` require every reported input.
+- `src/output.rs` finds the main checkout and checks import and recording destinations before a write.
 - `src/doctor.rs`: `cargo dev doctor`, one line per thing the machine needs and the next command to run.
 
 ## How to add a command
@@ -22,7 +25,8 @@ guide that uses them.
 - The repo's root is fixed when the tool is built (`root`, from `CARGO_MANIFEST_DIR`): commands run there whatever
   the current folder is.
 - The baseline folder is `MVS_RUST_TRACES`, else `.scratch/baseline` of the main worktree (`baseline_dir`), so all
-  worktrees of a clone share one baseline.
+  worktrees of a clone share one baseline by default. A linked checkout must choose a separate
+  destination to record or import. Check new write options before passing them to a child program.
 - Keep this crate small and its dependencies few: every `cargo dev` call compiles it first.
 
 Check: `cargo dev check -p mvs-dev`, then run the command you changed.

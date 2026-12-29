@@ -1,6 +1,5 @@
-//! `cargo dev test`: runs the tests and says how many of the passes checked nothing. A test that needs the dev
-//! store, a recording or a graphics device prints a note and passes without them, and cargo hides a passing test's
-//! output: this asks for that output, reads the notes out of it and sums them up after the run.
+//! `cargo dev test`: count passing tests that report a missing input. The public suite can run without the
+//! developer's data. A named check or a strict suite needs all its inputs.
 //!
 //! Cargo runs one test program after another; this runs them side by side. All together use the threads of
 //! `RUST_TEST_THREADS` (every logical processor without it), and a program whose tests keep real time runs alone.
@@ -36,10 +35,21 @@ impl Lack {
     }
 }
 
-/// Whether a line a test printed says it checked nothing, and for lack of what.
+/// Recognize a missing input, without treating counts such as "0 skipped" as a missing fixture.
 fn lack_of(line: &str) -> Option<Lack> {
-    let l = line.to_ascii_lowercase();
-    if !(l.contains("skipped") || l.contains("nothing checked") || l.contains("not checked") || l.starts_with("skip:"))
+    let l = line.trim().to_ascii_lowercase();
+    if !(l.starts_with("skip:")
+        || l.starts_with("skip ")
+        || l.contains("nothing checked")
+        || l.contains("nothing to check")
+        || l.contains("not checked")
+        || l == "exe audio tapes: 0 matches compared"
+        || l.ends_with("voice tapes not compared")
+        || l.contains(": skipped")
+        || l.ends_with("; skipped")
+        || l.ends_with(", skipped")
+        || l.contains(", skipping ")
+        || l.ends_with(" skipped") && (l.starts_with("no ") || l.starts_with("guard:")))
     {
         return None;
     }
@@ -47,7 +57,7 @@ fn lack_of(line: &str) -> Option<Lack> {
         Lack::Recording
     } else if l.contains("store") || l.contains("bundle") || l.contains("import") || l.contains("initbank") {
         Lack::Store
-    } else if l.contains("device") {
+    } else if l.contains("device") || l.contains("gpu") {
         Lack::Device
     } else {
         Lack::Other
@@ -74,6 +84,25 @@ impl Sums {
         self.passed += count(" passed");
         self.failed += count(" failed");
         self.ignored += count(" ignored");
+    }
+
+    fn missing(&self) -> u64 {
+        self.unchecked.values().sum()
+    }
+
+    fn verify(&self, strict: bool) -> Res<u64> {
+        let missing = self.missing();
+        if self.failed > 0 {
+            Err(format!("{} tests failed", self.failed))
+        } else if self.passed == 0 && self.ignored == 0 {
+            Err("no tests selected. Check the filter and enabled features".into())
+        } else if self.passed == 0 {
+            Err("all selected tests were ignored".into())
+        } else if missing >= self.passed || (strict && missing > 0) {
+            Err(format!("{missing} of {} passing tests reported missing inputs", self.passed))
+        } else {
+            Ok(self.passed - missing)
+        }
     }
 }
 
@@ -131,20 +160,24 @@ impl Reader {
     }
 }
 
-/// A focused suite must run at least one test and cannot silently skip a fixture.
-pub(super) fn checked(output: &[u8], print: bool) -> bool {
-    let mut sums = Sums::default();
+fn read_output(output: &str, print: bool, sums: &mut Sums) {
     let mut reader = Reader { in_successes: false, block: None, print };
-    for line in String::from_utf8_lossy(output).lines() {
-        reader.line(line, &mut sums);
+    for line in output.lines() {
+        reader.line(line.trim_end(), sums);
     }
-    reader.end_block(&mut sums);
+    reader.end_block(sums);
+}
+
+/// A focused suite must run at least one test and cannot silently skip a fixture.
+pub(super) fn checked(output: &[u8], print: bool) -> Option<u64> {
+    let mut sums = Sums::default();
+    read_output(&String::from_utf8_lossy(output), print, &mut sums);
     if print {
         for (missing, count) in &sums.unchecked {
             eprintln!("{count} lacked {}", missing.label());
         }
     }
-    sums.passed > 0 && sums.failed == 0 && sums.unchecked.is_empty()
+    sums.verify(true).ok()
 }
 
 /// The arguments of `cargo dev test`: what builds the tests, and what each test program is run with.
@@ -154,6 +187,23 @@ struct Args {
     program: Vec<String>,
     /// Names targets (`--lib`, `--test`, ...): the documentation's tests are not among them.
     targets: bool,
+    strict: bool,
+}
+
+/// A positive name filter can come before or after `--`. Excluding a test from a suite still runs a suite.
+fn focused(program: &[String]) -> bool {
+    let mut args = program.iter();
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--skip" | "--test-threads" | "--format" | "--color" | "--shuffle-seed" | "--logfile" | "-Z" => {
+                args.next();
+            }
+            "--ignored" | "--exact" => return true,
+            name if !name.starts_with('-') => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Splits as cargo does: a bare word is a test's name, and what follows `--` is the test program's.
@@ -176,6 +226,8 @@ fn split_args(rest: &[&str]) -> Args {
     while let Some(&a) = it.next() {
         if a == "--" {
             args.program.extend(it.by_ref().map(|x| (*x).to_string()));
+        } else if a == "--strict" {
+            args.strict = true;
         } else if a.starts_with('-') {
             args.targets |= matches!(
                 a.split('=').next().unwrap_or(a),
@@ -189,6 +241,7 @@ fn split_args(rest: &[&str]) -> Args {
             args.program.push(a.to_string());
         }
     }
+    args.strict |= focused(&args.program);
     args
 }
 
@@ -282,7 +335,7 @@ fn command(p: &Program, sysroot: &str) -> Command {
     if let Ok(path) = std::env::join_paths(std::iter::once(libs).chain(std::env::split_paths(&path))) {
         c.env(if cfg!(windows) { "PATH" } else { "LD_LIBRARY_PATH" }, path);
     }
-    c.current_dir(&p.dir).env("CARGO_MANIFEST_DIR", &p.dir);
+    c.current_dir(&p.dir).env("CARGO_MANIFEST_DIR", &p.dir).env_remove("RUST_TEST_NOCAPTURE");
     c
 }
 
@@ -322,22 +375,38 @@ fn run_program(program: Program, threads: usize, args: &[String], sysroot: &str)
 pub fn run(scope: &[&str], rest: &[&str]) -> Res<()> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let args = split_args(rest);
+    if args.program.iter().any(|a| matches!(a.as_str(), "--nocapture" | "--no-capture")) {
+        return Err("dev test needs captured output to identify missing inputs. Use cargo test for live output".into());
+    }
     let mut to_build: Vec<String> = scope.iter().map(|s| (*s).to_string()).collect();
     to_build.extend(args.build.iter().cloned());
     eprintln!("> cargo test --profile trace --no-run {}", to_build.join(" "));
     let start = Instant::now();
     let (mut waiting, docs) = build(&cargo, &to_build)?;
     let built = start.elapsed().as_secs_f64();
+    let start = Instant::now();
     let sysroot = Command::new("rustc").args(["--print", "sysroot"]).current_dir(root()).output();
     let sysroot = sysroot.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
     for p in &mut waiting {
-        let list = command(p, &sysroot).args(&args.program).args(["--list", "--format", "terse"]).output();
-        let list = list.map_err(|e| format!("{}: {e}", p.name))?;
+        let list = command(p, &sysroot)
+            .args(&args.program)
+            .arg("--list")
+            .output()
+            .map_err(|e| format!("could not list {}: {e}", p.name))?;
+        if !list.status.success() {
+            return Err(format!(
+                "could not list {} ({}): {}",
+                p.name,
+                list.status,
+                String::from_utf8_lossy(&list.stderr).trim()
+            ));
+        }
         p.tests = String::from_utf8_lossy(&list.stdout).lines().filter(|l| l.ends_with(": test")).count();
     }
     waiting.retain(|p| p.tests > 0);
     waiting.sort_by(|a, b| b.tests.cmp(&a.tests).then_with(|| a.name.cmp(&b.name)));
     let budget = thread_budget();
+    let discovery = start.elapsed().as_secs_f64();
     eprintln!("> {} test programs, {budget} threads together", waiting.len());
 
     let start = Instant::now();
@@ -360,11 +429,7 @@ pub fn run(scope: &[&str], rest: &[&str]) -> Res<()> {
         running -= 1;
         free = (free + r.threads).min(budget);
         println!("\n== {} ({:.1} s, {} threads)", r.program.name, r.seconds, r.threads);
-        let mut reader = Reader { in_successes: false, block: None, print: true };
-        for line in r.out.lines() {
-            reader.line(line.trim_end(), &mut sums);
-        }
-        reader.end_block(&mut sums);
+        read_output(&r.out, true, &mut sums);
         if !r.ok {
             println!("{}", r.err);
             failed.push(r.program.name.clone());
@@ -372,51 +437,61 @@ pub fn run(scope: &[&str], rest: &[&str]) -> Res<()> {
         times.push((r.seconds, r.program.name));
     }
     let ran = start.elapsed().as_secs_f64();
+    let start = Instant::now();
     if !args.targets && !docs.is_empty() {
         let mut c = Command::new(&cargo);
         c.args(["test", "--profile", "trace", "--doc", "--no-fail-fast"]);
-        let mut build = args.build.iter();
+        // Keep feature flags from both dev check's scope and dev test's arguments.
+        let mut build = to_build.iter();
         while let Some(a) = build.next() {
             match a.as_str() {
                 "-p" | "--package" | "--exclude" => _ = build.next(),
-                "--workspace" => {}
+                "--workspace" | "--no-fail-fast" => {}
+                s if s.starts_with("-p") || s.starts_with("--package=") || s.starts_with("--exclude=") => {}
                 _ => _ = c.arg(a),
             }
         }
         for d in &docs {
             c.args(["-p", d]);
         }
-        let out = c.arg("--").args(&args.program).current_dir(root()).stderr(Stdio::inherit()).output();
+        let out = c
+            .arg("--")
+            .args(&args.program)
+            .arg("--show-output")
+            .env_remove("RUST_TEST_NOCAPTURE")
+            .current_dir(root())
+            .stderr(Stdio::inherit())
+            .output();
         let out = out.map_err(|e| format!("cargo did not start: {e}"))?;
         let text = String::from_utf8_lossy(&out.stdout);
-        text.lines().filter(|l| l.starts_with("test result:")).for_each(|l| sums.result_line(l));
+        read_output(&text, false, &mut sums);
         if !out.status.success() {
             println!("{text}");
             failed.push("the documentation's tests".into());
         }
     }
+    let doctests = start.elapsed().as_secs_f64();
     times.sort_by(|a, b| b.0.total_cmp(&a.0));
-    println!("\nbuilt in {built:.0} s, ran in {ran:.0} s; the longest:");
+    println!("\nbuild {built:.2} s, discovery {discovery:.2} s, tests {ran:.2} s, doctests {doctests:.2} s");
     for (s, name) in times.iter().take(5) {
         println!("  {s:>6.1} s  {name}");
     }
 
-    let unchecked: u64 = sums.unchecked.values().sum();
     println!();
     println!(
-        "{} passed, {} failed, {} ignored. Of the passed, {} checked something and {unchecked} did not:",
+        "{} passed, {} failed, {} ignored. {} passing tests reported missing inputs.",
         sums.passed,
         sums.failed,
         sums.ignored,
-        sums.passed.saturating_sub(unchecked)
+        sums.missing()
     );
-    if unchecked == 0 {
-        println!("  (none: every passed test ran its check)");
-    }
     for (lack, n) in &sums.unchecked {
         println!("  {n:>5} lacked {}", lack.label());
     }
-    if failed.is_empty() { Ok(()) } else { Err(format!("tests failed: {}", failed.join(", "))) }
+    if !failed.is_empty() {
+        return Err(format!("tests failed: {}", failed.join(", ")));
+    }
+    sums.verify(args.strict).map(|_| ())
 }
 
 #[cfg(test)]
@@ -426,10 +501,14 @@ mod tests {
     #[test]
     fn a_note_names_what_was_missing() {
         assert_eq!(lack_of("no dev store: skipped"), Some(Lack::Store));
+        assert_eq!(lack_of("no local store, skipping Lab review"), Some(Lack::Store));
+        assert_eq!(lack_of("no store: nothing to check"), Some(Lack::Store));
+        assert_eq!(lack_of("skip wwise_bank_fixtures: no folder"), Some(Lack::Other));
         assert_eq!(lack_of("note: no trace x.trace; nothing checked"), Some(Lack::Recording));
         assert_eq!(lack_of("no device: skipped"), Some(Lack::Device));
         assert_eq!(lack_of("note: INPUT_TAPE names no tape: not checked"), Some(Lack::Recording));
         assert_eq!(lack_of("12 frames compared"), None);
+        assert_eq!(lack_of("draws vectors: 56 equal, 0 differ, 0 skipped"), None);
     }
 
     fn program(name: &str, tests: usize, alone: bool) -> Program {
@@ -451,8 +530,13 @@ mod tests {
         let a = split_args(&["-p", "mvs-net", "--test", "all", "sessions::", "--", "--skip", "x"]);
         assert_eq!(a.build, ["-p", "mvs-net", "--test", "all"]);
         assert_eq!(a.program, ["sessions::", "--skip", "x"]);
-        assert!(a.targets);
+        assert!(a.targets && a.strict);
         assert!(!split_args(&["-p", "mvs-net"]).targets);
+        let suite = split_args(&["-p", "mvs-net", "--strict"]);
+        assert!(suite.strict);
+        assert_eq!(suite.build, ["-p", "mvs-net"]);
+        assert!(split_args(&["--", "sessions::"]).strict);
+        assert!(!split_args(&["--", "--skip", "round_trip_of_the_baselines"]).strict);
     }
 
     #[test]
@@ -461,13 +545,23 @@ mod tests {
                    no dev store: skipped\n\n---- b stdout ----\nall good\n\n\nsuccesses:\n    a\n    b\n\n\
                    test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s";
         let mut sums = Sums::default();
-        let mut reader = Reader { in_successes: false, block: None, print: false };
-        for l in out.lines() {
-            reader.line(l, &mut sums);
-        }
-        reader.end_block(&mut sums);
+        read_output(out, false, &mut sums);
         assert_eq!((sums.passed, sums.failed, sums.ignored), (3, 0, 1));
         assert_eq!(sums.unchecked.get(&Lack::Store), Some(&1));
         assert_eq!(sums.unchecked.len(), 1);
+        assert_eq!(sums.verify(false), Ok(2));
+        assert_eq!(checked(out.as_bytes(), false), None);
+        assert_eq!(checked(out.replace("no dev store: skipped", "checked").as_bytes(), false), Some(3));
+    }
+
+    #[test]
+    fn even_a_non_strict_suite_needs_a_check() {
+        let mut sums = Sums::default();
+        assert!(sums.verify(false).is_err());
+        sums.ignored = 1;
+        assert!(sums.verify(false).is_err());
+        sums.passed = 1;
+        sums.unchecked.insert(Lack::Recording, 1);
+        assert!(sums.verify(false).is_err());
     }
 }

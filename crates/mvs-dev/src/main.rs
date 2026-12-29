@@ -5,6 +5,7 @@
 mod doctor;
 mod dump;
 mod fighters;
+mod output;
 mod test_run;
 
 use std::path::{Path, PathBuf};
@@ -22,17 +23,20 @@ First steps
 
 While you work
   run [arguments]        the game alone, with its own arguments (cargo dev run --help lists them)
-  check [-p <crate>]... [--tests]
-                         the format check and Clippy as CI runs them; --tests: the tests too
-  test [-p <crate>]... [cargo test arguments]
-                         the tests, then how many passed without checking anything (for lack of the
-                         dev store, a recording or a device) instead of a plain count of passes
+  check [-p <crate>]... [feature options] [--tests [--strict]]
+                         format and lint the selected crates, or the workspace if none are named
+                         --features <list>, --all-features and --no-default-features apply to Clippy
+                         and to the optional test run
+  test [-p <crate>]... [--strict] [cargo test arguments]
+                         report missing inputs, fail on empty selections or no actual checks
+                         --strict fails on any reported missing input, automatic for named tests
   fighters [--packages] [--source]
                          scripted fighter tests with the dev store, or the wider package suite
-                         (--source also rebuilds Spark with wasm32v1-none)
+                         --source rebuilds the scripted examples with wasm32v1-none
+                         set MVS_ROLLBACK_FIGHTER to include a local package in rollback checks
   trace [arguments]      compares the sim with the recorded baseline (sim-trace; --all: every match,
-                         --match <name>: one, --help: the rest)
-  baseline [--replace] [arguments]
+                         --match <name>: one, --list: preview the selection, --help: the rest)
+  baseline [--replace] [--match <name>]... [--jobs <n>]
                          records the baseline the trace run compares with; --replace records over one
   store [ls <kind> [prefix] | cat <kind> <path>]
                          what the dev store holds
@@ -70,21 +74,12 @@ fn with_args<'a>(head: &[&'a str], rest: &'a [String]) -> Vec<&'a str> {
     v
 }
 
-/// The baseline's folder: `MVS_RUST_TRACES`, else `.scratch/baseline` of the main tree (a worktree shares it).
-fn baseline_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("MVS_RUST_TRACES") {
-        return PathBuf::from(d);
+/// Linked worktrees read the same recordings unless the developer selects a private baseline.
+fn baseline_dir() -> Res<PathBuf> {
+    match std::env::var_os("MVS_RUST_TRACES") {
+        Some(d) => Ok(root().join(d)),
+        None => Ok(output::main_tree()?.join(".scratch/baseline")),
     }
-    let common = Command::new("git")
-        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .current_dir(root())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
-    let main = common.as_deref().and_then(Path::parent).map_or_else(root, Path::to_path_buf);
-    // (git answers with forward slashes: the path is printed as the system writes it)
-    main.components().collect::<PathBuf>().join(".scratch").join("baseline")
 }
 
 fn has_traces(dir: &Path) -> bool {
@@ -101,7 +96,8 @@ fn setup(args: &[String]) -> Res<()> {
     let file = root().join("content").join("local.json");
     let mut v = match std::fs::read_to_string(&file) {
         Ok(t) => serde_json::from_str::<serde_json::Value>(&t).map_err(|e| format!("{}: {e}", file.display()))?,
-        Err(_) => serde_json::json!({}),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
+        Err(e) => return Err(format!("{}: {e}", file.display())),
     };
     let fields = v.as_object_mut().ok_or_else(|| format!("{} is not a JSON object", file.display()))?;
     fields.insert("paks".into(), paks.to_string_lossy().replace('\\', "/").into());
@@ -116,10 +112,13 @@ fn setup(args: &[String]) -> Res<()> {
 }
 
 fn import(args: &[String]) -> Res<()> {
-    let store = mvs_store::dev_store_dir();
+    let dest = output::option(args, "--store")?;
+    let implicit = dest.is_none();
+    let store = dest.unwrap_or_else(mvs_store::dev_store_dir);
+    output::check(&store, "import")?;
     let store = store.to_string_lossy();
     let mut head = vec!["run", "--release", "-p", "mvs-import", "--", "import"];
-    if !args.iter().any(|a| a == "--store") {
+    if implicit {
         head.extend(["--store", &store]);
     }
     head.extend(args.iter().map(String::as_str));
@@ -141,26 +140,44 @@ fn play(args: &[String]) -> Res<()> {
     cargo(&v)
 }
 
-/// The format check and Clippy as CI runs them, over the workspace or the crates named; `--tests` adds the tests.
+/// Keep package selection the same across all steps. Only Clippy and tests take feature flags.
 fn check(args: &[String]) -> Res<()> {
-    let mut crates: Vec<&str> = Vec::new();
+    let mut scope: Vec<&str> = Vec::new();
+    let mut features: Vec<&str> = Vec::new();
     let mut tests = false;
+    let mut strict = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--tests" => tests = true,
-            "-p" => crates.extend(["-p", it.next().ok_or("-p: no crate")?.as_str()]),
-            other => return Err(format!("check: unknown argument {other} (check [-p <crate>]... [--tests])")),
+            "--strict" => strict = true,
+            "-p" | "--package" => scope.extend(["-p", it.next().ok_or("-p: no crate")?.as_str()]),
+            "--features" | "-F" => features.extend(["--features", it.next().ok_or("--features: no list")?.as_str()]),
+            "--no-default-features" | "--all-features" => features.push(a),
+            other => return Err(format!("check: unknown argument {other} (see cargo dev --help)")),
         }
     }
-    let scope: Vec<&str> = if crates.is_empty() { vec!["--workspace"] } else { crates };
-    cargo(&["fmt", "--all", "--check"])?;
+    if strict && !tests {
+        return Err("check: --strict requires --tests".into());
+    }
+    if scope.is_empty() {
+        cargo(&["fmt", "--all", "--check"])?;
+        scope.push("--workspace");
+    } else {
+        let mut fmt = vec!["fmt", "--check"];
+        fmt.extend(&scope);
+        cargo(&fmt)?;
+    }
     let mut clippy = vec!["clippy", "--profile", "trace", "--all-targets"];
     clippy.extend(&scope);
+    clippy.extend(&features);
     clippy.extend(["--", "-D", "warnings"]);
     cargo(&clippy)?;
     if tests {
-        test_run::run(&scope, &[])?;
+        if strict {
+            features.push("--strict");
+        }
+        test_run::run(&scope, &features)?;
     } else {
         println!("format and Clippy pass; the tests were not run (--tests runs them)");
     }
@@ -168,18 +185,42 @@ fn check(args: &[String]) -> Res<()> {
 }
 
 fn trace(args: &[String]) -> Res<()> {
-    let dir = baseline_dir();
-    let own = args.iter().any(|a| a == "--traces" || a == "--record" || a == "--help" || a == "-h");
-    if !own && !has_traces(&dir) {
-        return Err(format!("no baseline in {}: record one with `cargo dev baseline`", dir.display()));
+    for flag in ["--record", "--out", "--bot-log"] {
+        if let Some(dir) = output::option(args, flag)? {
+            output::check(&dir, flag)?;
+        }
+    }
+    let own = args.iter().any(|a| matches!(a.as_str(), "--traces" | "--record" | "--list" | "--help" | "-h"));
+    if !own {
+        let dir = baseline_dir()?;
+        if !has_traces(&dir) {
+            return Err(format!("no baseline in {}: record one with `cargo dev baseline`", dir.display()));
+        }
     }
     cargo(&with_args(&["run", "--profile", "trace", "-p", "mvs-sim-trace", "--bin", "sim-trace"], args))
 }
 
 fn baseline(args: &[String]) -> Res<()> {
-    let replace = args.iter().any(|a| a == "--replace");
-    let rest: Vec<String> = args.iter().filter(|a| *a != "--replace").cloned().collect();
-    let dir = baseline_dir();
+    // Keep --record as the only mode. A later mode can silently replace it in sim-trace.
+    let mut replace = false;
+    let mut rest = Vec::new();
+    let mut args = args.iter().map(String::as_str);
+    while let Some(flag) = args.next() {
+        match flag {
+            "--replace" => replace = true,
+            "--match" | "--jobs" => {
+                let value = args.next().filter(|a| !a.is_empty() && !a.starts_with('-'));
+                rest.extend([flag, value.ok_or_else(|| format!("{flag} needs a value"))?]);
+            }
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                return Ok(());
+            }
+            _ => return Err(format!("baseline: unsupported argument {flag} (see cargo dev --help)")),
+        }
+    }
+    let dir = baseline_dir()?;
+    output::check(&dir, "baseline")?;
     if has_traces(&dir) && !replace {
         return Err(format!(
             "{} holds a baseline already: `cargo dev baseline --replace` records over it (record it at a commit \
@@ -189,7 +230,7 @@ fn baseline(args: &[String]) -> Res<()> {
     }
     let dir = dir.to_string_lossy();
     let mut v = vec!["run", "--profile", "trace", "-p", "mvs-sim-trace", "--bin", "sim-trace", "--", "--record", &dir];
-    v.extend(rest.iter().map(String::as_str));
+    v.extend(rest);
     cargo(&v)
 }
 
@@ -203,7 +244,9 @@ fn dispatch(command: &str, rest: &[String]) -> Res<()> {
         "check" => check(rest),
         "test" => {
             let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
-            let scoped = rest.iter().any(|a| *a == "-p" || *a == "--workspace" || *a == "--package");
+            let scoped = rest.iter().take_while(|a| **a != "--").any(|a| {
+                a.starts_with("-p") || matches!(*a, "--workspace" | "--package") || a.starts_with("--package=")
+            });
             test_run::run(if scoped { &[] } else { &["--workspace"] }, &rest)
         }
         "fighters" => fighters::run(rest),

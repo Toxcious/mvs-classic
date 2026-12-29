@@ -9,6 +9,7 @@
 # slot. For two concurrent checks on 16 processors set MVS_CARGO_JOBS=6 for each. The queue skips a busy profile
 # so another profile or worktree can run. Use MVS_CARGO_SLOTS to change the slot count consistently.
 # MVS_TRACE_STORE=1 verifies the main store and baseline before a replay. It selects them only for this invocation.
+# --replay-all builds without custom fighter support. Add --custom-fighters for the game's default build.
 # MVS_CARGO_FOREGROUND=1 is the user's own build, which they wait on (play.bat): all the logical
 # processors at normal priority, still in a slot so it never runs beside two other builds.
 # The runs get their slots in the order they came, the user's own ahead of the rest. MVS_CARGO_LIMIT=<seconds> ends a
@@ -25,6 +26,17 @@ $slots = if ($env:MVS_CARGO_SLOTS) { [int]$env:MVS_CARGO_SLOTS } else { 2 }
 $jobs = if ($env:MVS_CARGO_JOBS) { [int]$env:MVS_CARGO_JOBS } else { $cpus }
 if ($slots -lt 1 -or $jobs -lt 1) { throw 'Slots and jobs must be positive.' }
 $cargoArgs = @($args | ForEach-Object { if ($_ -eq '__') { '--' } else { $_ } })
+# The dev alias builds its own executable in the workspace's trace profile. A nested Cargo override
+# would change the lock key while leaving that executable in its original target.
+if ($cargoArgs[0] -eq 'dev') {
+    foreach ($arg in $cargoArgs) {
+        if ($arg -eq '--') { break }
+        $flag = ($arg -split '=', 2)[0]
+        if ($flag -in '--target-dir','--manifest-path','--profile','--release','-r') {
+            throw "cargo-slot: dev does not support $flag. Pass the Cargo command directly to tools/cargo-slot.ps1."
+        }
+    }
+}
 # A replay can outlast the build by minutes. Copy the executable before giving
 # up the profile lock so the next build may link while the matches are running.
 $replay = $cargoArgs[0] -eq '--replay-all'
@@ -34,13 +46,20 @@ if ($replay) {
         throw 'Usage: tools/cargo-slot.ps1 --replay-all [--custom-fighters]'
     }
     $custom = $cargoArgs.Count -eq 2
+    $support = if ($custom) { 'compiled in' } else { 'compiled out' }
+    [Console]::Error.WriteLine("cargo-slot: full replay with custom fighter support $support")
     $cargoArgs = @('build','--profile','trace','--offline','--locked','-p','mvs-sim-trace','--bin','sim-trace',
         '--message-format=json-render-diagnostics')
     if ($custom) { $cargoArgs += @('--features', 'custom-fighters') }
     else { $cargoArgs += '--no-default-features' }
 }
 if ($replay -or $env:MVS_TRACE_STORE -eq '1') {
-    . (Join-Path $PSScriptRoot 'trace-store.ps1')
+    $helper = Join-Path $PSScriptRoot 'trace-store.ps1'
+    if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) {
+        throw ('MVS_TRACE_STORE and --replay-all need tools/trace-store.ps1. Unset MVS_TRACE_STORE. ' +
+            'With your own baseline, dev trace --all checks the default build with custom fighter support.')
+    }
+    . $helper
     Set-TraceStore
 }
 $dir = Join-Path $env:LOCALAPPDATA 'mvs-cargo-slots'
@@ -60,7 +79,7 @@ if (-not $foreground) {
 
 # Cargo serializes builds in one target/profile. Hold that lock through the test or run too, since Windows
 # cannot replace a running executable. Commands without a build (fmt, metadata) need no profile lock.
-function Get-ProfileKey {
+function Get-BuildProfile {
     if ($cargoArgs[0] -notin 'build','b','test','t','run','r','bench','check','c','clippy','rustc','dev') { return }
     $profile = if ($cargoArgs[0] -eq 'dev') { 'trace' } elseif ($cargoArgs[0] -eq 'bench') { 'release' } else { 'debug' }
     $root = $top
@@ -85,13 +104,29 @@ function Get-ProfileKey {
     if (-not $target) { $target = Join-Path $root 'target' }
     $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($target)
     $key = (Join-Path $path $profile) -replace '[^A-Za-z0-9]', '_'
-    return $key
+    # The trace-built dev tool stays open while these commands build and run the release importer.
+    if ($cargoArgs[0] -eq 'dev' -and $cargoArgs[1] -in 'setup','import','store') {
+        $profile += '+release'
+        $key += '+release'
+    }
+    return @{ Name = $profile; Key = $key }
 }
 
 function Open-BuildLock($key) {
-    try { return [IO.File]::Open((Join-Path $dir "build-$key.lock"), 'OpenOrCreate', 'ReadWrite', 'None') }
-    catch [IO.IOException] {
-        if (($_.Exception.HResult -band 65535) -ne 32) { throw }
+    # Only the queue ticket combines profiles. Take both ordinary locks or keep neither.
+    $keys = if ($key -match '^(.*)_trace\+release$') {
+        "$($Matches[1])_trace", "$($Matches[1])_release"
+    } else { $key }
+    $locks = @()
+    try {
+        foreach ($k in $keys) {
+            $locks += [IO.File]::Open((Join-Path $dir "build-$k.lock"), 'OpenOrCreate', 'ReadWrite', 'None')
+        }
+        return $locks
+    } catch {
+        foreach ($lock in $locks) { $lock.Dispose() }
+        $cause = $_.Exception.GetBaseException()
+        if ($cause -isnot [IO.IOException] -or ($cause.HResult -band 65535) -ne 32) { throw }
     }
 }
 
@@ -114,7 +149,9 @@ try {
     }
 } catch { [Console]::Error.WriteLine("cargo-slot: could not measure target/: $_") }
 
-$profileKey = Get-ProfileKey
+$build = Get-BuildProfile
+$profileKey = $build.Key
+$mode = if ($profileKey) { "profile $($build.Name)" } else { 'no profile lock' }
 $profileLock = $null
 # The line: a ticket file per waiting run, named by its place (the user's own builds first, then the time it came) and
 # held open while it waits. Windows deletes it when the run ends, so a killed run leaves the line.
@@ -160,6 +197,7 @@ function Test-OtherReady {
 }
 
 $held = @()
+$queued = $timer.ElapsedMilliseconds
 $waited = $false
 $mask = [long]0
 $taken = 0
@@ -207,7 +245,9 @@ try {
         $jobs = $taken
         $process.ProcessorAffinity = [IntPtr]$mask
     }
-    [Console]::Error.WriteLine("cargo-slot: $jobs jobs, ready after $($timer.ElapsedMilliseconds) ms")
+    $ready = $timer.ElapsedMilliseconds
+    $queue = $ready - $queued
+    [Console]::Error.WriteLine("cargo-slot: $mode, $jobs jobs, $($held.Count)/$slots slots, ready after $ready ms (queue $queue ms)")
     $timer.Restart()
     $env:CARGO_BUILD_JOBS = "$jobs"
     $env:RUST_TEST_THREADS = "$jobs"

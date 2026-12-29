@@ -130,7 +130,7 @@ pub fn run() -> Res<()> {
         }
     }
 
-    let baseline = baseline_dir();
+    let baseline = baseline_dir()?;
     if has_traces(&baseline) {
         line(true, "the trace baseline", &baseline.display().to_string());
     } else {
