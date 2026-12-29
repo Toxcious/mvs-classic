@@ -5,7 +5,7 @@
 
 use crate::bundle::{Bundle, Rgba};
 use crate::element::ElementList;
-use crate::slate::{Geometry, Tree, Vis, WidgetId, instantiate, layout, paint};
+use crate::slate::{Geometry, Tree, Vis, WidgetId, instantiate, layout_projected, paint};
 use crate::text::Fonts;
 
 use mvs_sim::events::UiAbilityOp;
@@ -1422,7 +1422,7 @@ pub fn draw_box(
     dpi: f64,
 ) -> bool {
     let pos = [f64::from(x) / dpi - size[0] / 2.0, f64::from(y) / dpi - size[1] / 2.0];
-    layout(t, fonts, Geometry { pos, size }, dpi);
+    layout_projected(t, fonts, Geometry { pos, size }, dpi);
     paint(t, fonts, out, 1.0);
     t.widget(t.root()).shown()
 }

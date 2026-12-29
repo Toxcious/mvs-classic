@@ -143,6 +143,16 @@ impl Tree {
 /// `Tree::settle`; or an arrange changed a width or area it reads), the arrange when the measure ran, the area
 /// changed or another root's arrange placed the widget since.
 pub fn layout_widget(t: &mut Tree, fonts: &mut Fonts, w: WidgetId, area: Geometry, scale: f64) {
+    layout_in(t, fonts, w, area, scale, false);
+}
+
+/// A fighter tag or target follows its projected position each frame.
+pub(crate) fn layout_projected(t: &mut Tree, fonts: &mut Fonts, area: Geometry, scale: f64) {
+    let root = t.root();
+    layout_in(t, fonts, root, area, scale, true);
+}
+
+fn layout_in(t: &mut Tree, fonts: &mut Fonts, w: WidgetId, area: Geometry, scale: f64, projected: bool) {
     t.scale = scale;
     t.settle();
     let n = t.node(w);
@@ -151,10 +161,21 @@ pub fn layout_widget(t: &mut Tree, fonts: &mut Fonts, w: WidgetId, area: Geometr
     if measured && n.arranged == Some(rect) {
         return;
     }
-    if !measured {
-        measure(t, fonts, w, scale);
+    // Child positions are relative to the root. When only its origin moves, paint
+    // will carry them along. A collapsed root can have unmeasured children.
+    if projected
+        && measured
+        && n.arranged.is_some_and(|last| last[2..] == rect[2..])
+        && t.widget(w).parent.is_none()
+        && t.widget(w).shown()
+    {
+        super::layout::place(t, w, area.pos[0], area.pos[1], area.size[0], area.size[1]);
+    } else {
+        if !measured {
+            measure(t, fonts, w, scale);
+        }
+        arrange(t, w, area.pos[0], area.pos[1], area.size[0], area.size[1]);
     }
-    arrange(t, w, area.pos[0], area.pos[1], area.size[0], area.size[1]);
     t.laid_out(w, Some(rect));
 }
 

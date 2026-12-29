@@ -1317,7 +1317,7 @@ mod tests {
         Some((b, fonts))
     }
 
-    /// One tree twice: `a` laid out by `layout_widget` (which runs only what changed), `b` measured and arranged
+    /// One tree twice: `a` laid out by the normal or projected path, `b` measured and arranged
     /// in full each frame as before the layout kept what held. Every change is made to both.
     struct Twin {
         a: Tree,
@@ -1337,6 +1337,23 @@ mod tests {
         fn frame(&mut self, fonts: &mut Fonts, what: &str) -> bool {
             let runs = self.a.layouts;
             layout_widget(&mut self.a, fonts, self.root, self.area, self.scale);
+            self.compare_layout(fonts, what);
+            self.a.layouts != runs
+        }
+
+        fn projected(&mut self, fonts: &mut Fonts, pos: [f64; 2], what: &str) {
+            self.area.pos = pos;
+            layout_projected(&mut self.a, fonts, self.area, self.scale);
+            self.compare_layout(fonts, what);
+            let mut a = ElementList::default();
+            let mut b = ElementList::default();
+            paint(&self.a, fonts, &mut a, 1.0);
+            paint(&self.b, fonts, &mut b, 1.0);
+            assert_eq!(a, b, "{what}: elements");
+            assert_eq!(self.a.painted, self.b.painted, "{what}: transforms");
+        }
+
+        fn compare_layout(&mut self, fonts: &mut Fonts, what: &str) {
             let g = self.area;
             self.b.scale = self.scale;
             measure(&mut self.b, fonts, self.root, self.scale);
@@ -1352,7 +1369,6 @@ mod tests {
                 assert_eq!(p.scroll.to_bits(), q.scroll.to_bits(), "{what}: {name}'s scroll");
                 assert_eq!(p.scroll_max.to_bits(), q.scroll_max.to_bits(), "{what}: {name}'s scroll max");
             }
-            self.a.layouts != runs
         }
 
         /// Frames until `a`'s layout holds (at most 4), each checked.
@@ -1504,6 +1520,61 @@ mod tests {
         tw.area.size = [160.0, 420.0];
         assert!(tw.frame(&mut fonts, "narrow"));
         assert_eq!(tw.settle(&mut fonts, "narrow"), 1, "the text wraps again on the next frame");
+    }
+
+    #[test]
+    fn a_projected_root_moves_like_a_full_arrange() {
+        let Some((bundle, mut fonts)) = env() else { return };
+        let (mut t, root) = build(&bundle);
+        t.widget_mut(root).clip = true;
+        let area = Geometry { pos: [0.0, 0.0], size: [320.0, 400.0] };
+        let mut tw = Twin { a: t.clone(), b: t, root, area, scale: 1.5 };
+        tw.settle(&mut fonts, "first");
+
+        // Arranging the WrapBox would fill its scratch slots again.
+        assert!(!tw.a.wrap_slots.is_empty());
+        tw.a.wrap_slots.clear();
+        tw.projected(&mut fonts, [-7.0 / 3.0, 50.5], "move");
+        tw.change(|t| t.widget_mut(root).transform.angle = 12.0);
+        tw.projected(&mut fonts, [13.25, 4.0], "move and rotate clip");
+        assert!(tw.a.wrap_slots.is_empty(), "a move arranged the children");
+        tw.change(|t| t.widget_mut(root).vis = Vis::Hidden);
+        tw.projected(&mut fonts, [13.5, 6.0], "hidden");
+        tw.change(|t| t.widget_mut(root).vis = Vis::Visible);
+        tw.projected(&mut fonts, [31.0, -0.5], "shown");
+
+        let col = id(&tw.a, "col");
+        tw.change(|t| t.widget_mut(col).offsets.l = 24.0);
+        tw.projected(&mut fonts, [32.0, 1.0], "new offset");
+        tw.settle(&mut fonts, "new offset");
+        tw.area.size[0] = 270.0;
+        tw.projected(&mut fonts, [33.0, 2.0], "resize");
+        tw.settle(&mut fonts, "resize");
+        tw.scale = 1.25;
+        tw.projected(&mut fonts, [34.0, 3.0], "new DPI");
+        tw.settle(&mut fonts, "new DPI");
+        let _ = measure_widget(&mut tw.a, &mut fonts, col, 1.0);
+        measure(&mut tw.b, &mut fonts, col, 1.0);
+        tw.projected(&mut fonts, [35.0, 4.0], "inner measure");
+
+        tw.change(|t| {
+            let outer = t.create_plain(&bundle, "CanvasPanel", "outer");
+            t.add(outer, root);
+        });
+        tw.settle(&mut fonts, "reparented");
+        tw.a.wrap_slots.clear();
+        tw.projected(&mut fonts, [36.0, 5.0], "reparented move");
+        assert!(!tw.a.wrap_slots.is_empty(), "a nested widget skipped arrangement");
+
+        // A collapsed root still arranges a child whose layout key was never taken.
+        let mut t = Tree::empty(&bundle);
+        let root = t.create_plain(&bundle, "CanvasPanel", "root");
+        let child = plain(&mut t, &bundle, root, "SizeBox", "child");
+        t.widget_mut(root).vis = Vis::Collapsed;
+        let mut tw = Twin { a: t.clone(), b: t, root, area, scale: 1.5 };
+        tw.projected(&mut fonts, [0.0, 0.0], "collapsed");
+        tw.change(|t| t.widget_mut(child).offsets.l = 12.0);
+        tw.projected(&mut fonts, [1.0, 0.0], "collapsed with new offset");
     }
 
     /// The visibility walk over the kept links answers as the widgets do after
