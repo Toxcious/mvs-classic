@@ -167,6 +167,9 @@ impl Host {
 const CARGO_SLOT: &str = "tools/cargo-slot.ps1";
 /// The cross-build of the Windows programs on Linux, and its target dir and target.
 const CROSS_SCRIPT: &str = "tools/windows-cross.sh";
+/// SDL3's CMake settings, with the static C runtime. The cross script names the file itself.
+const CMAKE_SETTINGS: &str = "tools/windows-cross.cmake";
+const CMAKE_SETTINGS_VAR: &str = "CMAKE_TOOLCHAIN_FILE_x86_64_pc_windows_msvc";
 const CROSS_TARGET_DIR: &str = "target/xwin";
 const CROSS_TARGET: &str = "x86_64-pc-windows-msvc";
 /// The Linux builds in the container, and what they leave: the game's folder and the relay.
@@ -201,6 +204,9 @@ fn build_command(o: &Options, host: Host, slot: bool, package: &str, bins: &[&st
     cmd.current_dir(&o.repo)
         .env("MVS_VERSION", &o.version)
         .env("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS", "-C target-feature=+crt-static");
+    if host == Host::Windows {
+        cmd.env(CMAKE_SETTINGS_VAR, o.repo.join(CMAKE_SETTINGS));
+    }
     match &o.feed {
         Some(f) => cmd.env("MVS_UPDATE_FEED", f),
         None => cmd.env_remove("MVS_UPDATE_FEED"),
@@ -1245,7 +1251,9 @@ mod tests {
             assert_eq!(env(&c, "MVS_VERSION"), Some(Some("0.1.0".to_owned())));
             assert_eq!(env(&c, RUSTFLAGS), Some(Some(CRT_STATIC.to_owned())));
             assert_eq!(env(&c, "MVS_UPDATE_FEED"), Some(feed.map(str::to_owned)));
-            assert_eq!(c.get_envs().count(), 3);
+            let settings = env(&c, CMAKE_SETTINGS_VAR).flatten().expect("SDL3's CMake settings");
+            assert_eq!(Path::new(&settings), Path::new("/r/tools/windows-cross.cmake"));
+            assert_eq!(c.get_envs().count(), 4);
         }
     }
 

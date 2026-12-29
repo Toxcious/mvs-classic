@@ -1,15 +1,19 @@
-# The Windows SDK and CRT paths come from tools/windows-cross.sh. cmake-rs passes the include
-# paths in the compiler flags. CMake's compiler checks link their own small Windows programs.
-set(CMAKE_SYSTEM_NAME Windows)
-set(CMAKE_SYSTEM_PROCESSOR AMD64)
-set(CMAKE_C_COMPILER clang-cl)
-set(CMAKE_CXX_COMPILER clang-cl)
-set(CMAKE_AR llvm-lib)
-set(CMAKE_LINKER lld-link)
-set(CMAKE_RC_COMPILER llvm-rc)
-set(CMAKE_MT llvm-mt)
-set(CMAKE_EXE_LINKER_FLAGS_INIT "$ENV{MVS_XWIN_LIBS}")
-set(CMAKE_SHARED_LINKER_FLAGS_INIT "$ENV{MVS_XWIN_LIBS}")
+# SDL3's CMake settings for a release's Windows programs, cross-built or built on Windows by mvs-dist.
+if(NOT CMAKE_HOST_WIN32)
+    # The Windows SDK and CRT paths come from tools/windows-cross.sh. cmake-rs passes the include
+    # paths in the compiler flags. CMake's compiler checks link their own small Windows programs.
+    set(CMAKE_SYSTEM_NAME Windows)
+    set(CMAKE_SYSTEM_PROCESSOR AMD64)
+    set(CMAKE_C_COMPILER clang-cl)
+    set(CMAKE_CXX_COMPILER clang-cl)
+    set(CMAKE_AR llvm-lib)
+    set(CMAKE_LINKER lld-link)
+    set(CMAKE_RC_COMPILER llvm-rc)
+    set(CMAKE_MT llvm-mt)
+    set(CMAKE_EXE_LINKER_FLAGS_INIT "$ENV{MVS_XWIN_LIBS}")
+    set(CMAKE_SHARED_LINKER_FLAGS_INIT "$ENV{MVS_XWIN_LIBS}")
+endif()
+# (CMake picks the C runtime itself, which overrides cmake-rs's -MT)
 if("$ENV{CARGO_CFG_TARGET_FEATURE}" MATCHES "(^|,)crt-static(,|$)")
     set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)
 endif()
