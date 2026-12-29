@@ -57,12 +57,23 @@ impl Badge {
         }
     }
 
+    /// Fade one screen pixel out from a solid edge, away from the shape's centre.
+    fn fringe(&mut self, a: Point, b: Point, inside: Point, color: Rgba) {
+        let normal = [b[1] - a[1], a[0] - b[0]];
+        let dot = normal[0] * (a[0] - inside[0]) + normal[1] * (a[1] - inside[1]);
+        let k = dot.signum() / (normal[0].hypot(normal[1]) * self.dpi);
+        let outer = |p: Point| [p[0] + normal[0] * k, p[1] + normal[1] * k];
+        self.quad([a, b, outer(a), outer(b)], color, [color[0], color[1], color[2], 0.0]);
+    }
+
     fn star(&mut self, c: Point, r: f64, angle: f64, color: Rgba) {
         for k in 0..5 {
             let a = angle + (f64::from(k) - 0.25) * TAU / 5.0;
             let side = |s| radial(c, a + s * TAU / 10.0, r * 0.47);
             let tip = radial(c, a, r);
             self.quad([tip, side(1.0), side(-1.0), c], color, color);
+            self.fringe(tip, side(1.0), c, color);
+            self.fringe(tip, side(-1.0), c, color);
         }
     }
 
@@ -80,20 +91,28 @@ impl Badge {
             let a = turn + f64::from(k) * NOTCH;
             let i = usize::from(k);
             let color = if line.reel.is_some() { WEDGES[(i + winner) % 3] } else { shades[i % 4] };
+            let edge = |i| radial(c, a + (f64::from(i) / 5.0 - 0.5) * (NOTCH - 0.14), 19.5);
             for p in 0..5 {
-                let edge = |i| radial(c, a + (f64::from(i) / 5.0 - 0.5) * (NOTCH - 0.10), 20.0);
                 self.quad([c, c, edge(p), edge(p + 1)], color, color);
+                self.fringe(edge(p), edge(p + 1), c, color);
             }
+            self.fringe(c, edge(0), edge(2), color);
+            self.fringe(c, edge(5), edge(2), color);
         }
         self.disk(c, 14.2, HUB);
         if line.count.is_none() {
             self.star(c, 11.4, turn, accent);
         }
         let [x, y] = c;
-        let tip = [x + 11.0, y];
-        self.quad([tip, [x + 26.0, y - 7.5], tip, [x + 26.0, y + 7.5]], INK, INK);
-        let point = [x + 15.0, y];
-        self.quad([point, [x + 24.5, y - 4.4], point, [x + 24.5, y + 4.4]], WHITE, WHITE);
+        for (start, end, half, color) in [(11.0, 26.0, 7.5, INK), (15.5, 24.0, 4.0, WHITE)] {
+            let tip = [x + start, y];
+            let top = [x + end, y - half];
+            let bottom = [x + end, y + half];
+            self.quad([tip, top, tip, bottom], color, color);
+            self.fringe(tip, top, bottom, color);
+            self.fringe(tip, bottom, top, color);
+            self.fringe(top, bottom, tip, color);
+        }
     }
 
     /// A short spray of confetti from both ends of the row, clear of the text.

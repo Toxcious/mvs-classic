@@ -17,14 +17,14 @@ use super::custom_text::{WHEEL_FIRST, WHEEL_LIVE, WHEEL_NEXT, WHEEL_ONCE, WHEEL_
 /// The frame in scoreboard units. An overlay wider than either card lets long lines measure in full before fitting.
 const WIDTH: f64 = 860.0;
 // The text box includes the font's ascenders, descenders and outline, even for an all-caps name.
-const HEIGHT: f64 = 64.0;
+const HEIGHT: f64 = 72.0;
 const COLUMN: f64 = 264.0;
 const TEXT_X: f64 = 15.0;
-const BAR_Y: f64 = 24.5;
+const BAR_Y: f64 = 32.5;
 const BAR_H: f64 = 3.0;
 const HUB_Y: f64 = -12.0;
 const NAME_SIZE: f64 = 24.0;
-const HINT_SIZE: f64 = 14.0;
+const HINT_SIZE: f64 = 13.5;
 const WHITE: Rgba = [1.0; 4];
 const GOLD: Rgba = [1.0, 0.64, 0.055, 1.0];
 
@@ -360,10 +360,11 @@ impl WheelCard {
             let x = t.widget_mut(w);
             x.typeface.clone_from(&like.typeface);
             x.font_size = size;
+            x.snap_glyphs = true;
             x.outline = outline;
             x.outline_color = badge::INK;
-            x.shadow_offset = [0.0, 1.5];
-            x.shadow_color = [0.0, 0.0, 0.0, 0.65];
+            x.shadow_offset = [0.0, 1.0];
+            x.shadow_color = [0.0, 0.0, 0.0, 0.50];
             x.outline_shadows = true;
             x.color = WHITE;
             x.h_align = HAlign::Center;
@@ -376,12 +377,12 @@ impl WheelCard {
         let first = Pick {
             above: text("WheelAbove", label_like, NAME_SIZE, 2.8),
             name: text("WheelName", label_like, NAME_SIZE, 2.8),
-            hint: text("WheelHint", label_like, HINT_SIZE, 2.0),
+            hint: text("WheelHint", label_like, HINT_SIZE, 1.65),
         };
         let also = Pick {
             above: text("WheelAlsoAbove", label_like, NAME_SIZE, 2.8),
             name: text("WheelAlso", label_like, NAME_SIZE, 2.8),
-            hint: text("WheelAlsoHint", label_like, HINT_SIZE, 2.0),
+            hint: text("WheelAlsoHint", label_like, HINT_SIZE, 1.65),
         };
         t.widget_mut(root).vis = Vis::Collapsed;
         let names = names.iter().map(|s| s.to_uppercase()).collect();
@@ -515,7 +516,28 @@ impl WheelCard {
         fill.transform.scale = [line.fill, 1.0 + 0.6 * m.pulse];
         let bar = if m.gold_bar { blend(accent, WHITE, 0.18) } else { accent };
         fill.color = blend(bar, WHITE, 0.65 * m.pulse);
+        // Rasterize settled text at the size it will be shown. Scaling an atlas glyph
+        // to fit the column blurs its edges and defeats pixel snapping.
+        let room = if double { 246.0 } else { 230.0 };
+        let name_size = if double { NAME_SIZE * 0.9 } else { NAME_SIZE };
+        for p in [self.first, self.also] {
+            self.t.widget_mut(p.name).font_size = name_size;
+            self.t.widget_mut(p.above).font_size = name_size;
+            self.t.widget_mut(p.hint).font_size = HINT_SIZE;
+        }
         crate::slate::measure_tree(&mut self.t, fonts, dpi);
+        if line.reel.is_none() {
+            for p in [self.first, self.also] {
+                for (id, minimum) in [(p.name, 19.0), (p.hint, 12.0)] {
+                    let width = self.t.desired_size(id)[0];
+                    if width > room {
+                        let x = self.t.widget_mut(id);
+                        x.font_size = (x.font_size * (room - 4.0) / width).max(minimum);
+                        crate::slate::measure_widget(&mut self.t, fonts, id, dpi);
+                    }
+                }
+            }
+        }
         let mut place = |w, pos, room: f64, scale: f64, color, alpha| {
             let fit = room / self.t.desired_size(w)[0].max(1.0);
             let x = self.t.widget_mut(w);
@@ -526,13 +548,11 @@ impl WheelCard {
         };
         let pale = |c| blend(c, WHITE, 0.68);
         let label_room = if line.label == Label::First { 60.0 } else { 46.0 };
-        place(self.label, [plate.icon, 16.0], label_room, 1.0, pale(accent), 1.0);
+        place(self.label, [plate.icon, 18.0], label_room, 1.0, pale(accent), 1.0);
         // The clock face leaves room below the baseline. Centre the visible digits on the hub.
         place(self.count, [plate.icon, HUB_Y + 1.5], 25.0, 1.0 + 0.20 * m.pulse, WHITE, 1.0);
 
         let first = if double { TEXT_X - COLUMN / 2.0 } else { TEXT_X };
-        let room = if double { 246.0 } else { 230.0 };
-        let name_scale = if double { 0.9 } else { 1.0 };
         if let Some(reel) = line.reel {
             // The final notch settles into the title position. Both reels make space for the hints together.
             let settle = (1.0 - reel.remaining).clamp(0.0, 1.0);
@@ -541,7 +561,7 @@ impl WheelCard {
                     let d = offset.abs();
                     let y = offset * ROW + NAME_Y * settle;
                     let alpha = (1.0 - (y.abs() - NAME_Y.abs()).max(0.0) / 10.0).clamp(0.0, 1.0);
-                    place(id, [x, y], room, name_scale * (1.0 - 0.28 * d), pale(color), alpha);
+                    place(id, [x, y], room, 1.0 - 0.28 * d, pale(color), alpha);
                 }
             };
             spin(self.first, first, tint, reel.above);
@@ -551,8 +571,8 @@ impl WheelCard {
         } else {
             let mut pick = |p: Pick, x: f64, c| {
                 let color = blend(blend(c, WHITE, 0.72 - 0.10 * m.gold), WHITE, m.flash);
-                place(p.name, [x, NAME_Y], room, name_scale * (1.0 + m.punch), color, 1.0);
-                place(p.hint, [x, 12.0], room, 1.0, WHITE, 1.0);
+                place(p.name, [x, NAME_Y], room, 1.0 + m.punch, color, 1.0);
+                place(p.hint, [x, 15.5], room, 1.0, WHITE, 1.0);
             };
             pick(self.first, first, tint);
             if let Some(i) = line.also {
@@ -562,7 +582,7 @@ impl WheelCard {
         layout(&mut self.t, fonts, Geometry { pos: [cx - WIDTH / 2.0, y], size: [WIDTH, HEIGHT] }, dpi);
         paint(&self.t, fonts, out, 1.0);
         if let Some((count, age)) = self.seventh {
-            let offset = if setup.ui.hud_position_bottom { -48.0 } else { 48.0 };
+            let offset = if setup.ui.hud_position_bottom { -48.0 } else { BAR_Y + 23.5 };
             combat::pips(out, [centre[0], centre[1] + offset * dpi], 1.5 * dpi, opacity, count, age);
         }
         true
