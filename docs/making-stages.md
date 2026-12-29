@@ -105,7 +105,7 @@ file contains the complete value it replaces. You can nest references up to 12 l
 | [Script example](../crates/mvs-stage/src/logic/switchyard.wat) | The interactive example's decision-making |
 
 The game checks the whole folder, including filenames. Keep it to 512 files and
-128 MiB at most, with at most 64 MiB in one file. Individual formats have smaller limits.
+2 GiB at most, with at most 512 MiB in one file. Individual formats have smaller limits.
 Keep backups, pictures, source art, exports and ZIPs elsewhere. Plain `.md`, `.txt` and
 `.wat` notes may stay beside your files. Links and paths outside the folder are rejected.
 

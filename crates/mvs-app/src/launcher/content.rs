@@ -1,7 +1,7 @@
 //! Stage and rule switches belong to a profile. Only an exact copy the player has approved
 //! may run. The game makes the same decision at startup, even without the launcher.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -35,6 +35,8 @@ struct Copy {
     revision: String,
     on: bool,
     managed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    materials_v1: Option<BTreeSet<String>>,
 }
 
 fn io(e: std::io::Error) -> String {
@@ -105,8 +107,25 @@ impl Profile {
         if item.included { !self.bridge_off } else { self.known(item).is_some_and(|c| c.on) }
     }
 
+    fn materials(&self, stage: &Package) -> Option<BTreeSet<String>> {
+        let copy = self.copies.get(&format!("stage:{}", stage.id))?;
+        if copy.revision != stage.revision || copy.path != real_path(stage.folder.as_deref()?) {
+            return None;
+        }
+        copy.materials_v1.clone()
+    }
+
     fn remember(&mut self, item: &Item, on: bool, managed: bool) {
-        self.copies.insert(item.key(), Copy { path: item.path.clone(), revision: item.revision.clone(), on, managed });
+        self.copies.insert(
+            item.key(),
+            Copy {
+                path: item.path.clone(),
+                revision: item.revision.clone(),
+                on,
+                managed,
+                materials_v1: item.materials.clone(),
+            },
+        );
     }
 }
 
@@ -124,7 +143,7 @@ pub fn activate(data: &Path) -> Result<(), String> {
         eprintln!("{why}");
     }
     let profile = Profile::read(data).unwrap_or_default();
-    let catalog = package::scan_for_play(
+    let catalog = package::scan_indexed(
         &data.join("mods"),
         |id, path| {
             !profile.stages_off
@@ -134,6 +153,8 @@ pub fn activate(data: &Path) -> Result<(), String> {
             let item = Item::stage(stage);
             !profile.stages_off && item.problem.is_empty() && profile.checked(&item)
         },
+        |stage| profile.materials(stage),
+        false,
     );
     for (path, reason) in &catalog.errors {
         eprintln!("{}: {reason}", path.display());
@@ -156,6 +177,7 @@ struct Item {
     scripted: bool,
     included: bool,
     stage_bytes: usize,
+    materials: Option<BTreeSet<String>>,
     problem: String,
 }
 
@@ -171,7 +193,8 @@ impl Item {
             path: p.folder.as_deref().map(real_path).unwrap_or_default(),
             scripted: p.script.is_some(),
             included: p.included(),
-            stage_bytes: p.catalog_bytes(),
+            stage_bytes: p.source_bytes,
+            materials: Some(p.scene.as_ref().map(|s| s.used_materials.clone()).unwrap_or_default()),
             problem: mvs_ui::menu::weather::check_layout(&p.layout).err().unwrap_or_default(),
         }
     }
@@ -188,6 +211,7 @@ impl Item {
             scripted: r.scripted,
             included: false,
             stage_bytes: 0,
+            materials: None,
             problem: r.error.clone().unwrap_or_default(),
         }
     }
@@ -224,7 +248,7 @@ impl Item {
         self.path.file_name().and_then(|n| n.to_str()).ok_or_else(|| w::CHANGED.into())
     }
 
-    fn row(&self, p: &Profile, stage_space: &mut usize) -> LibraryRow {
+    fn row(&self, p: &Profile) -> LibraryRow {
         let mut row = LibraryRow {
             id: self.id.clone(),
             name: self.name.clone(),
@@ -234,13 +258,8 @@ impl Item {
             managed: p.known(self).is_some_and(|x| x.managed),
             problem: self.problem.clone(),
         };
-        // Keep the switch usable and the installation replaceable. Skipping a stage
-        // for lack of space is a property of the selection, not the package.
-        if self.stage_bytes > 0 && !p.stages_off && row.on && row.problem.is_empty() {
-            match package::remaining_catalog_bytes(*stage_space, self.stage_bytes) {
-                Ok(left) => *stage_space = left,
-                Err(problem) => row.problem = problem.into(),
-            }
+        if self.stage_bytes >= 128 << 20 {
+            row.detail.push_str(&format!("  ·  {}", words::size(self.stage_bytes as u64)));
         }
         row
     }
@@ -329,10 +348,16 @@ impl Inventory {
     fn scan(data: &Path, p: &Profile, files: &Files) -> Self {
         let root = data.join("mods");
         let mut items = Vec::new();
-        let catalog = package::scan_with(&root, |stage| {
-            items.push(Item::stage(stage));
-            false
-        });
+        let catalog = package::scan_indexed(
+            &root,
+            |_, _| true,
+            |stage| {
+                items.push(Item::stage(stage));
+                false
+            },
+            |stage| p.materials(stage),
+            true,
+        );
         items.extend(rules::scan(&root).entries.iter().map(Item::rule));
         let mut claims = BTreeMap::new();
         for item in &items {
@@ -348,11 +373,10 @@ impl Inventory {
                 ..Default::default()
             });
         }
-        // scan_with visits stages in the same ID order as scan_for_play.
-        let mut stage_space = package::MAX_CATALOG_BYTES;
+
         for item in &items {
             let view = if item.tab() == ModTab::Stages { &mut stages } else { &mut rules };
-            let mut row = item.row(p, &mut stage_space);
+            let mut row = item.row(p);
             if item.scripted {
                 row.detail.push_str("  ·  ");
                 row.detail.push_str(w::SCRIPT);
@@ -447,10 +471,14 @@ fn perform(
         managed::publish(data, &new.path, &target, old.map(|o| o.revision.as_str()), &new.revision)?;
         let installed = Item { path: real_path(&data.join("mods").join(&target)), ..new };
         p.remember(&installed, on, true);
-        result.note = Some(Note::new(
-            if old.is_some() { words::mod_replaced(&installed.name) } else { words::mod_added(&installed.name) },
-            Tone::Ok,
-        ));
+        let mut message =
+            if old.is_some() { words::mod_replaced(&installed.name) } else { words::mod_added(&installed.name) };
+        let large = installed.stage_bytes >= 128 << 20;
+        if large {
+            message.push(' ');
+            message.push_str(&words::large_mod(installed.stage_bytes as u64));
+        }
+        result.note = Some(Note::new(message, if large { Tone::Warn } else { Tone::Ok }));
         Ok(())
     };
     match action {
@@ -714,26 +742,18 @@ mod tests {
     }
 
     #[test]
-    fn stage_budget_warns_on_the_skipped_row_without_changing_approval() {
+    fn large_stages_show_size_without_changing_approval() {
         let data = temp("budget");
         let folder = data.join("mods/landing");
         package::landing(&folder, "landing", "Landing").unwrap();
-        let stage = Item::load(&folder, Stages).unwrap();
+        let mut stage = Item::load(&folder, Stages).unwrap();
         let mut p = Profile::default();
-        let mut left = stage.stage_bytes - 1;
-        assert!(Item::stage(package::included()).row(&p, &mut left).problem.is_empty());
-        assert!(!stage.row(&p, &mut left).on);
+        assert!(!stage.row(&p).on);
         p.remember(&stage, true, true);
-        p.stages_off = true;
-        assert!(stage.row(&p, &mut left).problem.is_empty());
-        p.stages_off = false;
-        let row = stage.row(&p, &mut left);
-        assert!(row.on && row.managed && !row.problem.is_empty());
-        assert!(stage.problem.is_empty() && p.checked(&stage));
-        assert_eq!(left, stage.stage_bytes - 1);
-        left += 1;
-        assert!(stage.row(&p, &mut left).problem.is_empty());
-        assert_eq!(left, 0);
+        stage.stage_bytes = 768 << 20;
+        let row = stage.row(&p);
+        assert!(row.on && row.managed && row.problem.is_empty());
+        assert!(row.detail.contains(&words::size(stage.stage_bytes as u64)));
         fs::remove_dir_all(data).unwrap();
     }
 

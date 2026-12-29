@@ -21,6 +21,7 @@ fn scripted_round(store: &mvs_store::Store, profile: &std::path::Path, with_rule
     setup.allow_hazards = true;
     let mut data = mvs_data::GameData::load(&store.base(), &["shaggy"], &stage.layout.base).unwrap();
     mvs_stage::apply(&mut data, &stage.layout, &|_| None).unwrap();
+    assert!(stage.resident().is_some());
     let data = Arc::new(data);
     let seed = 12;
     let mut world = World::new(data.clone(), seed, &setup).unwrap();
@@ -77,8 +78,13 @@ fn scripted_round(store: &mvs_store::Store, profile: &std::path::Path, with_rule
     assert_eq!(file.header.stage_package.as_ref().unwrap().digest, stage.digest);
     let folder = profile.join("replays");
     let header = file.header.clone();
+    // The writer must snapshot the revision used by the world even after an edit.
+    let script_path = stage.folder.as_ref().unwrap().join("stage.toml");
+    let original = fs::read(&script_path).unwrap();
+    fs::write(&script_path, "changed").unwrap();
     record::write(file, folder.clone());
     record::settle();
+    fs::write(script_path, original).unwrap();
     let path = fs::read_dir(folder)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -187,11 +193,12 @@ fn watch_checks_the_exact_stage_and_still_opens_hidden_moonbridge() {
     };
     let other = dir.join("Same base");
     mvs_stage::logic::make_switchyard(&other, "other", "Other").unwrap();
-    package::activate(
-        vec![p, package::load(&other).unwrap()],
-        vec!["map_custom_moonbridge".into(), "map_stage_off".into()],
-    )
-    .unwrap();
+    let mut catalog = package::scan_indexed(&dir, |_, _| true, |stage| !stage.included(), |_| None, false);
+    assert!(catalog.errors.is_empty(), "{:?}", catalog.errors);
+    assert_eq!(catalog.stages.len(), 2);
+    assert!(catalog.stages.iter().all(|s| s.files.is_empty() && s.resident().is_none()));
+    catalog.disabled.push("map_stage_off".into());
+    package::activate_catalog(catalog).unwrap();
     new_match_maps(&dir);
     let path = dir.join("round.mvsreplay");
     let watch = |f: &ReplayFile| {

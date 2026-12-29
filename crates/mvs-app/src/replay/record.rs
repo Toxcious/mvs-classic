@@ -352,9 +352,10 @@ pub(crate) fn join_on_exit(handle: JoinHandle<()>) {
 
 /// The replay written to `folder` on a thread of its own. Every replay stays: the player clears the folder.
 pub fn write(file: ReplayFile, folder: PathBuf) {
+    let stage = file.header.map.as_deref().and_then(mvs_stage::package::find).and_then(|p| p.resident());
     let spawned = std::thread::Builder::new().name("replay-write".to_owned()).spawn(move || {
         if let Some(data) = folder.parent()
-            && let Err(e) = super::stage::remember(data, &file.header)
+            && let Err(e) = super::stage::remember(data, &file.header, stage.as_deref())
         {
             eprintln!("mvs: replay: stage copy unavailable ({e})");
         }

@@ -13,7 +13,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock, OnceLock},
+    sync::{Arc, LazyLock, Mutex, OnceLock, Weak},
 };
 
 pub use files::{MAX_BYTES, MAX_FILE, MAX_FILES, file_limit};
@@ -23,13 +23,6 @@ pub const MAP_PREFIX: &str = "map_stage_";
 const BRIDGE: &str = "moonbridge";
 const MANIFEST: &str = "stage.toml";
 const LAYOUT: &str = "layout.json";
-pub const MAX_CATALOG_BYTES: usize = 512 << 20;
-
-/// A stage that does not fit leaves room for later stages in ID order.
-pub fn remaining_catalog_bytes(left: usize, size: usize) -> Result<usize, &'static str> {
-    left.checked_sub(size).ok_or("enabled stages exceed 512 MiB")
-}
-
 pub type Files = BTreeMap<String, Arc<[u8]>>;
 
 #[derive(Clone, Debug)]
@@ -43,6 +36,9 @@ pub struct Package {
     pub folder: Option<PathBuf>,
     /// Only referenced files. The compiler, renderer, sound engine and packer all see these same bytes.
     pub files: Files,
+    pub source_bytes: usize,
+    // Catalog entries share an active load without keeping it alive between matches.
+    resident: Option<Arc<Mutex<Weak<Package>>>>,
     pub layout: Layout,
     pub logic: Option<Logic>,
     pub scene: Option<Scene>,
@@ -63,17 +59,32 @@ impl Package {
         self.folder.is_none()
     }
 
-    /// Only external stages charge the catalog for their pinned files.
-    pub fn catalog_bytes(&self) -> usize {
-        if self.included() { 0 } else { self.files.values().map(|b| b.len()).sum() }
+    /// Menu entries carry an exact revision. Load the selected files on a worker and
+    /// check that revision again before attaching any of them to a preview or match.
+    pub fn acquire(&self) -> Result<Option<Arc<Self>>, String> {
+        let Some(slot) = &self.resident else { return Ok(None) };
+        let mut slot = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(active) = slot.upgrade() {
+            return Ok(Some(active));
+        }
+        let folder = self.folder.as_ref().ok_or("missing stage folder")?;
+        let mut stage = read::full(folder)?;
+        if stage.revision != self.revision || stage.digest != self.digest || stage.id != self.id {
+            return Err(format!("{} changed after approval", self.name));
+        }
+        stage.program.clone_from(&self.program);
+        let stage = Arc::new(stage);
+        *slot = Arc::downgrade(&stage);
+        Ok(Some(stage))
     }
 
-    /// A replay can recheck every pinned input without parsing replacement assets or compiling
-    /// a newly added script. If references changed, their manifest or JSON bytes changed too.
+    /// The replay writer can take a lease before the world is released.
+    pub fn resident(&self) -> Option<Arc<Self>> {
+        self.resident.as_ref()?.lock().unwrap_or_else(std::sync::PoisonError::into_inner).upgrade()
+    }
+
     pub fn source_current(&self) -> bool {
-        self.folder.as_ref().is_none_or(|folder| {
-            files::read(folder).is_ok_and(|now| self.files.iter().all(|(name, bytes)| now.get(name) == Some(bytes)))
-        })
+        self.folder.as_ref().is_none_or(|folder| read::menu(folder).is_ok_and(|now| now.revision == self.revision))
     }
 
     fn compile(mut self) -> Result<Self, String> {
@@ -115,13 +126,13 @@ pub fn included() -> &'static Package {
 
 /// Check one creator folder or an installation candidate. No settings, switches or writes.
 pub fn load(folder: &Path) -> Result<Package, String> {
-    read::package(files::read(folder)?, Some(folder.to_owned()))?.compile()
+    read::full(folder)?.compile()
 }
 
 /// Check the private copy against the exact stage that made the recording. The recorder owns the
 /// source path. Neither this step nor loading an unapproved revision compiles replacement code.
 pub fn verify_copy(folder: &Path, original: &Package) -> Result<(), String> {
-    let copy = read::package(files::read(folder)?, Some(folder.to_owned()))?;
+    let copy = read::menu(folder)?;
     if copy.id != original.id || copy.revision != original.revision || copy.digest != original.digest {
         return Err("stage changed while saving the replay".into());
     }
@@ -139,7 +150,7 @@ pub fn matches_digest(gameplay: &str, presentation: &str, digest: &str) -> bool 
 /// Open only a trusted cache location provided by the local profile. No global selection changes,
 /// including for a currently active stage with this same ID. The last world or layout releases it.
 pub fn replay(folder: &Path, map: &str, digest: &str, base: &str) -> Result<Arc<Layout>, String> {
-    let stage = read::package(files::read(folder)?, Some(folder.to_owned()))?;
+    let stage = read::full(folder)?;
     if stage.map != map || stage.digest != digest || stage.layout.base != base {
         return Err("the saved stage differs from the recording".into());
     }
@@ -186,7 +197,7 @@ pub fn scan(mods: &Path) -> Catalog {
 /// Check every stage for the launcher. A caller that only needs the rows can collect them in
 /// the callback and return false so the large files are released immediately.
 pub fn scan_with(mods: &Path, keep: impl FnMut(&Package) -> bool) -> Catalog {
-    inspect(mods, |_, _| true, keep, true)
+    inspect(mods, |_, _| true, keep, load)
 }
 
 /// Game startup. First reject disabled or unknown external folders using just their headers.
@@ -196,14 +207,50 @@ pub fn scan_for_play(
     consider: impl FnMut(&str, &Path) -> bool,
     approved: impl FnMut(&Package) -> bool,
 ) -> Catalog {
-    inspect(mods, consider, approved, false)
+    inspect(mods, consider, approved, read::menu)
+}
+
+/// Reuse the validated material list only after matching the full source revision.
+/// Older profiles and newly discovered folders get one full check. The game still
+/// checks approval before compiling scripts and repeats asset checks on actual use.
+pub fn scan_indexed(
+    mods: &Path,
+    consider: impl FnMut(&str, &Path) -> bool,
+    keep: impl FnMut(&Package) -> bool,
+    cached: impl Fn(&Package) -> Option<BTreeSet<String>>,
+    launcher: bool,
+) -> Catalog {
+    inspect(mods, consider, keep, |folder| {
+        let mut menu = read::menu(folder)?;
+        let materials = if let Some(keys) = cached(&menu) {
+            keys
+        } else {
+            let full = menu.acquire()?.ok_or("missing stage index")?;
+            if launcher {
+                // A new installation also needs a script check before the launcher offers it.
+                return Arc::unwrap_or_clone(full).compile();
+            }
+            full.scene.as_ref().map(|s| s.used_materials.clone()).unwrap_or_default()
+        };
+        if let Some(scene) = &mut menu.scene {
+            scene.used_materials = materials;
+            scene.materials.retain(|name, _| scene.used_materials.contains(name));
+            scene.nodes = Vec::new();
+            scene.pbr.clear();
+            scene.shapes = Vec::new();
+            scene.lights = Vec::new();
+            scene.particles = Vec::new();
+            scene.effects = Default::default();
+        }
+        Ok(menu)
+    })
 }
 
 fn inspect(
     mods: &Path,
     mut consider: impl FnMut(&str, &Path) -> bool,
     mut keep: impl FnMut(&Package) -> bool,
-    check_all: bool,
+    open: impl Fn(&Path) -> Result<Package, String>,
 ) -> Catalog {
     let mut result = Catalog::default();
     if keep(included()) {
@@ -256,7 +303,7 @@ fn inspect(
             Err(why) => result.errors.push((folder, why)),
         }
     }
-    let mut left = MAX_CATALOG_BYTES;
+
     for (id, folders) in claims {
         let map = format!("{MAP_PREFIX}{id}");
         let [folder] = folders.as_slice() else {
@@ -270,20 +317,16 @@ fn inspect(
             result.disabled.push(map);
             continue;
         }
-        let candidate =
-            files::read(folder).and_then(|files| read::package(files, Some(folder.clone()))).and_then(|stage| {
-                if id != stage.id {
-                    return Err("stage.toml changed during the scan".into());
-                }
-                let stage = if check_all { stage.compile()? } else { stage };
-                if !keep(&stage) {
-                    return Ok(None);
-                }
-                let available = remaining_catalog_bytes(left, stage.catalog_bytes())?;
-                let stage = stage.compile()?;
-                left = available;
-                Ok(Some(stage))
-            });
+        let candidate = open(folder).and_then(|stage| {
+            if id != stage.id {
+                return Err("stage.toml changed during the scan".into());
+            }
+
+            if !keep(&stage) {
+                return Ok(None);
+            }
+            stage.compile().map(Some)
+        });
         match candidate {
             Ok(Some(stage)) => result.stages.push(stage),
             Ok(None) => result.disabled.push(map),

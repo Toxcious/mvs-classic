@@ -42,7 +42,7 @@ pub(super) fn retired(h: &Header) -> bool {
 
 /// Called by the recorder's writer. An active selection is the only source of an approval.
 /// The copied bytes must still be exactly the ones the match played with.
-pub(super) fn remember(data: &Path, h: &Header) -> Result<(), String> {
+pub(super) fn remember(data: &Path, h: &Header, pinned: Option<&Package>) -> Result<(), String> {
     let Some(required) = &h.stage_package else { return Ok(()) };
     let stage = h
         .map
@@ -50,7 +50,9 @@ pub(super) fn remember(data: &Path, h: &Header) -> Result<(), String> {
         .and_then(package::find)
         .filter(|p| !p.included() && p.layout.base == h.stage && StageRevision::of(p) == *required)
         .ok_or(custom_text::REPLAY_STAGE_INVALID)?;
-    snapshot(data, stage)
+    let active = pinned.filter(|p| p.revision == stage.revision);
+    let loaded = if active.is_none() { stage.acquire()? } else { None };
+    snapshot(data, active.or(loaded.as_deref()).unwrap_or(stage))
 }
 
 /// Players can change the folder during the match. Write the immutable files that were

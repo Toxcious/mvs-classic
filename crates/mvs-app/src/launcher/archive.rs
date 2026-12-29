@@ -1,6 +1,7 @@
 //! Classify a dropped ZIP once, then let the ordinary installers check each independent mod.
 //! Keep the private copies alive through background checks and any replacement prompts.
 
+use super::mods::PAK_MOST as PAK;
 use mvs_pak::mods::manifest;
 use mvs_release::zip::{self, Package, ZipEntry};
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,8 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-const TOTAL: u64 = 4 << 30;
-const PAK: u64 = 2 << 30;
+const TOTAL: u64 = 16 << 30;
 
 #[derive(Debug)]
 pub struct Batch {
@@ -32,9 +32,9 @@ impl Group {
         use crate::packages::install::{FILE_LIMIT, LIMIT};
         use mvs_stage::package::{MAX_BYTES, MAX_FILE, MAX_FILES};
         #[cfg(not(feature = "custom-fighters"))]
-        const LIMIT: u64 = 1 << 30;
+        const LIMIT: u64 = 4 << 30;
         #[cfg(not(feature = "custom-fighters"))]
-        const FILE_LIMIT: u64 = 128 << 20;
+        const FILE_LIMIT: u64 = 512 << 20;
         let (count, file, mut left, depth) = match self.kind {
             "pak" => (2, PAK, TOTAL, 1),
             "stage" => (MAX_FILES, MAX_FILE as u64, MAX_BYTES as u64, 13),
@@ -249,7 +249,7 @@ impl Drop for Scratch {
 pub fn unpack(data: &Path, path: &Path) -> Result<Batch, String> {
     let meta = path.symlink_metadata().map_err(io)?;
     if !meta.is_file() || meta.len() > TOTAL + (16 << 20) {
-        return Err("Expected a regular mod ZIP up to 4 GiB plus compression overhead".into());
+        return Err("Expected a regular mod ZIP up to 16 GiB plus compression overhead".into());
     }
     let mut zip = Package::open(path)?;
     for name in zip.names() {
@@ -276,7 +276,7 @@ pub fn unpack(data: &Path, path: &Path) -> Result<Batch, String> {
             continue;
         }
         for (_, entry) in &group.items {
-            budget = budget.checked_sub(entry.size).ok_or("zip: over 4 GiB of mods")?;
+            budget = budget.checked_sub(entry.size).ok_or("zip: over 16 GiB of mods")?;
         }
         accepted.push(group);
     }
@@ -302,6 +302,28 @@ pub fn unpack(data: &Path, path: &Path) -> Result<Batch, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_mod_limits_apply_to_unpacked_entries() {
+        for (kind, ext, per_file, count) in
+            [("fighter", "glb", 512u64 << 20, 8), ("stage", "glb", 512 << 20, 4), ("pak", "pak", 8 << 30, 1)]
+        {
+            let mut group = Group { kind, name: "Large".into(), items: Vec::new() };
+            for index in 0..count {
+                let name = format!("asset{index}.{ext}");
+                group.items.push((PathBuf::from(&name), ZipEntry { index, name, size: per_file }));
+            }
+            group.check().unwrap();
+            group.items[0].1.size += 1;
+            assert!(group.check().is_err());
+            group.items[0].1.size -= 1;
+            if kind != "pak" {
+                group.items.push(("extra.glb".into(), ZipEntry { index: count, name: "extra.glb".into(), size: 1 }));
+                assert!(group.check().is_err());
+            }
+        }
+        assert_eq!(TOTAL, 16u64 << 30);
+    }
 
     fn archive(data: &Path, names: &[&str]) -> PathBuf {
         let entries: Vec<_> = names

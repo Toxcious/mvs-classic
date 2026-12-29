@@ -713,6 +713,10 @@ pub fn deep_pak(folder: &str) -> String {
 pub fn mods_adding(files: &[String]) -> String {
     format!("Adding {}\u{2026}", files.join(", "))
 }
+pub fn large_mod(bytes: u64) -> String {
+    format!("This mod is {}. It may take longer to load.", size(bytes))
+}
+
 pub fn mod_added(name: &str) -> String {
     format!("Added {name}.")
 }

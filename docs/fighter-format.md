@@ -77,9 +77,9 @@ rules for the GLB, the sprites and the sounds.
 For full simulation, add `simulation.json` and `samples.bin`. The optional
 [presentation](fighter-presentation.md) has its own files for art and audio.
 
-A ZIP holds one fighter, with `fighter.toml` at its root or inside a single folder.
-The launcher accepts up to 1 GiB both before and after unpacking, with up to 4,096
-entries and 128 MiB per file. Individual asset formats have their own limits.
+Put `fighter.toml` at the root of a single fighter ZIP or inside the fighter's own folder.
+The launcher accepts up to 4 GiB per fighter, with up to 4,096
+entries and 512 MiB per file. Individual asset formats have their own limits.
 Each path may have up to four parts, each up to 140 characters. Use ASCII letters,
 digits, `.`, `_`, `-` and spaces. Avoid reserved Windows names and links.
 

@@ -31,6 +31,24 @@ Review the switches after installing. New cosmetic paks and a fighter dropped on
 start selected. Fighters from a mixed ZIP, downloaded stages and rules start unselected.
 Fighters are paused by default.
 
+### How large can a mod be?
+
+A ZIP can contain up to 16 GiB of unpacked mods and 4,096 entries, counting folders.
+The launcher checks each mod separately. Audio, textures, scripts and other formats
+also have their own limits.
+
+| Type | Per file | Total |
+|---|---:|---:|
+| Cosmetic | 8 GiB per pak | One pak plus its optional signature |
+| Fighter | 512 MiB | 4 GiB |
+| Stage | 512 MiB | 2 GiB across up to 512 files |
+| Rule in a ZIP | 64 KiB manifest, 256 KiB script | 512 KiB |
+
+You can enable stages without a combined size limit. The game checks their revisions
+at startup and loads the art and sound for a preview or match when needed. A large
+library can still take time to check. Restart after editing a stage and approve the
+new version in the launcher.
+
 ## Update or remove a mod
 
 - **Pause a tab.** Choose **Disable all**. The switches turn grey and keep their positions.

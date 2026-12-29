@@ -88,7 +88,26 @@ fn label(field: &str, value: &str, max: usize) -> Result<(), String> {
     }
 }
 
-pub(super) fn package(mut files: Files, folder: Option<PathBuf>) -> Result<Package, String> {
+pub(super) fn package(files: Files, folder: Option<PathBuf>) -> Result<Package, String> {
+    parse(files, folder, Default::default(), false)
+}
+
+pub(super) fn full(folder: &std::path::Path) -> Result<Package, String> {
+    let (files, pending) = super::files::index(folder)?;
+    parse(files, Some(folder.to_owned()), pending, false)
+}
+
+pub(super) fn menu(folder: &std::path::Path) -> Result<Package, String> {
+    let (files, pending) = super::files::index(folder)?;
+    parse(files, Some(folder.to_owned()), pending, true)
+}
+
+fn parse(
+    mut files: Files,
+    folder: Option<PathBuf>,
+    mut pending: super::files::Pending,
+    deferred: bool,
+) -> Result<Package, String> {
     let header = manifest(files.get(MANIFEST).ok_or("missing stage.toml")?)?;
     if header.format != FORMAT {
         return Err(format!("stage.toml: unsupported format {}", header.format));
@@ -112,7 +131,7 @@ pub(super) fn package(mut files: Files, folder: Option<PathBuf>) -> Result<Packa
     } else {
         return Err("invalid included stage".into());
     };
-    let mut source = Source { files: &files, used: BTreeSet::from([MANIFEST.to_owned()]) };
+    let mut source = Source { files: &mut files, pending: &mut pending, used: BTreeSet::from([MANIFEST.to_owned()]) };
     let mut layout = source.json(&header.layout)?;
     let object = layout.as_object_mut().ok_or("layout: expected an object")?;
     object.insert("key".into(), key.into());
@@ -135,10 +154,12 @@ pub(super) fn package(mut files: Files, folder: Option<PathBuf>) -> Result<Packa
         scene.blank = layout.blank;
         scene.check_bindings(logic.as_ref()).map_err(|e| format!("{file}: {e}"))?;
         for path in scene.assets() {
-            source.file(path)?;
+            source.asset(path, deferred)?;
             assets.insert(path.to_owned());
         }
-        scene.check_and_index(&files).map_err(|e| format!("{file}: {e}"))?;
+        if !deferred {
+            scene.check_and_index(source.files).map_err(|e| format!("{file}: {e}"))?;
+        }
         Some(scene)
     } else {
         None
@@ -147,7 +168,7 @@ pub(super) fn package(mut files: Files, folder: Option<PathBuf>) -> Result<Packa
         let data = serde_json::to_vec(&source.json(file)?).map_err(|e| format!("{file}: {e}"))?;
         let audio = Ambience::read(&data)?;
         for path in audio.samples() {
-            source.file(path)?;
+            source.asset(path, deferred)?;
             assets.insert(path.to_owned());
         }
         for object in audio.objects() {
@@ -155,7 +176,9 @@ pub(super) fn package(mut files: Files, folder: Option<PathBuf>) -> Result<Packa
                 return Err(format!("{file}: no logic object named {object}"));
             }
         }
-        audio.validate_samples(&files)?;
+        if !deferred {
+            audio.validate_samples(source.files)?;
+        }
         audio
     } else {
         Ambience::default()
@@ -171,9 +194,13 @@ pub(super) fn package(mut files: Files, folder: Option<PathBuf>) -> Result<Packa
     let used = source.used;
     files.retain(|name, _| used.contains(name));
     let gameplay = revisions::gameplay(&layout, &logic, script.as_deref())?;
-    let presentation = revisions::presentation(&layout, picture.as_deref(), &audio, &assets, &files)?;
+    let source_bytes = files.iter().map(|(name, data)| pending.get(name).map_or(data.len(), |(_, size)| *size)).sum();
+    let (presentation, revision) =
+        revisions::identities(&layout, picture.as_deref(), &audio, &assets, &files, &pending)?;
     let digest = revisions::combined(&gameplay, &presentation);
-    let revision = revisions::source(&files);
+    if deferred {
+        files.clear();
+    }
     Ok(Package {
         id: header.id,
         name: header.name,
@@ -187,6 +214,8 @@ pub(super) fn package(mut files: Files, folder: Option<PathBuf>) -> Result<Packa
         logic,
         camera: scene.as_ref().and_then(|s| s.camera),
         scene,
+        source_bytes,
+        resident: deferred.then(Default::default),
         audio,
         script,
         program: None,
@@ -198,12 +227,27 @@ pub(super) fn package(mut files: Files, folder: Option<PathBuf>) -> Result<Packa
 }
 
 struct Source<'a> {
-    files: &'a Files,
+    files: &'a mut Files,
+    pending: &'a mut super::files::Pending,
     used: BTreeSet<String>,
 }
 
 impl Source<'_> {
+    fn asset(&mut self, name: &str, deferred: bool) -> Result<(), String> {
+        if deferred && self.pending.contains_key(name) && !name.ends_with(".json") && !name.ends_with(".wasm") {
+            self.used.insert(name.to_owned());
+            self.files.insert(name.to_owned(), Arc::from([]));
+        } else {
+            self.file(name)?;
+        }
+        Ok(())
+    }
+
     fn file(&mut self, name: &str) -> Result<Arc<[u8]>, String> {
+        if let Some((path, size)) = self.pending.remove(name) {
+            let bytes = super::files::regular(&path, size).map_err(|why| format!("{name}: {why}"))?;
+            self.files.insert(name.to_owned(), bytes);
+        }
         let bytes = self.files.get(name).ok_or_else(|| format!("{name}: missing stage file (check the case)"))?;
         self.used.insert(name.to_owned());
         Ok(bytes.clone())

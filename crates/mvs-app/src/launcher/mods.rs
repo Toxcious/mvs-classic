@@ -19,7 +19,7 @@ use mvs_ui::launcher::{Note, Tone, words as w};
 /// The folder is looked at this often, s.
 const SCAN_EVERY: f64 = 0.5;
 /// Maximum bytes accepted for one cosmetic pak.
-const PAK_MOST: u64 = 2 << 30;
+pub(super) const PAK_MOST: u64 = 8 << 30;
 /// The files of a zip left in it that a note names, at most.
 const LEFT_NAMED: usize = 8;
 
@@ -743,12 +743,16 @@ fn add_pak(dir: &Path, p: &Path) -> Vec<Note> {
         Err(e) => return failed(&e.to_string()),
         Ok(false) => {}
     }
+    let mut bytes = 0;
     for path in &files {
         let meta = match path.symlink_metadata() {
             Ok(meta) if meta.is_file() => meta,
             Ok(_) => return failed(&std::io::Error::from(std::io::ErrorKind::InvalidInput).to_string()),
             Err(e) => return failed(&e.to_string()),
         };
+        if *path == p {
+            bytes = meta.len();
+        }
         if meta.len() > PAK_MOST {
             return vec![Note::new(w::pak_too_large(&file_name(path), &w::size(meta.len())), Tone::Bad)];
         }
@@ -776,7 +780,11 @@ fn add_pak(dir: &Path, p: &Path) -> Vec<Note> {
         }
     }
     let said = if had { w::mod_replaced(&display_name(&name)) } else { w::mod_added(&display_name(&name)) };
-    vec![Note::new(said, Tone::Ok)]
+    let mut notes = vec![Note::new(said, Tone::Ok)];
+    if bytes >= 2 << 30 {
+        notes.push(Note::new(w::large_mod(bytes), Tone::Warn));
+    }
+    notes
 }
 
 /// Whether two paths name one file (a pak added from the mods folder itself).

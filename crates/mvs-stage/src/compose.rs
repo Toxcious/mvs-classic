@@ -377,6 +377,11 @@ pub fn apply(
     }
     let c = compose_stage(&data.stage, &data.spawn_areas, layout, bounds)?;
     data.stage = c.data;
+    if let Some(package) = crate::package::for_layout(layout)
+        && let Some(active) = package.acquire().map_err(LayoutError::Invalid)?
+    {
+        data.stage.replay_package = Some(active);
+    }
     data.spawn_areas = c.spawn_areas;
     Ok(())
 }

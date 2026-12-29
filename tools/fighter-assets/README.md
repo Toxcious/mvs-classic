@@ -63,7 +63,7 @@ cargo run --release -p mvs-app --bin fighter-check -- examples/lab-fighters/squa
   `track` or `sphere_tracks` for independent paths. Only one method can
   supply a region's positions. The resolved points enter the gameplay
   digest before the match starts.
-- Limits per model are 128 MiB of GLB including at most 16 MiB of JSON,
+- Limits per model are 512 MiB of GLB including at most 16 MiB of JSON,
   256,000 vertices, 384,000 triangles, 1,024 sections, 1,024 joints,
   512 clips of up to 60 seconds each, 128 MiB of converted animations
   and 192 MiB of decoded textures up to 4096 by 4096.

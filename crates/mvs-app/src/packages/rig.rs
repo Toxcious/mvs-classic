@@ -18,8 +18,8 @@ use std::{
 
 // One short-form look, including any base GLB it borrows animations from.
 // Full presentations account for all costumes together at the library boundary.
-pub(super) const GLB_BYTES: usize = 128 << 20;
-const FILE_BYTES: usize = 256 << 20;
+pub(super) const GLB_BYTES: usize = 512 << 20;
+const FILE_BYTES: usize = GLB_BYTES;
 const CLIP_BYTES: usize = 128 << 20;
 const TEXTURE_BYTES: usize = 192 << 20;
 const SPRITE_BYTES: usize = 64 << 20;
@@ -104,7 +104,6 @@ fn read_mapped(
     }
     let mut bytes = Vec::new();
     let limit = (*budget).min(match ext {
-        "glb" if path.extension().is_some_and(|s| s == "glb") => 512 << 20,
         "glb" => GLB_BYTES,
         "fasset" => 32 << 20,
         _ if ext.ends_with("wav") && path.file_name().is_some_and(|s| s == "presentation.json") => 3 << 20,

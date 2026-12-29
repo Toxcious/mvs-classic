@@ -103,6 +103,8 @@ impl SurfacePrep {
         cached: SurfaceCache,
     ) -> Result<Self> {
         let Some(p) = layout.and_then(mvs_stage::package::for_layout) else { return Ok(Self(None)) };
+        let lease = p.acquire().map_err(|why| crate::stage::bad(&p.name, why))?;
+        let p = lease.as_deref().unwrap_or(p);
         let Some(scene) = &p.scene else { return Ok(Self(None)) };
         let resources = match cached.0.filter(|c| c.revision == p.presentation) {
             Some(c) => c,

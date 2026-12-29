@@ -111,7 +111,7 @@ fn read<'a>(
     budget: &mut Budget,
 ) -> Result<Variants<'a>, String> {
     if path.ends_with(".glb") {
-        budget.glb = budget.glb.checked_sub(bytes.len()).ok_or("GLB files exceed 128 MiB")?;
+        budget.glb = budget.glb.checked_sub(bytes.len()).ok_or("GLB files exceed 2 GiB")?;
         return super::glb::read(bytes, clips, &mut budget.rigs);
     }
     if clips.iter().any(Option::is_some) {
@@ -142,7 +142,7 @@ fn read<'a>(
 impl Scene {
     pub fn draws(&self, files: &Files) -> Result<Vec<Draw>, String> {
         let mut cache = BTreeMap::new();
-        let mut budget = Budget { indexed: 64 << 20, glb: 128 << 20, rigs: 64 << 20 };
+        let mut budget = Budget { indexed: 64 << 20, glb: crate::package::MAX_BYTES, rigs: 64 << 20 };
         let mut surfaces = BTreeMap::new();
         for (name, surface) in &self.pbr {
             surfaces.insert(name.as_str(), surface.resolve(files)?);

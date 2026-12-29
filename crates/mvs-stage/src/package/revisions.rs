@@ -1,10 +1,14 @@
 //! Portable stage revisions. Prefix every token with a little-endian length and separate the
 //! domains. The game build supplies imported assets and defaults, independent of cosmetic overlays.
 
-use super::{FORMAT, Files};
+use super::{
+    FORMAT, Files,
+    files::{Pending, linked},
+};
 use crate::{Layout, audio::Ambience, logic::Logic};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
+use std::{fs, io::Read};
 
 struct Revision(Sha256);
 
@@ -30,15 +34,6 @@ impl Revision {
     fn finish(self) -> String {
         format!("{:x}", self.0.finalize())
     }
-}
-
-pub(super) fn source(files: &Files) -> String {
-    let mut revision = Revision::new("source");
-    for (name, data) in files {
-        revision.add(name.as_bytes());
-        revision.add(data);
-    }
-    revision.finish()
 }
 
 pub(super) fn combined(gameplay: &str, presentation: &str) -> String {
@@ -83,13 +78,14 @@ pub(super) fn gameplay(layout: &Layout, logic: &Option<Logic>, script: Option<&[
     Ok(revision.finish())
 }
 
-pub(super) fn presentation(
+pub(super) fn identities(
     layout: &Layout,
     scene: Option<&[u8]>,
     audio: &Ambience,
     assets: &BTreeSet<String>,
     files: &Files,
-) -> Result<String, String> {
+    pending: &Pending,
+) -> Result<(String, String), String> {
     let mut revision = Revision::new("presentation");
     revision.json(&(
         &layout.base,
@@ -108,9 +104,42 @@ pub(super) fn presentation(
     }
     revision.add(scene.unwrap_or_default());
     revision.json(audio)?;
-    for name in assets {
-        revision.add(name.as_bytes());
-        revision.add(&files[name]);
+    // Feed both digests in their original sorted order. A menu scan needs
+    // exact revisions, but never needs the binary assets resident or decoded.
+    let mut source = Revision::new("source");
+    let mut buffer = vec![0; if pending.is_empty() { 0 } else { 256 << 10 }];
+    for (name, data) in files {
+        source.add(name.as_bytes());
+        let asset = assets.contains(name);
+        if asset {
+            revision.add(name.as_bytes());
+        }
+        if let Some((path, size)) = pending.get(name) {
+            let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+            if !meta.is_file() || linked(&meta) || !asset || meta.len() != *size as u64 {
+                return Err(format!("{name}: stage file changed"));
+            }
+            let mut reader = fs::File::open(path).map_err(|e| e.to_string())?.take(meta.len() + 1);
+            let len = meta.len().to_le_bytes();
+            source.0.update(len);
+            revision.0.update(len);
+            loop {
+                let n = reader.read(&mut buffer).map_err(|e| e.to_string())?;
+                if n == 0 {
+                    break;
+                }
+                source.0.update(&buffer[..n]);
+                revision.0.update(&buffer[..n]);
+            }
+            if reader.limit() != 1 {
+                return Err(format!("{name}: stage file changed"));
+            }
+        } else {
+            source.add(data);
+            if asset {
+                revision.add(data);
+            }
+        }
     }
-    Ok(revision.finish())
+    Ok((revision.finish(), source.finish()))
 }

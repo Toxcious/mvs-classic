@@ -3,7 +3,7 @@
 
 use super::{Files, MANIFEST};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -11,8 +11,8 @@ use std::{
 };
 
 pub const MAX_FILES: usize = 512;
-pub const MAX_BYTES: usize = 128 << 20;
-pub const MAX_FILE: usize = 64 << 20;
+pub const MAX_BYTES: usize = 2 << 30;
+pub const MAX_FILE: usize = 512 << 20;
 
 /// Archive preflight and unpacked stages share the same per-file limits.
 pub fn file_limit(name: &str) -> Option<usize> {
@@ -52,7 +52,7 @@ pub(super) fn linked(meta: &fs::Metadata) -> bool {
     meta.is_symlink()
 }
 
-fn regular(path: &Path, limit: usize) -> Result<Arc<[u8]>, String> {
+pub(super) fn regular(path: &Path, limit: usize) -> Result<Arc<[u8]>, String> {
     let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !meta.is_file() || linked(&meta) || meta.len() == 0 || meta.len() > limit as u64 {
         return Err(format!("expected a nonempty regular file of at most {limit} bytes"));
@@ -69,17 +69,22 @@ pub(super) fn header(folder: &Path) -> Result<Arc<[u8]>, String> {
     regular(&folder.join(MANIFEST), 16 << 10).map_err(|why| format!("{MANIFEST}: {why}"))
 }
 
-pub(super) fn read(folder: &Path) -> Result<Files, String> {
+/// Only paths discovered by the bounded directory walk can be opened.
+pub(super) type Pending = BTreeMap<String, (PathBuf, usize)>;
+
+pub(super) fn index(folder: &Path) -> Result<(Files, Pending), String> {
     let meta = fs::symlink_metadata(folder).map_err(|e| e.to_string())?;
     if !meta.is_dir() || linked(&meta) || mvs_pak::mods::manifest_kind(folder) != Some("stage") {
         return Err("expected one stage.toml in a regular folder".into());
     }
-    let mut tree = Tree { files: Files::new(), paths: BTreeSet::new(), left: MAX_BYTES, count: 0 };
+    let mut tree =
+        Tree { pending: Pending::new(), files: Files::new(), paths: BTreeSet::new(), left: MAX_BYTES, count: 0 };
     tree.visit(folder, "", 0)?;
-    Ok(tree.files)
+    Ok((tree.files, tree.pending))
 }
 
 struct Tree {
+    pending: Pending,
     files: Files,
     paths: BTreeSet<String>,
     left: usize,
@@ -120,13 +125,20 @@ impl Tree {
             return Err(format!("more than {MAX_FILES} stage files"));
         }
         let limit = file_limit(&name).ok_or_else(|| format!("{name}: unsupported stage file"))?;
-        if source_note(&name) {
+        if name != MANIFEST {
             // Count creator notes and script sources without reading or publishing them.
-            let size = fs::symlink_metadata(&path).map_err(|e| e.to_string())?.len();
-            if size > limit.min(self.left) as u64 {
-                return Err(format!("{name}: oversized creator file"));
+            let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+            let size = meta.len();
+            if linked(&meta) || !meta.is_file() || size > limit.min(self.left) as u64 {
+                return Err(format!("{name}: unsupported or oversized file"));
             }
             self.left -= size as usize;
+            if !source_note(&name) {
+                if size == 0 {
+                    return Err(format!("{name}: empty file"));
+                }
+                self.pending.insert(name, (path, size as usize));
+            }
             return Ok(());
         }
         let bytes = regular(&path, limit.min(self.left)).map_err(|why| format!("{name}: {why}"))?;

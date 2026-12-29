@@ -19,7 +19,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-pub(crate) const LIMIT: u64 = 1 << 30;
+pub(crate) const LIMIT: u64 = 4 << 30;
 pub(crate) const FILE_LIMIT: u64 = super::rig::GLB_BYTES as u64;
 const COUNT: u64 = zip::Package::RECORDS;
 /// Keep pending packages and replacement backups on the fighters' volume, even through a linked mods folder.
@@ -290,7 +290,7 @@ impl CopyBudget {
     fn file(&mut self, root: &Path, name: &str, size: u64) -> Result<fs::File, String> {
         self.one()?;
         if size > FILE_LIMIT || size > self.left {
-            return Err("Fighter exceeds 128 MiB in one file or 1 GiB in total".into());
+            return Err("Fighter exceeds 512 MiB in one file or 4 GiB in total".into());
         }
         self.left -= size;
         let dest = root.join(safe(name)?);
@@ -329,6 +329,7 @@ impl CopyBudget {
 }
 
 struct Pending {
+    bytes: u64,
     stage: PathBuf,
     tag: u64,
     package: PathBuf,
@@ -455,6 +456,7 @@ fn stage(data: &Path, source: &Path) -> Result<Pending, String> {
     let tag = mark_pending(&stage).map_err(io)?;
     let dir = stage.join("package");
     let mut p = Pending {
+        bytes: 0,
         stage,
         tag,
         package: dir.clone(),
@@ -495,7 +497,7 @@ fn stage(data: &Path, source: &Path) -> Result<Pending, String> {
             package.extract(row.index, row.size, &mut out)?;
         }
     } else {
-        return Err("Choose a folder or a ZIP up to 1 GiB".into());
+        return Err("Choose a folder or a ZIP up to 4 GiB".into());
     }
     if manifest_kind(&dir).is_some_and(|kind| kind != "fighter") {
         return Err("Expected one fighter.toml in this package".into());
@@ -507,6 +509,7 @@ fn stage(data: &Path, source: &Path) -> Result<Pending, String> {
     p.id = row.id.clone();
     p.previous = check_destination(data, &p.id)?;
     row.check_all()?;
+    p.bytes = LIMIT - budget.left;
     p.revision = revision(&p.package)?;
     Ok(p)
 }
@@ -815,6 +818,7 @@ impl Library {
         let _library = matches!(a, FighterAction::Confirm).then(|| library_writer(data)).transpose()?;
         let folder = data.join(crate::launcher::folders::FIGHTERS);
         let (mut s, note) = Settings::open(data)?;
+        let mut message = note.unwrap_or_default().to_owned();
         match a {
             FighterAction::Master => s.on = !s.on,
             FighterAction::Toggle(id) if mvs_data::is_package_key(&id) => {
@@ -825,6 +829,9 @@ impl Library {
             FighterAction::Confirm => {
                 let confirmed = self.view.replace.take().map(|swap| swap.old);
                 let p = self.pending.take().ok_or("Nothing to install")?;
+                if p.bytes >= 1 << 30 && message.is_empty() {
+                    message = mvs_ui::launcher::words::large_mod(p.bytes);
+                }
                 fs::create_dir_all(&folder).map_err(io)?;
                 let folder = library::resolved(&folder)?;
                 let dest = folder.join(&p.id);
@@ -868,7 +875,7 @@ impl Library {
             _ => return Err("Invalid fighter action".into()),
         }
         s.save(data)?;
-        Ok(note.unwrap_or_default().into())
+        Ok(message)
     }
 }
 

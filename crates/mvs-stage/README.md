@@ -70,12 +70,12 @@ Place a different mod in a separate folder. If two folders claim the same stage 
 
 | Files | Limit |
 |---|---|
-| Whole folder | 512 files, 128 MiB |
+| Whole folder | 512 files, 2 GiB |
 | `stage.toml` | 16 KiB |
 | Each `.json` document | 12 MiB including repeated uses of referenced JSON |
 | `.wasm` | 1 MiB |
 | `.wav` | 48 kHz mono or stereo PCM16, 16 MiB per layer or cue, 64 MiB total across all uses including music |
-| `.glb`, `.png`, `.json.zst` | 64 MiB per file, with further limits on decoded data |
+| `.glb`, `.png`, `.json.zst` | 512 MiB per file, with further limits on decoded data |
 | `.txt`, `.md` or `.wat` | 1 MiB per file, kept out of the published package |
 
 In layout, scene, audio or logic JSON, replace a single value with
@@ -117,10 +117,12 @@ verify asset references and collision boxes tied to meshes.
 
 `package::scan` owns discovery and `package::load` checks one folder. The included stage
 uses the same reader and retains its historic map and simulation names. External stages use
-`map_stage_<id>` and `Custom_stage_<id>`. The launcher can collect rows with `package::scan_with`
-and release files as it goes. At startup `package::scan_for_play` filters disabled folders
-by their headers and checks approval before compiling scripts. `package::activate_catalog`
-pins that selection. Enabled external stages can hold 512 MiB of referenced files in all.
+`map_stage_<id>` and `Custom_stage_<id>`. The launcher and game use `package::scan_indexed`.
+Stream referenced binary files into the revision hashes. Reuse material names only
+for a validated copy at the same path and revision. Check approval before compiling
+scripts at game startup. The active catalog retains metadata and gameplay inputs.
+Use `Package::acquire` for preview or match assets. Concurrent loads share the checked
+copy until the last owner releases it.
 Use `package::find` for admission and `package::lookup` for a resolved layout. The latter also
 supports older recordings on a hidden included map.
 
