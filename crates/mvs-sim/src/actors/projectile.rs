@@ -101,6 +101,7 @@ pub struct Projectile {
     /// `rel`: Y, Z.
     pub rel: (Real, Real),
     pub buff_home: Option<BuffHome>,
+    /// The portal effect shown while Buff_SpeedUpProjectile is on the actor.
     pub sped_up: bool,
     pub mobility: Option<u8>,
     pub stationary_count: Option<i32>,
@@ -2265,13 +2266,6 @@ pub fn movement_active(p: &Projectile) -> bool {
             p.ext,
             ProjectileExt::GarnetMarker2(_) | ProjectileExt::HealGrenade(_) | ProjectileExt::C018Flag(_)
         ))
-}
-
-/// `speedBuff`: Buff_SlowProjectile ApplySpeedBuff (Buff_SpeedUpProjectile: modifier 2): an active
-/// ProjectileMovement's Velocity and MaxSpeed times the modifier; nothing for a deactivated one.
-pub fn speed_buff(p: &mut Projectile, m: Real) {
-    p.sped_up = true;
-    scale_speed(p, m, false);
 }
 
 /// ProjectileCollision, the hurt sphere of a class with no HurtBox (FartBomb, BoomBox_SpawnedActor): its template and

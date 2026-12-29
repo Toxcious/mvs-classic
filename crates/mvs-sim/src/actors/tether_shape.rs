@@ -8,7 +8,7 @@ use crate::actors::ActorRef;
 use crate::actors::Projectile;
 use crate::fighter::anim::{put_pose, sampled_boxes};
 use crate::fighter::common::{actor_def, warn_text};
-use crate::fighter::{FighterId, actor_y, cap_radius, capsule_half, facing, mesh_wx, mesh_wy};
+use crate::fighter::{FighterId, actor_collision_off, actor_y, cap_radius, capsule_half, facing, mesh_wx, mesh_wy};
 use crate::math::{max, min};
 use crate::name;
 use crate::names::Name;
@@ -38,12 +38,13 @@ pub fn gem_of(w: &World, f: FighterId, cls: Name) -> (Real, Real) {
 }
 
 /// `sphereHits`: the sphere (x, y, r) meets fighter `v`'s root capsule.
+/// SetActorEnableCollision(false) clears all overlaps (142809d50), including the beam's below.
 pub fn sphere_hits(w: &World, x: Real, y: Real, r: Real, v: FighterId) -> bool {
     let cr = cap_radius(w, v);
     let h = max(capsule_half(w, v) - cr, 0.0);
     let dy = max((y - actor_y(w, v)).abs() - h, 0.0);
     let dx = x - w.fighter(v).body.x;
-    dx * dx + dy * dy <= (r + cr) * (r + cr)
+    dx * dx + dy * dy <= (r + cr) * (r + cr) && !actor_collision_off(w, v)
 }
 
 /// `rectHits`: the Cylinder laid from (gx, gy) along the unit (ux, uy) for `len`, half width `hw`, meets fighter
@@ -63,7 +64,7 @@ pub fn rect_hits(w: &World, gx: Real, gy: Real, ux: Real, uy: Real, len: Real, h
         -dx * uy + dy_b * ux,
         [0.0, len, -hw, hw],
     );
-    d <= cr
+    d <= cr && !actor_collision_off(w, v)
 }
 
 /// `pointBoxDist`: (px, py) to the box [x0, x1] x [y0, y1].

@@ -462,8 +462,8 @@ pub(crate) fn exited_arena(w: &mut World, f: FighterId) {
     // over a copy (ProcessMulticastDelegate 14079aa20), with the loser alive and its buffs on: the team's
     // Comp_C017_Hover_Rage OnAllyDeathRage (@1049, bound at its BeginPlay + 2 s), Buff_OnExitedArenaTeleportToAlly's
     // InstigatorDeath on the others, the fighter's own buffs that bound it (Buff_DelayKnockUp @1237-1260 -> @5295;
-    // BuffSignal ExitedArena) and Buff_HeldByEnemy's Ringed Out @7586. Arya's knife @13155 reads the
-    // target's `dead` in its next step.
+    // BuffSignal ExitedArena), Buff_HeldByEnemy's Ringed Out @7586 and Arya's dagger on the fighter
+    // (MarkTeleportProjectile @13155, @13170).
     // Unverified: the handlers here are taken in that order (the rage binds ahead of any buff spawned after the
     // first 2 s of the Giant's life; the buffs among themselves by spawn order is not kept): they touch no common
     // state, only the order of their sound events in the frame would differ.

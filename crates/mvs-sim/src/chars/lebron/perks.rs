@@ -18,7 +18,7 @@ use crate::combat::hits::apply_dealer_hit;
 use crate::combat::packet::DataVec;
 use crate::combat::perks::PerkDealer;
 use crate::events::Event;
-use crate::fighter::common::{actor_is_a, buff_def, lookup_owner};
+use crate::fighter::common::{actor_is_a, allies, buff_def, lookup_owner};
 use crate::fighter::control::{dealer_dodge_over, dealer_dodged};
 use crate::fighter::moves::V2;
 use crate::fighter::traces::{OBJ_PAWN, sphere_overlap_actors};
@@ -29,7 +29,6 @@ use crate::registry::entries::{ActorBuffHooks, BuffEntry, BuffHooks};
 use crate::registry::signals::{ActorBuffArg, ActorBuffSignal};
 use crate::registry::{Registry, RegistryError};
 use crate::world::World;
-use crate::world::pawns::{is_match_fighter, match_fighters};
 use mvs_data::value::{Props, Value};
 
 const BALL_CLASS: Name = name!("BasketBallProjectile_C");
@@ -66,7 +65,6 @@ fn is_ball(w: &World, a: ActorRef) -> bool {
 // (ProcessMulticastDelegate skips a PendingKill entry at its turn: native): no HitEnemy, no VO ability_pass_hit, no
 // hit response. Below MinimumDistance this returns at once and the ball's handler runs.
 // Unverified: SphereOverlapActors' order is the fighters' order, as the port's other sphere overlaps.
-// Unverified: GetAllies taken as the Instigator's team mates in play (as Harley's explosion).
 // Unverified: the ball's velocity is the one the port holds at the broadcast: for a hit raised inside the move, the
 // velocity at the move's end (the build's handler reads it inside the sweep).
 // Simplification: no DODGED text for an explosion over an invulnerable fighter (a handler no dodge tick visits), as
@@ -86,12 +84,7 @@ fn distance_shot(w: &mut World, a: ActorRef, hit_player: FighterId) {
     if !(dist >= crate::math::narrow(num("MinimumDistance").unwrap_or(0.0))) {
         return;
     }
-    let team = w.fighter(inst).team.team;
-    let mut ignore: Vec<Option<ActorRef>> = match_fighters(w)
-        .into_iter()
-        .filter(|&o| o != inst && w.fighter(o).team.team == team && w.fighter(o).life.dead <= 0.0)
-        .map(|o| Some(ActorRef::Fighter(o)))
-        .collect();
+    let mut ignore: Vec<_> = allies(w, inst).map(|o| Some(ActorRef::Fighter(o))).collect();
     ignore.push(Some(ActorRef::Fighter(inst)));
     let Some(p) = w.actors.projectiles.get(ball) else { return };
     let (bx, by, vx, vy) = (p.x, p.y, p.vx, p.vy);
@@ -116,10 +109,9 @@ fn distance_shot(w: &mut World, a: ActorRef, hit_player: FighterId) {
         dodge: std::cell::RefCell::new(None),
     };
     for r in sphere_overlap_actors(w, bx, by, crate::math::narrow(radius), &[crate::real(OBJ_PAWN)], &ignore, -1.0) {
+        // BP_FighterCharacter includes minions on both teams. GetAllies skips minions and the buff
+        // deals as team -1 (Comp_Pawn_DamageManager DamageAndLaunch @5-237, @659).
         let ActorRef::Fighter(vic) = r else { continue };
-        if !is_match_fighter(w, vic) {
-            continue; // ActorClassFilter BP_FighterCharacter
-        }
         // The packet's (X, Y) is UE (Y, Z): the sim's x is UE -Y. (wx, wy): the same in the sim's axes.
         let (wx, wy) = if vic == hit_player { (vx, vy) } else { (w.fighter(vic).body.x - bx, actor_y(w, vic) - by) };
         let mut hit = base.clone();

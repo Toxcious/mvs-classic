@@ -361,14 +361,6 @@ pub fn can_step_up_on_plat(w: &World, p: &Plat, x: Real, r: Real) -> Option<bool
     }
 }
 
-/// `wallBounceMultiplier` (`None`: the platform has no such answer).
-fn wall_bounce_multiplier(w: &mut World, f: FighterId, p: &Plat) -> Option<Real> {
-    match p.r {
-        PlatformRef::Spawned(a, i) => crate::world::spawned_platform::spawned_wall_bounce_multiplier(w, a, i, f),
-        _ => None,
-    }
-}
-
 /// `blocksWallJump` (`None`: the platform has no such answer).
 pub fn blocks_wall_jump(w: &World, p: &Plat) -> Option<bool> {
     match p.r {
@@ -1218,7 +1210,7 @@ pub fn collide_platforms(w: &mut World, f: FighterId, hitstun: bool, kb_slide: O
             w.fighter_mut(f).platforms.base = Some(pr);
             let sy = stand_y_of(w, f);
             w.fighter_mut(f).body.y = sy;
-            let m = hit_mult(w, f, &p);
+            let m = hit_mult(w, f, Some(pr));
             if hitstun && crate::combat::hit::try_bounce(w, f, 0.0, 1.0, true, m) {
                 w.fighter_mut(f).platforms.base = None;
                 solid_hit(w, f, pr, 0.0, 1.0);
@@ -1235,7 +1227,7 @@ pub fn collide_platforms(w: &mut World, f: FighterId, hitstun: bool, kb_slide: O
         }
         if fi.body.prev_y + half <= b - p.dy + 1.0 {
             w.fighter_mut(f).body.y = b - half;
-            let m = hit_mult(w, f, &p);
+            let m = hit_mult(w, f, Some(pr));
             let bounced = (hitstun || crate::fighter::moves::bounce_free(w, f))
                 && crate::combat::hit::try_bounce(w, f, 0.0, -1.0, true, m);
             solid_hit(w, f, pr, 0.0, -1.0);
@@ -1323,7 +1315,7 @@ pub fn collide_platforms(w: &mut World, f: FighterId, hitstun: bool, kb_slide: O
             }
             if nx.abs() >= ny.abs() {
                 let side = if nx < 0.0 { -1.0 } else { 1.0 };
-                let m = hit_mult(w, f, &p);
+                let m = hit_mult(w, f, Some(pr));
                 let bounced = (hitstun || crate::fighter::moves::bounce_free(w, f))
                     && crate::combat::hit::try_bounce(w, f, side, 0.0, true, m);
                 solid_hit(w, f, pr, side, 0.0);
@@ -1338,7 +1330,7 @@ pub fn collide_platforms(w: &mut World, f: FighterId, hitstun: bool, kb_slide: O
                     fi.body.vx = 0.0;
                 }
             } else if ny < 0.0 {
-                let m = hit_mult(w, f, &p);
+                let m = hit_mult(w, f, Some(pr));
                 let bounced = (hitstun || crate::fighter::moves::bounce_free(w, f))
                     && crate::combat::hit::try_bounce(w, f, 0.0, -1.0, true, m);
                 solid_hit(w, f, pr, 0.0, -1.0);
@@ -1350,7 +1342,7 @@ pub fn collide_platforms(w: &mut World, f: FighterId, hitstun: bool, kb_slide: O
                     fi.body.vy = 0.0;
                 }
             } else {
-                hit_mult(w, f, &p);
+                hit_mult(w, f, Some(pr));
                 solid_hit(w, f, pr, nx, ny); // out over the top with no landing
             }
         }
@@ -1420,12 +1412,11 @@ fn cap_out1(left: Real, right: Real, bottom: Real, top: Real, x: Real, y: Real, 
     cap_out(left, right, bottom, top, x, y, r, hs).0
 }
 
-/// `hitMult`: BaseFighter's capsule hit on a spawned box (ubergraph @128863-129102): its
-/// BPI_GetWallBounceMultiplier(self), 1.0 for any other box.
-// Deviation: the build asks it on each capsule hit event of the move (OnComponentHit); the port at
-// collide_platforms' branches only.
-fn hit_mult(w: &mut World, f: FighterId, p: &Plat) -> Real {
-    wall_bounce_multiplier(w, f, p).unwrap_or(1.0)
+/// BaseFighter's capsule hit @128863-129102 asks the actor for BPI_GetWallBounceMultiplier before
+/// BFBounce checks the speed. Steven's shield counts the hit even if the fighter does not rebound.
+pub(super) fn hit_mult(w: &mut World, f: FighterId, base: Option<PlatformRef>) -> Real {
+    let Some(PlatformRef::Spawned(a, i)) = base else { return 1.0 };
+    crate::world::spawned_platform::spawned_wall_bounce_multiplier(w, a, i, f).unwrap_or(1.0)
 }
 
 /// `walkOutOfPlatforms`: a walking fighter against the spawned platforms' boxes that are not his base, after his

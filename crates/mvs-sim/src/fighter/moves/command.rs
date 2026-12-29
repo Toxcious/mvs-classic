@@ -60,9 +60,9 @@ pub fn net_impulse(
     }
 }
 
-/// `onMovementUpdated`: OnMovementUpdated (FUN_1410d5550), after the CMC's move: the stored NetImpulse becomes the
-/// pending launch unless FMC CanImpulse is off (hitstun), which drops it; a stored NetFriction is applied.
-pub fn on_movement_updated(w: &mut World, f: FighterId) {
+/// OnMovementUpdated (FUN_1410d5550) consumes NetImpulse after the move. With CanImpulse off it drops the
+/// stored impulse, including one issued after hitstun started.
+pub(crate) fn consume_net_impulse(w: &mut World, f: FighterId) {
     let stun = crate::fighter::in_hitstun(w, f);
     let fi = w.fighter_mut(f);
     if fi.moves.net.is_some() && !stun {
@@ -70,7 +70,12 @@ pub fn on_movement_updated(w: &mut World, f: FighterId) {
         fi.hit.kb_mode = false; // (Custom, 2) -> Falling
     }
     fi.moves.net = fi.moves.net_late.take();
-    if let Some(nf) = fi.moves.net_friction.take() {
+}
+
+/// `onMovementUpdated`: OnMovementUpdated after the CMC's move.
+pub fn on_movement_updated(w: &mut World, f: FighterId) {
+    consume_net_impulse(w, f);
+    if let Some(nf) = w.fighter_mut(f).moves.net_friction.take() {
         set_net_friction(w, f, nf);
     }
     native_braking(w, f); // MoveCommandBraking into the braking decelerations

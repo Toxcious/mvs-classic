@@ -228,6 +228,8 @@ pub struct Scratch {
     /// the step (`spawning::destroy_on_blocked`). Emptied at the step's start.
     pub latent_ran: Vec<crate::actors::ProjectileId>,
     pub projectiles_ticked: bool,
+    /// HitPauseTimers set before their projectile tick. Emptied when the projectiles pass ends.
+    pub pending_projectile_pauses: Vec<crate::actors::ProjectileId>,
     /// The projectiles Blocked past their tick of the step, whose Delay(0.0) ends behind the blocker's begin overlap
     /// (`spawning::destroy_on_blocked`).
     pub blocked_late: Vec<crate::actors::ProjectileId>,
@@ -673,6 +675,7 @@ impl World {
         // The actors' passes.
         w.scratch.step_at = 3;
         spawning::projectiles_pass(w);
+        w.scratch.pending_projectile_pauses.clear();
         spawning::lists_pass(w);
         phases::detect_projectile_hits(w);
         if local {

@@ -437,10 +437,8 @@ fn jack_overlap(w: &mut World, id: ActorId, o: FighterId) {
     }
     let (f, attack_id, hit) = (owner_of(w, id), j.attack_id, j.hit.clone());
     if w.fighter(o).team.team != w.fighter(f).team.team {
-        // The parent's pfgDoDamage pops ahead of its dodge for a fighter the smoke's projectile block covers
-        // (`projectile_blocks`); HandleFighterOverlap's own tests go on.
-        // Unverified: the explosion for such an enemy is taken from HandleFighterOverlap's non-invulnerable branch, not
-        // the parent's hit (the order of the two calls on one overlap as the hit's above).
+        // Smoke stops pfgDoDamage @4598 before HitEnemyPlayer can explode the box @9631.
+        // HandleFighterOverlap @3063 only schedules a scan for an invulnerable enemy.
         let blocked = projectile_blocks(w, &dealer(w, me), o);
         if invulnerable(w, o) {
             // The parent's pfgDoDamage on the same overlap takes the dodge branch: HitBoxDamage's BaseKnockBack is 0 and
@@ -456,11 +454,7 @@ fn jack_overlap(w: &mut World, id: ActorId, o: FighterId) {
             return;
         }
         let oid = w.fighter(o).id;
-        if jack_of(w, id).is_some_and(|j| j.hit_set.contains(&oid)) {
-            return;
-        }
-        if blocked {
-            jack_explode(w, id);
+        if blocked || jack_of(w, id).is_some_and(|j| j.hit_set.contains(&oid)) {
             return;
         }
         dodge_over(w, me, o);

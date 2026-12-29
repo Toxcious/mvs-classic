@@ -23,7 +23,7 @@ use std::sync::Arc;
 use crate::Real;
 use crate::State;
 use crate::actors::block_overlap::{self, Blocker, OBJ_HIT_BOX, Region};
-use crate::actors::projectile::{hit_collision, truthy};
+use crate::actors::projectile::{hit_collision, hit_near, truthy};
 use crate::actors::world_actor::{WorldActor, WorldActorState, actor_p, actor_place};
 use crate::actors::{ActorClass, ActorId, ActorRef, ProjectileId, WorldActorClass};
 use crate::combat::boxes::{BoxSampler, BoxTables, WorldSphere};
@@ -33,7 +33,6 @@ use crate::fighter::common::{actor_def, char_data, latent_frames, owner_team, wa
 use crate::fighter::match_side::SpawnRequest;
 use crate::fighter::traces::{OBJ_PROJECTILE_DESTRUCTIBLE, TraceBody, body_info, response_to};
 use crate::fighter::{FighterId, actor_y, facing, mesh_wx, mesh_wy};
-use crate::math::max;
 use crate::name;
 use crate::names::Name;
 use crate::registry::entries::{ActorEntry, ActorHooks, SizeHooks, WorldActorHooks};
@@ -606,9 +605,10 @@ pub fn meets(w: &World, s: &ShieldActor, pr: ProjectileId, b: &Placed) -> bool {
     if !hit_collision(p) {
         return false;
     }
-    let dx = max((p.x - s.x).abs() - b.hx, 0.0);
-    let dy = max((p.y - s.y).abs() - b.hy, 0.0);
-    dx * dx + dy * dy <= p.hit_radius * p.hit_radius
+    // WW_ShieldActor @2157: BlockCollision meets the hit component. The actor location @2520
+    // supplies BlockHitLocation only after contact. BugsBunnyRocketF's HitBox leads the root.
+    let near = hit_near(w, p, s.x, s.y);
+    region(s, b).circle_in(near.x, near.y, p.hit_radius)
 }
 
 /// `meetsComp` (ShieldActor's): BlockCollision's profile ProjectileDestructible (object type ProjectileDestructible,
@@ -662,7 +662,8 @@ pub fn block_visuals(w: &mut World, id: ActorId, x: Real, y: Real) {
 /// What overlaps BlockCollision: components of the HitBox object type that overlap ProjectileDestructible (the
 /// profile's one Overlap): a projectile's hit box, a thrown item's ThrowHitBox, a world actor's HitBox-type
 /// components (its kind's `hit_shapes`), a portal's Box (`actors/block_overlap.rs`).
-// Unverified: the overlap is taken as the projectile's hit circle (its hitbox on) against the box in the play plane,
+// Unverified: a capsule uses the point on its core nearest the box centre, as in ProjectileBarrier.
+// The overlap is taken as the projectile's hit circle (its hitbox on) against the box in the play plane,
 // begun when it was not inside the tick before; the profile's responses to a projectile's other components (HurtBox,
 // root) are not read (`meets`; WW_EvadeProjectileBlock's OverlapAllDynamic box meets the root instead:
 // chars/wonder_woman/perks.rs). An item's, a world actor's or a portal's shapes are met as `block_overlap` takes them

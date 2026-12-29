@@ -1332,9 +1332,13 @@ fn ignore_wallbounce_collision(w: &mut World, id: ActorId, f: FighterId, ignore:
 /// one of the three boxes (`part` below 3) marks `bounced` (it is marked in `UfoPart` alone, not in the parent's
 /// WallbounceCollision).
 fn wall_bounce_multiplier(w: &mut World, id: ActorId, part: u32, f: FighterId) -> Real {
-    let _ = f;
+    // A sweep can find a box again while the fighter rides it. bounce_tick already counted the
+    // landing. A new hit in hitstun or an attack that can bounce still gets its own reaction.
+    let fighter = w.fighter(f).id;
+    let bouncing = crate::fighter::in_hitstun(w, f) || crate::fighter::moves::bounce_free(w, f);
     if part < 3
         && let Some(u) = ufo_mut(w, id)
+        && (bouncing || !u.standing.contains(&fighter))
     {
         u.bounced = true;
     }

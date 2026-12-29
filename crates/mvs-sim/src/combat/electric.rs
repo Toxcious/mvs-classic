@@ -65,8 +65,6 @@
 //! every k >= 2, and k = 1 cannot tie (the stack timer is set at the spawn or after). The port has that order by its
 //! layout: the stack timer of a timer tick is counted in the next frame's buff tick, the Trigger in this frame's class
 //! timers. With 4 stacks the 6th Trigger (4.0 s) runs.
-//! Deviation: the Trigger of the BeginPlay is run in the frame's timer pass (the class timers) after the call that
-//! spawned the buff, not inside it: the same frame, after the tick groups.
 //! Unverified: the overlap is the sphere against the fighters' root capsules in the play plane, in the sim's fighter
 //! order (PhysX's order is not read).
 
@@ -95,12 +93,13 @@ pub const ELECTRIC: Name = name!("Buff_Damage_Electric_C");
 pub const LOW_ELECTRIC: Name = name!("Buff_Low_Damage_Electric_C");
 const NO_ARMOR: [Name; 1] = [name!("Buff_Elemental_NoArmorDamage_C")];
 
-/// The class's own variables (`ElectricState`): SourceTeamIndex (`team`), the Instigator (`by`), the BeginPlay's
-/// Trigger still owed (`now`), the owner's tick of the next timer Trigger (`at`).
+/// The class's own variables (`ElectricState`): SourceTeamIndex (`team`), the Instigator (`by`) and
+/// the owner's tick of the next timer Trigger (`at`).
 #[derive(crate::State, Debug, Default)]
 pub struct ElectricState {
     pub team: i32,
     pub by: Option<FighterId>,
+    /// Older traces can restore an initial Trigger still owed in the timer pass.
     pub now: bool,
     pub at: Real,
 }
@@ -152,6 +151,10 @@ fn trigger(w: &mut World, f: FighterId, b: BuffRef, team: i32, by: Option<Fighte
     for o in capsules_in_sphere(w, &all, fx, fy, range) {
         if w.fighter(o).team.team == team {
             continue;
+        }
+        // Each hit can run buff callbacks before the next dealer lookup.
+        if buff(w, b).is_none_or(|x| x.frames <= 0.0) {
+            return;
         }
         if !chained.contains(&o) {
             chained.push(o);
@@ -238,16 +241,18 @@ fn begin(w: &mut World, f: FighterId, b: BuffRef, from: Option<FighterId>, _: Op
         x: None,
         y: None,
     });
-    // Set inside the spawn (the tick groups): the timer is pending and counts from this frame's timer pass
-    // (timer_ticks). A looping timer re-arms by ExpireTime += Rate: timer_ticks(0.8) = 48 frames each, exact for the
-    // first 2600 Triggers.
     let team = match from {
         Some(o) => w.fighter(o).team.team,
         None => src_team.map_or(-1, crate::math::to_int32),
     };
+    // @303: Trigger reads the Instigator through the buff's dealer and can run other buff callbacks.
+    let Some(x) = buff_mut(w, b) else { return };
+    x.ext = BuffExt::Electric(ElectricState { team, by: from, now: false, at: Real::INFINITY });
+    trigger(w, f, b, team, from);
+    // @340: only the repeats are timed. Look up the actor again after the hit.
     let at = crate::real(w.fighter(f).clock.tick) + timer_ticks(iv);
-    if let Some(x) = buff_mut(w, b) {
-        x.ext = BuffExt::Electric(ElectricState { team, by: from, now: true, at });
+    if let Some(BuffExt::Electric(e)) = buff_mut(w, b).map(|x| &mut x.ext) {
+        e.at = at;
     }
 }
 

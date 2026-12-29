@@ -163,8 +163,7 @@ fn bolts_loop(w: &World, f: FighterId) -> SoundKey {
 /// BP_FighterCharacter) and, for each one that is not the owner and has the owner's TeamIndex (@5751-6031), the
 /// owner's Comp_State_Manager.SpawnBuffActor(Buff_C017_AllyBurst_C, that fighter, the owner as Instigator,
 /// StartingBoltNumber + 1 stacks, Duration 0.0) @6213, whatever N and wherever the fighter is.
-// Deviation: UpdateAbilityAmmo's own ammo cooldown start (@4380) is left to the TriggerAbilityActual that
-// follows it; the fighters are taken in the sim's order and one waiting for its respawn is left out.
+// Deviation: the fighters are taken in the sim's order and one waiting for its respawn is left out.
 fn bolts_begin(w: &mut World, f: FighterId, ab: &mut AntenaBolts) {
     let n = ab.start;
     if n > 0.0 {
@@ -174,21 +173,8 @@ fn bolts_begin(w: &mut World, f: FighterId, ab: &mut AntenaBolts) {
         let key = bolts_loop(w, f);
         w.events.push(Event::SoundStart { fighter, ev, key });
     }
-    if let Some(s) = w.fighter_mut(f).abilities.abilities.get_mut(0) {
-        // UpdateAbilityAmmo(0, -N, true) @7543: ui_ability_ammo (@4141) and AbilityAmmoUpdated (@4334), whatever N.
-        s.ammo = max(s.ammo - n, 0.0);
-        let ammo = s.ammo;
-        crate::fighter::control::emit(w, f, |fighter| Event::Sound {
-            fighter,
-            ev: name!("ui_ability_ammo"),
-            x: None,
-            y: None,
-            hit: None,
-            pooled: false,
-            key: None,
-        });
-        crate::fighter::control::emit(w, f, |fighter| Event::AbilityAmmo { fighter, slot: 0, ammo, increase: false });
-    }
+    // UpdateAbilityAmmo @7543 restarts even a running ammo timer. TriggerAbilityActual alone would leave it running.
+    update_ability_ammo(w, f, 0, -n, true);
     trigger_ability(w, f, 0);
     let team = w.fighter(f).team.team;
     for o in match_fighters(w) {

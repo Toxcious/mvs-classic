@@ -1027,6 +1027,7 @@ fn paused_mode_move(w: &mut World, f: FighterId, dt: Real, rm: Rm) {
                 0.0
             };
             let sp = w.fighter(f).platforms.swept_hit.flatten();
+            body::hit_mult(w, f, sp);
             solid_hit(w, f, sp, nx, if nx == 0.0 { 1.0 } else { 0.0 });
         }
         return;
@@ -1242,11 +1243,12 @@ fn fall_move_rm(
     fx.body.y = sy;
     fx.body.floor_swept = if hitstun { 2.0 } else { 1.0 };
     fx.platforms.swept_hit = Some(fx.platforms.base);
-    if !hitstun && !(bounce_free(w, f) && try_bounce(w, f, 0.0, 1.0, true, 1.0)) {
-        land(w, f);
-    }
     if !hitstun {
-        let b = w.fighter(f).platforms.base;
+        let b = fx.platforms.base;
+        let m = body::hit_mult(w, f, b);
+        if !(bounce_free(w, f) && try_bounce(w, f, 0.0, 1.0, true, m)) {
+            land(w, f);
+        }
         solid_hit(w, f, b, 0.0, 1.0); // the box's OnComponentHit (in hitstun: collide, after the bounce test)
     }
     w.fighter_mut(f).body.vy = 0.0;
@@ -1411,15 +1413,16 @@ fn edge_hit(
             1.0
         };
         if !hitstun {
+            let m = body::hit_mult(w, f, base);
             if top {
-                if !(bounce_free(w, f) && try_bounce(w, f, bnx, bny, true, 1.0)) {
+                if !(bounce_free(w, f) && try_bounce(w, f, bnx, bny, true, m)) {
                     land(w, f);
                 }
                 let b = w.fighter(f).platforms.base;
                 solid_hit(w, f, b, bnx, bny);
             } else {
                 land(w, f);
-                let b = bounce_free(w, f) && try_bounce(w, f, bnx, bny, true, 1.0); // the wall test after the landing
+                let b = bounce_free(w, f) && try_bounce(w, f, bnx, bny, true, m); // the wall test after the landing
                 solid_hit(w, f, base, bnx, bny);
                 if b {
                     return true;
@@ -1468,8 +1471,9 @@ fn edge_hit(
             7.0
         };
     } else {
+        let m = body::hit_mult(w, f, base);
         if bounce_free(w, f) {
-            try_bounce(w, f, bnx, bny, false, 1.0);
+            try_bounce(w, f, bnx, bny, false, m);
         }
         solid_hit(w, f, base, bnx, bny);
     }
@@ -1753,16 +1757,17 @@ pub fn collide(w: &mut World, f: FighterId, hitstun: bool, kb_slide: Option<Real
             0.0
         };
         let sp = w.fighter(f).platforms.swept_hit.flatten();
+        let m = body::hit_mult(w, f, sp);
         if swept == 3.0 || swept == 4.0 {
             // A side-face landing: ProcessLanded's landing first, then the Hit event's wall test.
             hitstun_landed(w, f);
             if hitstun {
-                try_bounce(w, f, nx, 0.0, true, 1.0);
+                try_bounce(w, f, nx, 0.0, true, m);
             }
             solid_hit(w, f, sp, nx, 0.0);
             return false; // landed here already
         }
-        let bounced = hitstun && try_bounce(w, f, nx, if nx == 0.0 { 1.0 } else { 0.0 }, swept == 2.0, 1.0);
+        let bounced = hitstun && try_bounce(w, f, nx, if nx == 0.0 { 1.0 } else { 0.0 }, swept == 2.0, m);
         solid_hit(w, f, sp, nx, if nx == 0.0 { 1.0 } else { 0.0 });
         if swept <= 4.0 {
             if !bounced {

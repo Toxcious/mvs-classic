@@ -569,6 +569,11 @@ pub fn controller_tick(w: &mut World, f: FighterId) {
             } else {
                 control::buffer_during_hitpause(w, f);
             }
+            // Pre-triggers ran before these presses. A final key up must still clear ButtonStates
+            // after ButtonPress set it (BaseFighter @131126, @131572), even with another binding held.
+            if w.fighter(f).controls.inp.force_release.is_some() {
+                control::button_releases(w, f);
+            }
         }
         FrameMode::Normal => control::actions(w, f),
         // The presses that still reach ButtonPress; a dead pawn's too: PFGPlayerController's evade action
@@ -578,13 +583,13 @@ pub fn controller_tick(w: &mut World, f: FighterId) {
     }
     if m != FrameMode::Normal {
         control::pawn_presses(w, f);
+        // Outside the normal press loop JumpPressed still ends with CancelInvuln.
+        // A bot's BPI_JumpPressedLocal skips it.
+        if control::pressed(w, f, Btn::Jump) && !w.fighter(f).controls.inp.jump_local {
+            control::cancel_invuln(w, f, true);
+        }
     } else {
         control::pre_trigger_end(w, f); // a press `actions` dropped ahead of its press loop
-    }
-    // JumpPressed (the controller's Jump action, the bots' JumpPressed) runs JumpPressedLocal, then
-    // CancelInvuln(true) whatever the state; BPI_JumpPressedLocal skips it.
-    if control::pressed(w, f, Btn::Jump) && !w.fighter(f).controls.inp.jump_local {
-        control::cancel_invuln(w, f, true);
     }
     // JumpPressedLocal's two broadcasts (@122712, @122732) on a frame whose press no loop above reached (hitstun,
     // dead, a pause without a montage): they are ahead of every test of the event.
@@ -738,7 +743,7 @@ pub fn cmc_tick_own(w: &mut World, f: FighterId) {
         // so the platforms its capsule ignores are those of where it is held, not of where it was grabbed.
         body::handle_platform_collision(w, f, 0.0);
     } else if m == FrameMode::Paused {
-        // In hitstun only CancelJump's direct launch is pending.
+        // A direct LaunchCharacter still applies in hitstun.
         if !fighter::in_hitstun(w, f) || w.fighter(f).moves.hit_launch {
             moves::apply_impulse(w, f);
         }
@@ -777,6 +782,7 @@ pub fn cmc_tick_own(w: &mut World, f: FighterId) {
         moves::jump_timers(w, f, false); // the jump's Delays keep running; their bodies skip the launches in hitstun
         w.fighter_mut(f).air.move_in = 0.0; // HandleMovementInput: hitstun adds no input
         hit::step_hitstun(w, f);
+        moves::consume_net_impulse(w, f);
         moves::apply_net_gravity(w, f);
         moves::native_braking(w, f); // OnMovementUpdated's MoveCommandBraking rule
     } else if m == FrameMode::Normal {

@@ -100,6 +100,7 @@ use crate::name;
 use crate::names::Name;
 use crate::registry::entries::{ActorEntry, ActorHooks, Condition, ProjectileHooks};
 use crate::registry::props::{num, obj};
+use crate::registry::signals::FighterSignal;
 use crate::registry::{Registry, RegistryError};
 use crate::world::World;
 use crate::world::flow::reset_pass;
@@ -596,7 +597,7 @@ fn step(w: &mut World, id: ProjectileId) -> bool {
         update_ability_cooldown(w, f, slot, false, 0.0, pending);
         knife_mut(w, id).refund_pct = -1.0;
     }
-    // The target's OnExitedArena @13155.
+    // A target can disappear without OnExitedArena, e.g. destroy_minion.
     if let Some(t) = knife(w, id).target
         && w.fighter(t).life.dead > 0.0
     {
@@ -755,6 +756,13 @@ fn make_kind() -> ProjectileHooks {
         overlap: Some(overlap),
         can_mark: Some(can_mark),
         hit_enemy: Some(hit_enemy),
+        // HitEnemyPlayer @10696 and HitAlly @11277 bind the target's OnExitedArena.
+        // Destroy the dagger (@13155, @13170) before the next side special can select it.
+        fighter_signal: Some(|w, id, f, sig, _, _, _, _| {
+            if sig == FighterSignal::ExitedArena && knife(w, id).target == Some(f) {
+                crate::world::spawning::k2_destroy_actor(w, ActorRef::Projectile(id));
+            }
+        }),
         activate: Some(activate),
         end: Some(end),
         ..ProjectileHooks::default()

@@ -16,7 +16,7 @@ use crate::actors::MarkerId;
 use crate::actors::MortarId;
 use crate::actors::ProjectileClass;
 use crate::actors::ShipId;
-use crate::actors::projectile::{MakeOpts, ProjectileExt, hurt_y, make_projectile, speed_buff};
+use crate::actors::projectile::{MakeOpts, ProjectileExt, hurt_y, make_projectile};
 use crate::combat::elem::{charge_buff, charge_pct, slow_projectile};
 use crate::combat::hits::{
     DamageCall, Dealer, actor_hit_enemy, ally_hit, apply_projectile_hit, do_damage, hit_buffs_ally, hit_buffs_call,
@@ -89,13 +89,15 @@ pub fn recall_begin(w: &mut World, f: FighterId) {
 /// `recallEnd`: MoveAlongPath finished (ubergraph 15-1083): BPI_UpdateCantDieLIst(owner, false) on every blast box
 /// (611); MoveStunBuff.K2_DestroyActor, whose ReceiveEndPlay calls NetImpulse((0, 10, 1000), XY and Z override,
 /// type 0); K2_SetActorLocation(the safe location, teleport); LaunchCharacter((0, 0, 1), XY and Z override) (stock:
-/// the pending launch of the next CMC tick, whose OnMovementUpdated then stages the NetImpulse for the tick after);
+/// the next CMC tick takes it even in hitstun, then OnMovementUpdated stages the buff's impulse only if allowed);
 /// the capsule's collision back on (QueryAndPhysics); BPI_SetInvulnerability(false).
 pub fn recall_end(w: &mut World, f: FighterId, x: Real, actor_y: Real) {
     w.fighter_mut(f).life.cant_die = false;
     net_impulse(w, f, -10.0, 1000.0, true, true, 0.0, false, 0.0);
     recall_move(w, f, x, actor_y);
-    w.fighter_mut(f).moves.impulse = Some(Impulse { vx: 0.0, vy: 1.0, xy: true, z: true, kind: 0, d: None });
+    let moves = &mut w.fighter_mut(f).moves;
+    moves.impulse = Some(Impulse { vx: 0.0, vy: 1.0, xy: true, z: true, kind: 0, d: None });
+    moves.hit_launch = true; // Direct LaunchCharacter, as in CancelJump.
     w.fighter_mut(f).capsule.capsule_off = false;
     enable_invulnerability(w, f, false, false);
 }
@@ -659,7 +661,9 @@ pub fn accelerator_tick(w: &mut World, ac: AcceleratorId) {
         }
         inside.insert(key)
     };
-    let feedback = |w: &mut World, px, py| {
+    // ProjectileAccelerator @947. A repeat entry plays the cue even if the actor still has the buff.
+    let accelerate = |w: &mut World, a, px, py| {
+        slow_projectile(w, a, BuffClass::BuffSpeedUpProjectile);
         let id = fid(w, owner);
         w.events.push(Event::AcceleratorBuff { fighter: id, x: px, y: py });
         sound(w, owner, name!("sfx_cha_C019_portal_buff"), Some((px, py)));
@@ -668,6 +672,7 @@ pub fn accelerator_tick(w: &mut World, ac: AcceleratorId) {
     for pid in ids {
         let Some(pr) = w.actors.projectiles.get(pid) else { continue };
         let (hx, hy) = (crate::actors::projectile::hurt_x(pr), hurt_y(pr));
+        let (px, py) = (pr.x, pr.y);
         let over = !pr.dead && overlaps(hx, hy, pr.hurt_radius);
         if !begin(pr.seq, over, w) {
             continue;
@@ -675,12 +680,7 @@ pub fn accelerator_tick(w: &mut World, ac: AcceleratorId) {
         if owner_team(w, ActorRef::Projectile(pid)) != team(w, owner) {
             continue;
         }
-        let p = w.actors.projectiles.get_mut(pid).expect("a live projectile");
-        if !p.sped_up {
-            speed_buff(p, 2.0);
-        }
-        let (px, py) = (p.x, p.y);
-        feedback(w, px, py);
+        accelerate(w, ActorRef::Projectile(pid), px, py);
     }
     // ProjectileAccelerator @168 casts to SpawnedActorParent, which includes ItemActorParent.
     let mut k = 0;
@@ -695,8 +695,7 @@ pub fn accelerator_tick(w: &mut World, ac: AcceleratorId) {
         if !begin(!i.seq, over, w) || !friendly {
             continue;
         }
-        slow_projectile(w, ActorRef::Item(it), BuffClass::BuffSpeedUpProjectile);
-        feedback(w, px, py);
+        accelerate(w, ActorRef::Item(it), px, py);
     }
     if super::accelerator::step(w, ac) {
         destroy_accelerator(w, ac);

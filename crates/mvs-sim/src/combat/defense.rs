@@ -101,9 +101,8 @@ fn rage_threshold(w: &mut World, f: FighterId) -> Real {
 pub fn rage_release_input(w: &mut World, f: FighterId) {
     let me = w.fighter(f);
     let c = &me.controls;
-    if me.rage.rage_input.is_some()
-        && ((c.prev.special && !c.inp.special) || c.inp.force_release == Some(AttackBtn::Special))
-    {
+    // A second Special press in the same read leaves the button down but cannot undo the release.
+    if me.rage.rage_input.is_some() && ((c.prev.special && !c.inp.special) || c.inp.released(AttackBtn::Special)) {
         rage_release(w, f);
     }
 }

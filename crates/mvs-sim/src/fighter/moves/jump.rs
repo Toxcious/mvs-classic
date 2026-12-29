@@ -172,6 +172,15 @@ pub fn try_jump(w: &mut World, f: FighterId) -> bool {
 /// `jumpStopMontage`: StopMontageClient = Montage_Stop(0.0, GetCurrentActiveMontage); a grouped instance over it
 /// is the active montage then.
 pub fn jump_stop_montage(w: &mut World, f: FighterId) {
+    // BaseFighter StopMontageClient @146944 checks the active montage. Gizmo keeps drawing his bow through a jump.
+    // Deviation: the earlier checks of MostRecentAttack (@1124, @6679) have no separate record here.
+    if let Some(slot) = active_instance(w, f) {
+        let active = w.names.str(crate::fighter::anim::slot_name(w, f, slot));
+        let ignored = crate::registry::props::arr(&w.char_data(f).fighter.pawn, "JumpStopMontageIgnorList");
+        if ignored.iter().any(|entry| entry.as_str() == Some(active)) {
+            return;
+        }
+    }
     if let Some(e) = active_grouped(w, f) {
         stop_grouped_entry(w, f, e, 0.0, false);
         return;

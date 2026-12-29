@@ -7,7 +7,7 @@ use crate::consts::{
     WALL_SLIDE_TRACE_Z, WALL_STALL_MULT_MAX, WALL_STALL_TIME, WALL_STALL_TOUCH_CAP, WALL_STICK_MULT,
 };
 use crate::events::{Event, NotifyRef, PopKind};
-use crate::fighter::body::{Bounds, blocks_wall_jump, cap_half, cap_radius, def, plat};
+use crate::fighter::body::{Bounds, blocks_wall_jump, cap_radius, def, plat};
 use crate::fighter::match_side::{move_fx, sfx, tutorial_event_of};
 use crate::fighter::{
     PlatformRef,
@@ -355,7 +355,9 @@ pub fn try_wall_jump(w: &mut World, f: FighterId) -> bool {
     let r = cap_radius(w, f) + WALL_JUMP_TRACE_REACH;
     let fd = fi.body.facing_dir;
     let (x, y) = (fi.body.x, fi.body.y);
-    let mut h1 = trace_block(w, f, x - fd * r, y, x + fd * r, y + cap_half(w, f));
+    // BaseFighter @61630-62248 uses the scaled radius for reach and CapsuleHalfHeight directly
+    // for the rise. Only this diagonal trace gives the wall jump its sideways push (@11694).
+    let mut h1 = trace_block(w, f, x - fd * r, y, x + fd * r, y + fi.capsule.cap_half_u);
     #[allow(clippy::neg_cmp_op_on_partial_ord, reason = "the negated comparison !(ny > -0.3): a NaN fails")]
     if h1.as_ref().is_some_and(|h| !(h.ny > -0.3)) {
         h1 = None;

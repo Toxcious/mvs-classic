@@ -72,7 +72,7 @@ fn the_chain_on_a_damage_disabled_enemy_sends_the_damage_managers_hit_by_ally() 
     assert!(buff_of(&h.w, b, held).is_some() && buff_of(&h.w, b, charm).is_some(), "both stay without a hit");
     let before = h.w.fighter(b).stats.damage;
     spawn_buff(&mut h.w, b, electric, 5.0, Some(2), Some(g), true, Some(b)).expect("the chain spawns");
-    h.step(&none); // the BeginPlay's Trigger runs in the frame's timer pass
+    h.step(&none);
     assert!(buff_of(&h.w, b, held).is_none(), "the DamageManager's HitByAlly ended the hold");
     assert!(buff_of(&h.w, b, charm).is_some(), "no HitBoxHandler HitByAlly: the charm stays");
     assert_eq!(h.w.fighter(b).stats.damage, before, "a refused hit deals nothing");

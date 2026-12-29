@@ -439,17 +439,24 @@ pub fn dealer_hit_pause(w: &mut World, a: ActorRef, hit: &HitPacket, sec: Real) 
         ActorRef::Projectile(id) => {
             if let Some(p) = w.actors.projectiles.get_mut(id) {
                 p.hit_pause = Some(fh::timer_count(s).max(1));
+                // Comp_HitPause @870-1041 replaces the world timer. InternalSetTimer 142e3de10 leaves it
+                // pending until after this frame's delta, even on a hit before the projectile's own tick.
+                if w.scratch.step_at != 0 && !w.scratch.projectiles_ticked {
+                    w.scratch.pending_projectile_pauses.push(id);
+                }
             }
         }
         _ => crate::fighter::common::warn_text(w, "Comp_HitPause on a spawned actor that is no projectile: no pause"),
     }
 }
 
-/// A paused projectile's frame: true while its pause holds it (the frame counted; the pause ends with its last).
+/// A pause holds the projectile immediately. Only an already active timer counts this frame.
 pub fn projectile_pause_tick(w: &mut World, id: crate::actors::ProjectileId) -> bool {
     let Some(p) = w.actors.projectiles.get_mut(id) else { return false };
     let Some(n) = p.hit_pause else { return false };
-    p.hit_pause = if n > 1 { Some(n - 1) } else { None };
+    if !w.scratch.pending_projectile_pauses.contains(&id) {
+        p.hit_pause = if n > 1 { Some(n - 1) } else { None };
+    }
     true
 }
 

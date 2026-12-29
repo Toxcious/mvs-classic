@@ -2170,10 +2170,10 @@ pub const PROJECTILE_APPLY_BUFF_ACTOR: ActorBuffHooks = ActorBuffHooks {
 /// `slowProjectile`: SpawnBuffActor(cls, the projectile, ...) and the buff's ReceiveBeginPlay
 /// (ubergraph @770): ApplySpeedBuff(ProjectileMovement, owner): an active movement component gets Velocity x
 /// SpeedReduction @147 and MaxSpeed x SpeedReduction @287, and ActiveSpeedModifier = SpeedReduction @359 (0.15, the
-/// ice child 0.05). The buff binds the owner's handler's HitAnything and ReflectedDispatch @1862-1949
+/// ice child 0.05, Morty's speed-up child 2). The buff binds HitAnything and ReflectedDispatch @1862-1949
 /// (`slow_hit_anything`). The pellet passes a duration of 0.0 (Superman_IceBreath @1870). False: no buff actor.
 // Not ported: a movement component that is not active but whose capsule simulates physics (@868), Comp_RunAlongEdgeTrace's
-// "Move Speed Multiplier" @554, EffectGravity (false in both classes: warned).
+// "Move Speed Multiplier" @554, EffectGravity (warned).
 // An item takes the same two writes on its Velocity and MaxSpeed while its movement is active (in flight, not in a
 // hand): Buff_SlowProjectile's BeginPlay casts the owner to SpawnedActorParent, which ItemActorParent is a child of
 // (@800-879). A World.actors actor or a Marker is no ProjectileMovement owner here: false.
@@ -2191,12 +2191,23 @@ pub fn slow_projectile(w: &mut World, a: ActorRef, c: BuffClass) -> bool {
     // ProjectileAccelerator @947 supplies one stack for the speed-up child of Buff_SlowProjectile.
     let stacks = i32::from(c == BuffClass::BuffSpeedUpProjectile);
     let Some(s) = elem_spawn(w, a, c, stacks) else { return false };
+    show_speed_up(w, a, c, true);
     if scale(w, a, m, false)
         && let Some(b) = at_mut(w, a, s)
     {
         b.speed_mod = Some(m);
     }
     true
+}
+
+/// Keep the projectile's effect flag in sync with its speed-up buff, even on an inactive movement component.
+fn show_speed_up(w: &mut World, a: ActorRef, c: BuffClass, on: bool) {
+    if c == BuffClass::BuffSpeedUpProjectile
+        && let ActorRef::Projectile(id) = a
+        && let Some(p) = w.actors.projectiles.get_mut(id)
+    {
+        p.sped_up = on;
+    }
 }
 
 /// `scale_speed` on the projectile (its velocity and MaxSpeed are float32 already) or the item's movement; false when
@@ -2234,6 +2245,7 @@ pub fn slow_hit_anything(w: &mut World, a: ActorRef) {
             continue;
         }
         elem_destroy(w, a, s);
+        show_speed_up(w, a, c, false);
         if let Some(m) = m {
             scale(w, a, 1.0 / m, true);
         }

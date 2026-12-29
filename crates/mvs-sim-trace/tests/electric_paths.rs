@@ -47,7 +47,7 @@ fn the_child_pulses_at_half_damage() {
     let cls = h.w.lit("Buff_Low_Damage_Electric_C");
     let before = h.w.fighter(s).stats.damage;
     spawn_buff(&mut h.w, s, cls, 5.0, Some(0), Some(ww), true, Some(s)).expect("the buff spawns");
-    // the BeginPlay's Trigger runs in the frame's timer pass
+    // BeginPlay already triggered. The timer must not trigger again in this frame.
     h.step(&NONE);
     let first = h.w.fighter(s).stats.damage;
     assert!((first - before - 0.5).abs() < 1e-6, "one pulse of 0.5: {before} -> {first}");

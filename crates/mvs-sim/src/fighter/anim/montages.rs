@@ -1640,7 +1640,10 @@ fn advance_tail(w: &mut World, f: FighterId, uid: u32, alive: bool) {
         w.fighter_mut(f).rage.rage_started = false;
         let fi = w.fighter(f);
         let rage_is = fi.rage.rage_input.as_ref().is_some_and(|r| r.uid == uid);
-        if alive && main_uid(w, f) == Some(uid) && rage_is && !fi.controls.inp.special {
+        // Comp_Pawn_Rage @6017-6086 reads IsButtonPressed(Special) when it binds. Releasing one
+        // binding clears ButtonStates even if another still holds the physical level.
+        let held = btn_held(fi, 1) && fi.branching.button_states.is_none_or(|s| s & 2 != 0);
+        if alive && main_uid(w, f) == Some(uid) && rage_is && !held {
             crate::combat::defense::rage_release(w, f);
         }
     }

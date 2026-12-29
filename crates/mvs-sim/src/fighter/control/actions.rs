@@ -250,7 +250,7 @@ pub fn pre_trigger_end(w: &mut World, f: FighterId) {
 /// evade's @123497 / @162709, the taunt's @144204 / @146556, ItemButtonReleased @169712), a directional attack
 /// action's own release (`force_release`) too while the button is still held.
 /// Unverified: the release events are taken as ungated (the port reads each key's up from the frame's input).
-pub(super) fn button_releases(w: &mut World, f: FighterId) {
+pub(in crate::fighter) fn button_releases(w: &mut World, f: FighterId) {
     let me = w.fighter_mut(f);
     let Some(mut s) = me.branching.button_states.filter(|&s| s != 0) else { return };
     let (i, p) = (&me.controls.inp, &me.controls.prev);
@@ -646,10 +646,7 @@ pub fn buffer_during_hitpause(w: &mut World, f: FighterId) {
         return;
     }
     let real = press_stick_begin(w, f);
-    for b in PRESS_ORDER {
-        if !pressed(w, f, b) {
-            continue;
-        }
+    for b in ordered_presses(w, f) {
         if b == Btn::Jump {
             jump_pressed_dispatch(w, f);
         }
@@ -700,7 +697,7 @@ pub fn free_pause_actions(w: &mut World, f: FighterId) {
 
 /// `freePausePresses`.
 pub(super) fn free_pause_presses(w: &mut World, f: FighterId) {
-    let presses: Vec<Btn> = PRESS_ORDER.into_iter().filter(|&b| pressed(w, f, b)).collect();
+    let presses = ordered_presses(w, f);
     if presses.iter().any(|&b| b != Btn::Jump && b != Btn::Dodge) {
         emit(w, f, |fighter| Event::CombatInput { fighter });
     }
@@ -974,18 +971,25 @@ pub(super) fn order_rank(order: &[Btn], b: Btn) -> usize {
     order.iter().position(|&o| o == b).unwrap_or(order.len())
 }
 
-/// `pressActions`.
-pub(super) fn press_actions(w: &mut World, f: FighterId) {
+/// InputTriggered_Event @4674-4864 overwrites the stored press on each ButtonPress,
+/// so the last press wins even during hitpause. Keep PRESS_ORDER for inputs without a key order.
+fn ordered_presses(w: &World, f: FighterId) -> Vec<Btn> {
     let mut presses: Vec<Btn> = PRESS_ORDER.into_iter().filter(|&b| pressed(w, f, b)).collect();
-    if presses.iter().any(|&b| b != Btn::Jump && b != Btn::Dodge) {
-        emit(w, f, |fighter| Event::CombatInput { fighter });
-    }
     if let Some(order) = w.fighter(f).controls.inp.order
         && presses.len() > 1
     {
         let order: Vec<Btn> = order.iter().collect();
         // (a stable sort)
         presses.sort_by_key(|&b| order_rank(&order, b));
+    }
+    presses
+}
+
+/// `pressActions`.
+pub(super) fn press_actions(w: &mut World, f: FighterId) {
+    let presses = ordered_presses(w, f);
+    if presses.iter().any(|&b| b != Btn::Jump && b != Btn::Dodge) {
+        emit(w, f, |fighter| Event::CombatInput { fighter });
     }
     // (`late_press`)
     let many = presses.len() > 1;
@@ -1004,6 +1008,11 @@ pub(super) fn press_actions(w: &mut World, f: FighterId) {
             }
             if !dropped {
                 dropped = press_turn(w, f, b, many);
+            }
+            // BaseFighter JumpPressed @122760-122789 ends with CancelInvuln even on a refused
+            // jump. A dodge pressed later this tick starts its own window after that call.
+            if b == Btn::Jump && !w.fighter(f).controls.inp.jump_local {
+                cancel_invuln(w, f, true);
             }
             pawn_pressed(w, f, b);
         });
@@ -1483,17 +1492,17 @@ pub fn execute_branch(
         ExecuteKind::Jump => {
             // BPI_StartJump (BaseFighter): StartJump only with CurrentJumpNumber < MaxJumpNumber, so a branch cannot
             // reach StartJump's wall traces with the jumps spent, where the free press (JumpPressedLocal) can. The
-            // jump stops the montage itself, and only when it starts.
+            // jump itself decides whether to stop the montage.
             // (the port's own Flood: a swimmer's strokes are not counted)
             let free = crate::world::own_rules::swimming(w, f);
             if !free && crate::real(w.fighter(f).jump.jumps) >= max_jumps(w, f) {
                 return false;
             }
-            // BPI_StartJump @0-82 reports CanJump by count. The latent gate can still deny takeoff.
-            if !try_jump(w, f) {
-                w.fighter_mut(f).branching.queued = None;
-                crate::fighter::anim::clear_montage_windows(w, f, true);
-            }
+            // BPI_StartJump @0-82 reports CanJump by count. Whether the jump is gated or keeps an attack
+            // playing, the branch manager @7240 -> @5768 consumes the press and keeps only immediate windows.
+            try_jump(w, f);
+            w.fighter_mut(f).branching.queued = None;
+            crate::fighter::anim::clear_montage_windows(w, f, true);
             return true;
         }
         ExecuteKind::Dodge => {
