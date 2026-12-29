@@ -4,7 +4,9 @@
 
 use mvs_sim::modes::waves::{self, WavesEnd};
 use mvs_sim::setup::WavesVariant;
+use mvs_sim::snapshot::SnapshotRing;
 use mvs_sim::world::World;
+use mvs_sim::world::pawns::{PawnCtl, pawn_input};
 use mvs_sim_trace::waves as run;
 
 const CAST: [&str; 5] = ["shaggy", "batman", "superman", "wonderwoman", "taz"];
@@ -102,8 +104,23 @@ fn the_hundredth_ring_out_clears_a_hundred_run() {
     assert_eq!(w.fighter(player).stats.damage, healed, "the player's heal at a ring-out");
     let s = waves::status(&w).unwrap();
     assert_eq!((s.ring_outs, s.target, s.end), (100, Some(100), Some(WavesEnd::Cleared)));
+
+    // Predict the despawn, then return to the last confirmed tick. The controller's input is outside the hash.
+    let Some(PawnCtl::Bot(bot)) = w.pawn_ctl.ctl.get_mut(&e) else { panic!("expected an enemy bot") };
+    bot.last.y = -1.0;
+    let mut ring = SnapshotRing::new(1, &w);
+    ring.save(0, &w);
+    w.predicted = true;
+    run::step(&mut w);
+    assert!(!w.pawns.as_ref().unwrap().contains(&e), "the prediction removed the enemy");
+    w.predicted = false;
+    assert!(ring.load(0, &mut w));
+    assert!(w.pawns.as_ref().unwrap().contains(&e));
+    assert_eq!(pawn_input(&mut w, e, false, &[]).y, -1.0, "the restored enemy keeps its last input");
+
     run::step(&mut w);
     assert!(!w.pawns.as_ref().unwrap().contains(&e), "a rung-out enemy leaves at the next latent pass");
+    assert!(!w.pawn_ctl.ctl.contains_key(&e), "a confirmed despawn removes the controller");
 }
 
 #[test]

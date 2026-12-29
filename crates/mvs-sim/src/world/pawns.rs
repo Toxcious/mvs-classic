@@ -415,9 +415,14 @@ pub fn possess(w: &mut World, f: FighterId, ctl: PawnCtl) {
 }
 
 /// `unpossess`: UnPossess (1429f6f40) of f's controller: OnUnPossess (the pawn's UnPossessed, SetPawn(None)), then
-/// the controller's ReceiveUnPossess; the controller leaves `pawn_ctl`.
+/// the controller's ReceiveUnPossess.
 fn unpossess(w: &mut World, f: FighterId, ctl: &PawnCtl, destroyed: bool) {
-    w.pawn_ctl.ctl.shift_remove(&f);
+    // Rollback restores a crowd enemy but skips pawn_ctl. Keep its bot and last input until the
+    // despawn is confirmed. The enemy's arena slot cannot be reused within the prediction window.
+    let keep_bot = w.predicted && destroyed && crate::modes::crowd::on(w) && matches!(ctl, PawnCtl::Bot(_));
+    if !keep_bot {
+        w.pawn_ctl.ctl.shift_remove(&f);
+    }
     w.fighter_mut(f).life.uncontrolled = true;
     let h = match ctl {
         PawnCtl::Bot(b) => b.unpossessed,
@@ -607,7 +612,7 @@ fn pawn_think(w: &mut World, f: FighterId) {
 
 /// `World.step`: a controller whose pawn has left the match: destroyed on a confirmed step, or spawned on a
 /// predicted one that the restore took back (a confirmed step is never rolled back; a predicted one may still bring
-/// back a minion it destroyed, so the entries are kept until then).
+/// back a minion or crowd enemy it destroyed, so the entries are kept until then).
 pub fn prune_controllers(w: &mut World) {
     if w.predicted || w.pawn_ctl.ctl.is_empty() {
         return;
