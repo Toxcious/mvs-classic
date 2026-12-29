@@ -24,8 +24,17 @@ Push-Location $root
 $had = $env:MVS_VERSION
 try {
     # (the reference must be of the committed code: mvs-dist compares the code with the commit that holds the file)
-    git diff --quiet HEAD -- crates Cargo.toml Cargo.lock rust-toolchain.toml
-    if ($LASTEXITCODE -ne 0) { throw 'self-check: the code has uncommitted changes: commit them first' }
+    git diff --quiet HEAD -- crates Cargo.toml Cargo.lock rust-toolchain.toml self-check.json
+    if ($LASTEXITCODE -ne 0) { throw 'self-check: commit the code and resolve changes to self-check.json first' }
+    # MVS_VERSION overrides the manifest. Catch an old command before it builds a reference for the wrong tag.
+    $package = (Get-Content -LiteralPath 'crates/mvs-version/Cargo.toml' -Raw) -split '(?m)^\[' |
+        Where-Object { $_ -match '^package\]' }
+    if ($package -notmatch '(?m)^version *= *"([^"]+)"\r?$' -or $Matches[1] -cne $Version) {
+        throw "self-check: version $Version must match crates/mvs-version/Cargo.toml"
+    }
+    if (-not (Test-Path -LiteralPath $Store -PathType Container)) {
+        throw "self-check: no imported store at $Store. Pass its path with -Store."
+    }
     # (the id holds the version: the exe is built for the release's)
     $env:MVS_VERSION = $Version
     $out = Join-Path $root 'self-check.json'
@@ -48,7 +57,7 @@ try {
             $env:LD_LIBRARY_PATH = $hadLib
         }
     } else {
-        cargo build --release --locked -p mvs-app --bin mvs
+        & (Join-Path $PSScriptRoot 'cargo-slot.ps1') build --release --locked -p mvs-app --bin mvs
         if ($LASTEXITCODE -ne 0) { throw "self-check: the build of mvs failed (exit $LASTEXITCODE)" }
         $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
         # (mvs.exe is a windowed program, which PowerShell does not wait for unless its output is piped: without the

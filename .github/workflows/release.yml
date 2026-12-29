@@ -80,7 +80,7 @@ jobs:
                         | (if .draft then "a draft" elif .prerelease then "a prerelease" else "a published release" end)
                           + " (" + .html_url + ")"')
           if [ -n "$found" ]; then
-            echo "::error::the tag $tag already has a release: $found. Delete that release (and the tag, if it is to move), then push the tag again"
+            echo "::error::the tag $tag already has a release: $found. Check the existing release. Keep the tag fixed and use a new version for a new build."
             exit 1
           fi
           echo "the tag $tag has no release yet"
