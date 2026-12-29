@@ -203,6 +203,14 @@ pub fn skin_events(t: &SkinAudio, s: &SkinAudioSkin, known: &Index) -> Lists {
     split(evs.into_iter().filter(|e| known.has(e)))
 }
 
+/// Lab Tools can turn these rules on after the match has loaded, regardless of the initial wheel pool.
+const RULE_EVENTS: [&[&str]; 4] =
+    [&super::lava::SOUNDS, &super::wind::SOUNDS, &super::hole::SOUNDS, &super::water::SOUNDS];
+
+pub(crate) fn lab_rule_events(known: &Index) -> impl Iterator<Item = &'static str> + '_ {
+    RULE_EVENTS.into_iter().flatten().copied().filter(|e| known.has(e))
+}
+
 /// The base scope's events: the shared events (none of a character's,
 /// map's, music's or class's, MATCH_UI's, nor the title's) that code outside the menus posts (`posted::POSTED`) or
 /// that the HUD bundle names (`hud_named`), in the index's order, but the Chaos Wheel card's (the scope a match with
@@ -214,17 +222,8 @@ pub fn base_events(known: &Index, hud_named: &[String]) -> Vec<String> {
         .iter()
         .filter(|e| is_shared(e) && !is_tutorial_sound(e) && (code_posted(e) || hud.contains(e.as_str())))
         .filter(|e| !mvs_ui::hud::WHEEL_SOUNDS.contains(&e.as_str()))
-        .filter(|e| {
-            ![
-                &super::lava::SOUNDS[..],
-                &super::wind::SOUNDS,
-                &super::hole::SOUNDS,
-                &super::water::SOUNDS,
-                &super::weather::SOUNDS,
-            ]
-            .iter()
-            .any(|l| l.contains(&e.as_str()))
-        })
+        .filter(|e| !RULE_EVENTS.iter().any(|l| l.contains(&e.as_str())))
+        .filter(|e| !super::weather::SOUNDS.contains(&e.as_str()))
         .cloned()
         .collect()
 }
@@ -314,6 +313,19 @@ pub fn announcer_aliases(rows: &[mvs_data::tables::AnnouncerRow]) -> HashMap<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lab_rules_have_their_own_sound_scope() {
+        use super::super::{hole, lava, water, wind};
+
+        let all: Vec<_> =
+            wind::SOUNDS.into_iter().chain(lava::SOUNDS).chain(hole::SOUNDS).chain(water::SOUNDS).collect();
+        let known = Index::new(all.iter().copied().map(str::to_owned));
+        let extra: Vec<_> = lab_rule_events(&known).collect();
+        assert!(all.iter().all(|e| extra.contains(e)));
+        assert!(base_events(&known, &[]).is_empty());
+        assert_eq!(lab_rule_events(&Index::default()).count(), 0);
+    }
 
     #[test]
     fn results_can_close_without_the_main_menu() {

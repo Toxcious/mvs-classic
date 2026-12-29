@@ -92,6 +92,15 @@ impl MatchWeather {
         })
     }
 
+    /// With Lab Tools the stage picker leaves the live level in place. Keep its loaded effects and
+    /// adaptive quality when the player returns to the same look.
+    pub(crate) fn repick(current: &mut Option<Self>, pick: Weather, stage: &str, seed: i32, forced: Option<RaveTier>) {
+        let old = current.as_ref().map_or((None, None), |w| (w.time, w.precip));
+        if mvs_ui::menu::weather::resolve(pick, stage, mvs_ui::menu::weather::weather_seed(seed)) != old {
+            *current = Self::resolve(pick, stage, seed, forced);
+        }
+    }
+
     /// Its looks loaded on `r` (once; a failed load is logged and not tried again). False while they are not loaded.
     pub fn load(&mut self, r: &mut Renderer) -> bool {
         if !self.loaded && !self.failed {
@@ -155,6 +164,20 @@ mod tests {
         for k in &unpicked {
             assert_eq!(pick_of(k, &s, "m011"), Weather::DEFAULT, "{k:?}");
         }
+    }
+
+    #[test]
+    fn lab_resume_changes_the_current_weather_without_restarting_the_fight() {
+        let mut current = None;
+        let both = Weather::new(TimePick::Night, SkyPick::Rain);
+        MatchWeather::repick(&mut current, both, "m011", 3, None);
+        let active = current.as_mut().unwrap();
+        assert_eq!((active.time, active.precip), (Some(TimeOfDay::Night), Some(Precip::Rain)));
+        active.loaded = true;
+        MatchWeather::repick(&mut current, both, "m011", 3, None);
+        assert!(current.as_ref().unwrap().loaded);
+        MatchWeather::repick(&mut current, Weather::DEFAULT, "m011", 3, None);
+        assert!(current.is_none());
     }
 
     #[test]

@@ -1222,9 +1222,9 @@ impl MatchLoop {
         } else {
             None
         };
-        // (the port's own) the weather's sound scope is the begin's when the match's look has a sound
-        let weather_sounds =
-            weather.as_ref().is_some_and(|w| crate::audio::weather::WeatherSound::sounds(w.time, w.precip));
+        // Match the preparation job. The Lab can switch to audible weather in place.
+        let weather_sounds = matches!(kind, MatchKind::Lab { .. })
+            || weather.as_ref().is_some_and(|w| crate::audio::weather::WeatherSound::sounds(w.time, w.precip));
         // (the glue a loader thread began, when the scenery's events, the kept music and the weather it assumed hold)
         let scenery_events = renderer.scenery_sound_events();
         let begun = parts.as_mut().and_then(|p| p.audio.take()).filter(|(m, _)| {

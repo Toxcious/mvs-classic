@@ -216,13 +216,13 @@ impl MatchLoop {
         self.calls.clear();
         self.zoom_contact = None;
         self.sandbox_silence(sh);
+        self.seek_audio(sh);
         sh.devices.resume_sandbox();
         self.fx.clear();
         self.poser.reset();
         #[cfg(feature = "custom-fighters")]
         {
             self.pulses = Default::default();
-            self.samples = Default::default();
         }
         let [w, h] = sh.swap.size;
         self.cam.rig.resize(f64::from(w) / f64::from(h.max(1)));
@@ -441,6 +441,17 @@ impl Session {
 
         m.menu_list.clear();
         let change = lab.sandbox_roster_change(sh);
+        // A stage or roster change gets the pick from its new match. A change to just the
+        // time or sky keeps the running fight, including its checkpoints and recordings.
+        if change.is_none() && !out.leave && lab.control.unpaused_this_frame {
+            let view = &lab.menu.screen.view;
+            let map = &lab.menu.session.config.selected_map;
+            let key = crate::run::start_stage_key(&view.bundle, Some(map));
+            let own = view.map(map).map_or_else(Default::default, |info| info.data.own_weather);
+            let pick = sh.weather.unwrap_or_else(|| crate::weather::pick_of(&m.kind, &sh.settings.weather, &key));
+            let pick = mvs_ui::menu::weather::with_map_default(pick, own);
+            crate::weather::MatchWeather::repick(&mut m.weather, pick, &m.stage_key, m.seed, sh.rave_tier);
+        }
         lab.resume_after_sandbox(buttons);
         let checked = lab.menu.session.sandbox;
         self.leave_lab = out.leave || std::mem::take(&mut lab.menu.session.sandbox_quit);

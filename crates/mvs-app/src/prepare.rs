@@ -188,7 +188,7 @@ struct AudioJob {
     /// The open scenery's events (a kept level's), else None: the job reads the stage's.
     scenery_events: Option<Vec<String>>,
     net_me: Option<i32>,
-    /// (the port's own) `BeginOpts::weather`: the match's weather has a sound.
+    /// `BeginOpts::weather`: the match can play weather sounds.
     weather: bool,
 }
 
@@ -355,7 +355,9 @@ impl PrepareJob {
         let stage_key = mvs_render::stage::stage_key(&key.stage);
         let (time, precip) =
             mvs_ui::menu::weather::resolve(pick, &stage_key, mvs_ui::menu::weather::weather_seed(key.seed));
-        let weather = crate::audio::weather::WeatherSound::sounds(time, precip);
+        // The Lab can change weather on the same stage without loading the match again.
+        let weather =
+            matches!(start.kind, MatchKind::Lab { .. }) || crate::audio::weather::WeatherSound::sounds(time, precip);
         let audio = sh.audio.as_ref().map(|a| AudioJob {
             source: a.source(),
             announcer_pack: sh.settings.hydra.announcer_pack.path.clone(),

@@ -370,9 +370,9 @@ impl Audio {
         );
     }
 
-    /// Explicit replay seeks move the cue clock. Rollback never calls this.
-    pub fn seek_bank(&mut self, owner: i32, tick: u32) {
-        if let Some(bank) = self.packages.owners.get_mut(&owner) {
+    /// A replay seek or Lab restore moves every bound cue clock. Rollback never calls this.
+    pub fn seek_banks(&mut self, tick: u32) {
+        for bank in self.packages.owners.values_mut() {
             bank.high = tick;
         }
     }
@@ -638,12 +638,17 @@ mod tests {
             let Cmd::LabSample(s) = commands.pop().unwrap().cmd else { panic!() };
             assert!(Arc::ptr_eq(&s.samples, &bank.samples[&1].0));
         }
-        audio.call(&post(12, 5020)).unwrap();
-        assert!(commands.pop().is_err());
-        audio.seek_bank(5020, 10);
-        audio.call(&post(12, 5020)).unwrap();
-        audio.call(&post(12, 5)).unwrap();
-        assert!(matches!(commands.pop().unwrap().cmd, Cmd::LabSample(s) if s.owner == 5020));
+        // A rollback suppresses old posts. A replay seek or checkpoint restore
+        // rewinds both the stage and the fighters, even with no new roster.
+        for owner in [5020, 5] {
+            audio.call(&post(12, owner)).unwrap();
+            assert!(commands.pop().is_err());
+        }
+        audio.seek_banks(10);
+        for owner in [5020, 5] {
+            audio.call(&post(12, owner)).unwrap();
+            assert!(matches!(commands.pop().unwrap().cmd, Cmd::LabSample(s) if s.owner == owner));
+        }
         assert!(commands.pop().is_err());
         // Respawn without a custom fighter. The old fighter goes away, a
         // rewound cue stays suppressed, and a fresh stage cue still plays.

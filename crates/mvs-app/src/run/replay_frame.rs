@@ -121,6 +121,21 @@ impl MatchLoop {
         self.reshow(sh)
     }
 
+    /// A deliberate seek or Lab restore starts a new timeline for stage and fighter posts.
+    /// Keep the mixer's pause state paired with Samples until the next live tick.
+    pub(super) fn seek_audio(&mut self, sh: &mut Shell) {
+        let Some(audio) = &mut sh.audio else { return };
+        let tick = self.world.flow.tick.unsigned_abs();
+        audio.seek_banks(tick);
+        if let Some(m) = &mut self.match_audio {
+            m.stage_seek(&self.world);
+        }
+        #[cfg(feature = "custom-fighters")]
+        if self.packages.active() {
+            self.samples.seek(audio, tick);
+        }
+    }
+
     /// (the port's own) After a replay's seek, what is shown of the match made again on the World as it is, as a
     /// match's load makes it: the views, the camera, the effects (begun at the seek), the HUD with the scores and lives
     /// the World holds; the frame's events and the clock's part of a step dropped.
@@ -130,15 +145,7 @@ impl MatchLoop {
         let t0 = Instant::now();
         self.show_again(sh)?;
         self.cam.after_seek(&self.world);
-        if let (Some(m), Some(audio)) = (&mut self.match_audio, &mut sh.audio) {
-            m.stage_seek(&self.world, audio);
-        }
-        #[cfg(feature = "custom-fighters")]
-        if self.packages.active()
-            && let Some(audio) = &mut sh.audio
-        {
-            self.samples.seek(audio, self.world.flow.tick.unsigned_abs());
-        }
+        self.seek_audio(sh);
         self.reshow = false;
         eprintln!(
             "mvs: replay: at tick {} ({:.0} ms stepping, {:.0} ms shown again)",

@@ -342,8 +342,7 @@ pub struct BeginOpts {
     /// that is not the Lab's; None: read from the renderer's store at such a match's begin (empty: the scope holds
     /// the wind bed alone).
     pub podium: Option<Vec<(String, PodiumMontages)>>,
-    /// (the port's own) The match has a weather look with a sound (`weather::WeatherSound::sounds`), whatever the
-    /// player's switch (a look switched on mid match is heard): its scope is one of the begin's.
+    /// The current weather or a later Lab selection can play sound, even if effects start switched off.
     pub weather: bool,
 }
 
@@ -693,6 +692,11 @@ impl MatchAudio {
         let mut c = Calls { tick: u32::try_from(tick).unwrap_or(0), out };
         c.push(Call::StopAll { fade: 0.1, keep: Some(STAGE_AMBIENCE.into()) });
         self.weather.forget();
+        // StopAll also ended the rule loops. An active rule must start its sound on the next live tick.
+        self.lava = lava::Roar::default();
+        self.wind = wind::Gusts::default();
+        self.hole = hole::Hum::default();
+        self.water = water::Flood::default();
         #[cfg(feature = "custom-fighters")]
         if let Some(last) = &mut self.last_posted {
             *last = i32::MIN;
@@ -1660,9 +1664,9 @@ impl MatchAudio {
         }
     }
 
-    pub(crate) fn stage_seek(&mut self, world: &World, audio: &mut mvs_audio::Audio) {
+    pub(crate) fn stage_seek(&mut self, world: &World) {
         if let Some(stage) = &mut self.stage_sound {
-            stage.seek(world, audio);
+            stage.seek(world);
         }
     }
 
@@ -2043,6 +2047,30 @@ mod tests {
         assert_eq!(sent.len(), 4, "{sent:?}");
         for (a, b) in sent.iter().zip(want) {
             assert!((a - b).abs() < 1e-9, "{sent:?}");
+        }
+    }
+
+    #[test]
+    fn lab_reset_restarts_a_running_lava_loop_once() {
+        let setup = mvs_sim::MatchSetup { flow: false, rules: None, ..crate::run::default_setup() };
+        let Some(mut h) = harness::fresh(&setup, 7) else {
+            eprintln!("skip: no store for Lab sound reset");
+            return;
+        };
+        let mut lines = Vec::new();
+        let known = Index::new(lava::SOUNDS.map(str::to_owned));
+        let mut m = MatchAudio::with_index(&h.w, known, &mut lines);
+        // Activate after loading the match, as Lab Tools does.
+        Arc::make_mut(&mut h.w.setup).mutators.push(mvs_sim::world::own_rules::Rule::LavaFloor.key().into());
+        for (tick, expected) in [(300, true), (301, false), (302, true), (303, false)] {
+            if tick == 302 {
+                m.lab_reset(tick, &mut lines);
+            }
+            lines.clear();
+            h.w.flow.tick = tick;
+            m.tick(&h.w, &[], &mut lines);
+            let roar = lines.iter().any(|l| matches!(&l.call, Call::Post { ev, .. } if ev == lava::SOUNDS[0]));
+            assert_eq!(roar, expected, "tick {tick}");
         }
     }
 

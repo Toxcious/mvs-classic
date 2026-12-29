@@ -91,6 +91,11 @@ impl Track {
     fn seek(&mut self, source: &Emitter, tick: u32) {
         self.step = 0;
         self.next = source.first_tick;
+        self.advance(source, tick);
+    }
+
+    /// Keep the scheduled tick as the origin. A late draw can skip pulses but cannot delay the next one.
+    fn advance(&mut self, source: &Emitter, tick: u32) {
         let Some(mut time) = self.next.filter(|&t| t <= tick) else { return };
         let period = source.sequence.iter().map(|p| u64::from(p.gap)).sum::<u64>();
         self.next = None;
@@ -99,8 +104,8 @@ impl Track {
         }
         let elapsed = u64::from(tick - time);
         time += u32::try_from(elapsed / period * period).unwrap_or(0);
-        for pulse in &source.sequence {
-            let Some(t) = time.checked_add(pulse.gap) else { return };
+        for _ in &source.sequence {
+            let Some(t) = time.checked_add(source.sequence[self.step].gap) else { return };
             self.step = (self.step + 1) % source.sequence.len();
             if t > tick {
                 self.next = Some(t);
@@ -113,10 +118,7 @@ impl Track {
     fn due(&mut self, source: &Emitter, tick: u32) -> Option<f64> {
         let next = self.next.filter(|&n| n <= tick)?;
         let pulse = source.sequence.get(self.step);
-        self.next = pulse.and_then(|p| tick.checked_add(p.gap));
-        if pulse.is_some() {
-            self.step = (self.step + 1) % source.sequence.len();
-        }
+        self.advance(source, tick);
         (tick - next < GRACE).then(|| pulse.map_or(0., |p| p.pan))
     }
 
@@ -159,6 +161,12 @@ impl StageSound {
         blank: bool,
     ) -> Self {
         profile.replace |= blank;
+        // A kept level's cues start at their resume offset, including after a Lab checkpoint restore.
+        if kept {
+            for cue in &mut profile.cues {
+                cue.first_tick = cue.resume_tick.or(cue.first_tick);
+            }
+        }
         let silent_map = profile.music.is_some() || (blank && profile.music_map.is_none());
         let mut bank = Bank::default();
         let mut tracks = Vec::new();
@@ -198,7 +206,7 @@ impl StageSound {
                 at: source.at,
                 active: object.is_none(),
                 playing: kept && layer && source.sample.is_none(),
-                next: if kept { source.resume_tick.or(source.first_tick) } else { source.first_tick },
+                next: source.first_tick,
                 step: 0,
             });
         }
@@ -254,11 +262,10 @@ impl StageSound {
         }
     }
 
-    pub fn seek(&mut self, world: &World, audio: &mut mvs_audio::Audio) {
+    pub fn seek(&mut self, world: &World) {
         let tick = u32::try_from(world.flow.tick).unwrap_or(0);
         self.pending.clear();
         self.high = Some(tick);
-        audio.seek_bank(STAGE_BANK, tick);
         for (track, source) in self.tracks.iter_mut().zip(self.profile.sources()) {
             track.seek(source, tick);
         }
@@ -418,7 +425,31 @@ mod tests {
         let cue = &mut v.tracks[4];
         cue.seek(&v.profile.cues[0], 24);
         assert_eq!(posts(&mut v, CUES, 124, true), [CUES[0]]);
-        assert_eq!(posts(&mut bridge(true), CUES, 1510, true), [CUES[0]]);
+        let mut kept = bridge(true);
+        kept.tracks[4].seek(&kept.profile.cues[0], 24);
+        assert!(posts(&mut kept, CUES, 124, true).is_empty());
+        assert_eq!(posts(&mut kept, CUES, 1510, true), [CUES[0]]);
+    }
+
+    #[test]
+    fn timed_cues_keep_their_phase_between_draws_and_after_seeking() {
+        let mut v = bridge(false);
+        let source = &mut v.profile.cues[0];
+        source.first_tick = Some(60);
+        source.sequence.truncate(2);
+        for pulse in &mut source.sequence {
+            pulse.gap = 7;
+        }
+        let cue = &mut v.tracks[4];
+        cue.seek(source, 0);
+        let heard: Vec<_> = (0..=88).step_by(2).filter(|&t| cue.due(source, t).is_some()).collect();
+        assert_eq!(heard, [60, 68, 74, 82, 88]);
+        let missed = 100_000;
+        assert!(cue.due(source, missed).is_none());
+        let next = (cue.next, cue.step);
+        cue.seek(source, missed);
+        assert_eq!((cue.next, cue.step), next);
+        assert!(cue.due(source, missed).is_none());
     }
 
     #[test]
@@ -471,11 +502,11 @@ mod tests {
         use std::{env, path::PathBuf};
 
         let Some(folder) = env::var_os("MVS_STAGE_MUSIC_TEST").map(PathBuf::from) else {
-            eprintln!("note: set MVS_STAGE_MUSIC_TEST to a stage folder to check an imported mix");
+            eprintln!("skip: set MVS_STAGE_MUSIC_TEST to a stage folder with music");
             return;
         };
         let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
-            eprintln!("note: no store, skipped the imported mix");
+            eprintln!("skip: no store for the imported mix");
             return;
         };
         let p = package::load(&folder).expect("a stage package");

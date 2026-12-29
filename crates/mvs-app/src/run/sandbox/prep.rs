@@ -344,6 +344,7 @@ fn sounds(w: &World, source: &ScopeSource) -> Option<PreparedScope> {
             events.push(event.to_owned());
         }
     }
+    events.extend(scopes::lab_rule_events(&known).map(str::to_owned));
     events.push(mvs_ui::menu::screens::sandbox::BLOCKED_SOUND.to_owned());
     events.extend(mvs_ui::hud::WHEEL_SOUNDS.iter().map(|s| (*s).to_owned()));
     events.sort_unstable();
