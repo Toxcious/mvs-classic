@@ -403,7 +403,7 @@ fn browsed(p: &mut P, id: u32, code: &str, epoch: Instant) -> usize {
 }
 
 #[test]
-fn a_public_lobby_on_the_relay_is_browsed_and_a_private_one_is_not() {
+fn a_new_lobby_is_listed_until_the_leader_makes_it_private() {
     let address = relay();
     let epoch = Instant::now();
     let mut ps = vec![
@@ -426,25 +426,22 @@ fn a_public_lobby_on_the_relay_is_browsed_and_a_private_one_is_not() {
     ps[0].say("lobby.enter", json!({}), epoch);
     until(&mut ps, epoch, "the host's lobby.state", |ps| ps[0].has("lobby.state", |_| true));
     pump(&mut ps, epoch, 300.0);
-    assert_eq!(browsed(&mut ps[1], 1, &code, epoch), 0, "a private lobby is not browsed");
+    assert_eq!(browsed(&mut ps[1], 1, &code, epoch), 1, "the guest can find a new lobby");
 
-    // the leader sets it public: the core's listing goes to the relay's list, the other service finds it (each
-    // browse past BROWSE_AGAIN_MS, which answers a browse from the last search)
-    ps[0].say("lobby.setOption", json!({ "key": "public", "value": true }), epoch);
-    pump(&mut ps, epoch, BROWSE_AGAIN_MS + 200.0);
-    assert_eq!(browsed(&mut ps[1], 2, &code, epoch), 1, "a public lobby is browsed by its code");
-
-    // private again: unlisted once the listing's gap is over
+    // Returning to the same lobby must keep the leader's choice. Wait past the listing and search caches.
     ps[0].say("lobby.setOption", json!({ "key": "public", "value": false }), epoch);
+    ps[0].say("lobby.enter", json!({}), epoch);
     pump(&mut ps, epoch, BROWSE_AGAIN_MS.max(LIST_GAP_MS) + 200.0);
-    assert_eq!(browsed(&mut ps[1], 3, &code, epoch), 0, "a lobby made private is gone from the browse");
+    assert_eq!(browsed(&mut ps[1], 2, &code, epoch), 0, "the lobby stays private on re-entry");
+
+    ps[0].say("lobby.setOption", json!({ "key": "public", "value": true }), epoch);
+    pump(&mut ps, epoch, BROWSE_AGAIN_MS.max(LIST_GAP_MS) + 200.0);
+    assert_eq!(browsed(&mut ps[1], 3, &code, epoch), 1, "the leader can list it again");
 }
 
-/// A lobby set public is on the relay's list well within LIST_GAP_MS (the gap holds back only the updates after the
-/// first): a player of its own searches the relay every 100 ms from the leader's setOption. Measured at about 150 ms
-/// on 127.0.0.1 (the first search found nothing, the second found it); a browse then answers in a few ms.
+/// The first listing goes out without waiting for the gap between updates. Search every 100 ms from lobby.enter.
 #[test]
-fn a_lobby_set_public_is_on_the_relay_at_once() {
+fn a_new_lobby_is_on_the_relay_at_once() {
     use mvs_net::backend::{Answer, Backend, BackendEvent};
     use mvs_net::service::CUSTOM_BUCKET;
     let address = relay();
@@ -457,16 +454,12 @@ fn a_lobby_set_public_is_on_the_relay_at_once() {
     until_one(&mut ps, epoch, "the host's server message", |p| p.has("server", |_| true));
     ps[0].say("hello", json!({}), epoch);
     until_one(&mut ps, epoch, "welcome", |p| p.has("welcome", |_| true));
-    ps[0].say("lobby.enter", json!({}), epoch);
-    until_one(&mut ps, epoch, "the host's lobby.state", |p| p.has("lobby.state", |_| true));
-    pump(&mut ps, epoch, 300.0);
-
     let at = ms(epoch);
-    ps[0].say("lobby.setOption", json!({ "key": "public", "value": true }), epoch);
+    ps[0].say("lobby.enter", json!({}), epoch);
     let mut next = at;
     loop {
         let waited = ms(epoch) - at;
-        assert!(waited < LIST_GAP_MS / 2.0, "the lobby set public is not on the relay after {waited} ms");
+        assert!(waited < LIST_GAP_MS / 2.0, "the new lobby is not on the relay after {waited} ms");
         step(&mut ps, epoch);
         if ms(epoch) < next {
             continue;

@@ -64,7 +64,8 @@ fn the_leaders_name_reaches_the_members_and_the_listing() {
     say(&mut core, &a, json!({ "t": "lobby.enter", "compat": "c1" }), 0.0);
     say(&mut core, &b, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), 0.0);
     assert!(b.state().get("name").is_none(), "unset: not sent, as an older core's lobby");
-    say(&mut core, &a, json!({ "t": "lobby.setOption", "key": "public", "value": true }), 0.0);
+    assert_eq!(b.state()["options"]["public"], true);
+    assert_eq!(b.state()["options"]["invitedOnly"], false);
     let listing = |core: &mut Core| {
         core.take_events().into_iter().rev().find_map(|e| match e {
             mvs_host::HostEvent::Listing(t) => t,

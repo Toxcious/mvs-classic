@@ -154,6 +154,9 @@ and passes a match's inputs between the players. It runs no game rules and holds
 see each other's IP addresses. Everyone uses the project's own server, in Europe, for this. Each match then runs on
 the server with the lowest ping for the players in it.
 
+New online custom games appear in the browser. Choose **Room Settings > Privacy > Private** to hide yours.
+Anyone with the code can still join unless you turn on **Invited Players Only**.
+
 The launcher's Settings > Online has the other ways to connect:
 
 - **Match servers:** the servers a match may run on, with your ping to each. Turn off any you do not want to use, or

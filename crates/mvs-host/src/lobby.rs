@@ -461,9 +461,12 @@ impl Core {
                 Some(id) => id,
                 None => base36(self.rand.int(1, 0x7fff_ffff)),
             };
+            // Online backends supply a lobby id. The offline fallback has no listing.
+            let mut rules = LobbyRules::new();
+            rules.options.public = self.lobby_id.is_some();
             self.lobby = Some(Lobby {
                 id,
-                rules: LobbyRules::new(),
+                rules,
                 members: Default::default(),
                 up: Default::default(),
                 match_id: None,

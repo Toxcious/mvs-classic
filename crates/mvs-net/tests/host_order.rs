@@ -420,7 +420,7 @@ fn a_local_lobby_plays_its_matches_with_bots() {
     l.say("hello", json!({}));
     l.next("welcome");
     l.say("lobby.enter", json!({}));
-    l.next("lobby.state");
+    assert_eq!(l.next("lobby.state")["data"]["options"]["public"], false);
 
     // (online coming up, and an invite: the lobby stays as it is)
     let t = l.r.t;

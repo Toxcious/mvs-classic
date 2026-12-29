@@ -9,7 +9,7 @@ use mvs_protocol::p2p_frame::split_message;
 use mvs_protocol::relay_wire::QUEUE_HOST;
 use mvs_relay::core::{BAD, Core, HOST_KNOCK_WAIT_MS, HOST_RELINK_MS};
 use mvs_relay::limits::DEFAULT_LIMITS;
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn hosting() -> World {
     World::hosting(DEFAULT_LIMITS, true)
@@ -174,6 +174,16 @@ fn the_leaders_leave_ends_the_core_and_its_lobby() {
     assert_eq!(b.f.take(), vec![peer_closed(&host)]);
 }
 
+/// The relay tells the leader who remains and supplies the updated public listing for the browser.
+fn check_members(messages: &[Value], lobby: &str, members: &[&str]) {
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(messages.contains(&lobby_msg(lobby, members)), "{messages:?}");
+    let listing = messages.iter().find(|m| m["t"] == "listing").expect("an updated listing");
+    assert_eq!(listing["lobby"], lobby);
+    let info: Value = serde_json::from_str(listing["info"].as_str().expect("public")).expect("listing");
+    assert_eq!(info["humans"], members.len());
+}
+
 #[test]
 fn the_cores_kick_is_the_relays_its_bye_then_its_close() {
     let mut w = hosting();
@@ -184,7 +194,7 @@ fn the_cores_kick_is_the_relays_its_bye_then_its_close() {
     assert_eq!(b.f.byes(), vec![(host.clone(), bye_of("kicked"))]);
     assert_eq!(b.f.take(), vec![closed_msg(&lobby, "kicked")]);
     assert_eq!(c.f.take(), vec![lobby_msg(&lobby, &["a", "c"])]);
-    assert_eq!(a.f.take(), vec![lobby_msg(&lobby, &["a", "c"])], "the leader told too: the kick was its core's");
+    check_members(&a.f.take(), &lobby, &["a", "c"]);
     // out of the lobby: no way back to its core
     w.knock(&b, &host);
     assert_eq!(b.f.take(), vec![peer_closed(&host)]);
@@ -202,7 +212,7 @@ fn a_core_that_closes_a_link_kicks_its_member_from_the_lobby() {
     }
     assert_eq!(b.f.byes(), vec![(host.clone(), bye_of("protocol"))]);
     assert_eq!(b.f.take(), vec![closed_msg(&lobby, "kicked")]);
-    assert_eq!(a.f.take(), vec![lobby_msg(&lobby, &["a"])]);
+    check_members(&a.f.take(), &lobby, &["a"]);
     // its lobby's member no more: refused
     w.knock(&b, &host);
     assert_eq!(b.f.take(), vec![peer_closed(&host)]);
@@ -230,8 +240,6 @@ fn the_cores_listing_is_its_lobbys_and_told_its_owner() {
     w.knock(&a, &host);
     w.say(&a, &host, "hello", json!({}));
     w.say(&a, &host, "lobby.enter", json!({}));
-    a.f.take();
-    w.say(&a, &host, "lobby.setOption", json!({ "key": "public", "value": true }));
     let told = a.f.take();
     assert_eq!(told.len(), 1, "{told:?}");
     assert_eq!((told[0]["t"].as_str(), told[0]["lobby"].as_str()), (Some("listing"), Some(lobby.as_str())));
