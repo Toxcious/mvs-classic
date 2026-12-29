@@ -256,7 +256,9 @@ mod tests {
             }
         }
         let (mut screens_on, mut retract_seen, mut warn_seen, mut main_seen, mut fast) = (0, 0, 0, 0, 0);
-        while h.w.flow.tick < 6800 {
+        // Follow the first retraction to its end even if the fighters break the wall late.
+        while h.has_next_recorded() {
+            let previous = retract_seen;
             h.step_recorded();
             {
                 let mut host =
@@ -341,6 +343,15 @@ mod tests {
                     }
                     _ => {}
                 }
+            }
+            if retract_seen > 0
+                && retract_seen == previous
+                && screens_on > 0
+                && warn_seen > 0
+                && main_seen > 0
+                && fast > 0
+            {
+                break;
             }
         }
         eprintln!(

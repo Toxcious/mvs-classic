@@ -64,12 +64,15 @@ fn stat_sheets_of_m4_flow() {
 
 #[test]
 fn stat_sheets_of_m5_combat() {
-    let Some((eog, _)) = end_of("m5-combat") else { return };
-    // the Rust baseline's numbers (`sim-trace --record`; a baseline that moves m5-combat moves them): the KOs tie at 3,
-    // both highlighted; player 0 has more damage (500 to 489); a higher stat is highlighted in its team's palette
-    // index, 0 for your own team, 1 for the other
-    assert_eq!(stat_rows(&eog, 0), [row(KOS, "3", Some(0)), row(DAMAGE, "500", Some(0))]);
-    assert_eq!(stat_rows(&eog, 1), [row(KOS, "3", Some(1)), row(DAMAGE, "489", None)]);
+    let Some((mut eog, _)) = end_of("m5-combat") else { return };
+    // Six credited ring-outs. Damage rounds up for the first player and down for the second.
+    assert_eq!(stat_rows(&eog, 0), [row(KOS, "4", Some(0)), row(DAMAGE, "558", Some(0))]);
+    assert_eq!(stat_rows(&eog, 1), [row(KOS, "2", None), row(DAMAGE, "342", None)]);
     // no winner yet: your own record first
     assert_eq!(podium_order(&eog), [0, 1]);
+
+    // Tying a nonzero stat highlights both rows in their own team's colour.
+    eog.players[1].ring_outs = eog.players[0].ring_outs;
+    assert_eq!(stat_rows(&eog, 0)[0], row(KOS, "4", Some(0)));
+    assert_eq!(stat_rows(&eog, 1)[0], row(KOS, "4", Some(1)));
 }

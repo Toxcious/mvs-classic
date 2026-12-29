@@ -1067,7 +1067,7 @@ mod tests {
             |state: &_| crate::decor::check_trim(state, "treehouse", "TreehouseUpperPlatform_2.SkeletalMesh", true);
         let mut motion = 0.0_f64;
         let (mut wiggled, mut stage2) = (false, false);
-        for _ in 0..2440 {
+        while h.has_next_recorded() && !(stage2 && wiggled && motion > 0.1) {
             h.step_recorded();
             step(&mut run, &h.w, &mut sound);
             let super::super::super::SceneryBlock::TreefortActors(t) = &run.blocks[b] else { unreachable!() };

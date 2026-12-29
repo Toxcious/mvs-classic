@@ -45,9 +45,8 @@ pub fn at_baseline(name: &str, frame: usize) -> Option<Harness> {
 /// again moves it). Panics when no frame to the trace's end holds it.
 pub fn at_baseline_where(name: &str, from: usize, holds: impl Fn(&World) -> bool) -> Option<Harness> {
     let mut h = at_baseline(name, from)?;
-    let last = h.trace.as_ref().map_or(0, |t| t.len().saturating_sub(1));
     while !holds(&h.w) {
-        assert!(h.at < last, "{name}: no frame from {from} on holds the state the test needs");
+        assert!(h.has_next_recorded(), "{name}: no frame from {from} on holds the state the test needs");
         h.step_recorded();
     }
     Some(h)
@@ -109,6 +108,11 @@ impl Harness {
     /// The trace frame the World was last stepped to or loaded at.
     pub fn frame_index(&self) -> usize {
         self.at
+    }
+
+    /// Whether a further step is available in this recording.
+    pub fn has_next_recorded(&self) -> bool {
+        self.trace.as_ref().is_some_and(|t| self.at + 1 < t.len())
     }
 
     /// One step with the inputs the trace recorded for the next frame (a fresh World: none pressed).
