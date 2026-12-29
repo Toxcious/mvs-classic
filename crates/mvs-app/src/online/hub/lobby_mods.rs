@@ -88,7 +88,13 @@ impl Report {
 
     fn refresh(&mut self) {
         self.more = self.offers.values().any(|(_, mods)| mods.more);
-        self.rows = lobby_mod_rows(&self.offers, &self.seated, &self.selected).into();
+        // Keep the rotation when its owner leaves. The selection alone shouldn't
+        // keep the Mods button visible in a room with no enabled packages.
+        self.rows = if self.offers.values().all(|(fighters, mods)| fighters.is_empty() && mods.is_empty()) {
+            Arc::default()
+        } else {
+            lobby_mod_rows(&self.offers, &self.seated, &self.selected).into()
+        };
     }
 }
 
@@ -151,15 +157,14 @@ mod tests {
             selected_rules: Some(vec![RuleRef { id: "pace".into(), revision: "a".repeat(64), ..Default::default() }]),
         };
         report.agreement(&agreement);
-        assert_eq!(report.rows.len(), 1);
-        assert_eq!(report.rows[0].name, "Demo");
+        assert!(report.rows.is_empty(), "a selected stage alone must not open the Mods page");
+        let copies = |revision: &str| LobbyMods {
+            stages: vec![ModRow::new("map_stage_demo", "Demo", &revision.repeat(64))],
+            rules: vec![ModRow::new("pace", "Pace", &revision.repeat(64))],
+            more: false,
+        };
         for (id, revision) in [("a", "a"), ("b", "b"), ("c", "a")] {
-            let mods = LobbyMods {
-                stages: vec![ModRow::new("map_stage_demo", "Demo", &revision.repeat(64))],
-                rules: vec![ModRow::new("pace", "Pace", &revision.repeat(64))],
-                more: false,
-            };
-            report.offer(id, &[], &mods);
+            report.offer(id, &[], &copies(revision));
         }
         assert!(lobby.join_spectators("a"));
         report.state(&lobby.data());
@@ -172,6 +177,19 @@ mod tests {
         agreement.generation += 1;
         report.agreement(&agreement);
         assert!(Arc::ptr_eq(&previous, &report.rows));
+
+        // The last modded member leaves. Reusing the selection later needs no new proposal.
+        for id in ["b", "c"] {
+            report.offer(id, &[], &LobbyMods::default());
+        }
+        assert_eq!(report.rows.len(), 2);
+        let mut vanilla = lobby.data();
+        vanilla.spectators.clear();
+        report.state(&vanilla);
+        assert!(report.rows.is_empty());
+        report.offer("b", &[], &copies("b"));
+        report.offer("c", &[], &copies("a"));
+        assert_eq!(report.rows.as_ref(), previous.as_ref());
 
         // With the proposal cleared, the first seated player becomes the reference again.
         agreement.proposal = Proposal::default();
