@@ -1514,11 +1514,14 @@ impl Renderer {
         // Stop before fighters, effects and decorations that use the fighter stencil.
         if let ViewOf::Stage { scenery } = of
             && scenery != 0
-            && matches!(self.stage_shown.as_ref().map(|(key, _)| key.as_str()), Some("m008" | "batcave" | "treehouse"))
+            && let Some((key, _)) = &self.stage_shown
         {
-            // SAFETY: the freshly cleared depth view belongs to this device.
-            unsafe { gpu.ctx.OMSetRenderTargets(None, t.depth.dsv.as_ref()) };
-            crate::draw::scenery_depth(&mut fr, scenery)?;
+            let selective = matches!(key.as_str(), "scoobydoo" | "scoobydoo_noroof");
+            if selective || matches!(key.as_str(), "m008" | "batcave" | "treehouse") {
+                // SAFETY: the freshly cleared depth view belongs to this device.
+                unsafe { gpu.ctx.OMSetRenderTargets(None, t.depth.dsv.as_ref()) };
+                crate::draw::scenery_depth(&mut fr, scenery, selective)?;
+            }
         }
         // SAFETY: all seven views belong to this device and have matching dimensions.
         unsafe { gpu.ctx.OMSetRenderTargets(Some(&rtvs), t.depth.dsv.as_ref()) };

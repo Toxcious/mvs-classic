@@ -3,13 +3,24 @@
 
 use mvs_material::{Frequency, ShaderCode};
 
-pub(super) fn covers_mesh(code: &ShaderCode) -> bool {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Coverage {
+    #[default]
+    Unknown,
+    // Writes all six targets wherever depth changes, but may discard a sample.
+    Masked,
+    Full,
+}
+
+pub(super) fn classify(code: &ShaderCode) -> Coverage {
     if code.frequency != Frequency::Pixel || code.output_mask != 0x3f {
-        return false;
+        return Coverage::Unknown;
     }
-    let Ok(dx) = code.container() else { return false };
-    dx.chunk(b"OSGN").is_some_and(full_targets)
-        && dx.chunk(b"SHEX").or_else(|| dx.chunk(b"SHDR")).is_some_and(no_discard)
+    let Ok(dx) = code.container() else { return Coverage::Unknown };
+    if !dx.chunk(b"OSGN").is_some_and(full_targets) {
+        return Coverage::Unknown;
+    }
+    dx.chunk(b"SHEX").or_else(|| dx.chunk(b"SHDR")).map_or(Coverage::Unknown, program_coverage)
 }
 
 // The SM5 output signature must contain just SceneColor and GBuffer A to E. A shader writing
@@ -35,34 +46,46 @@ fn full_targets(signature: &[u8]) -> bool {
 
 // SM5 instruction lengths include the opcode token. A custom-data block carries its length
 // in the following token. Unknown layouts take the ordinary path.
-fn no_discard(program: &[u8]) -> bool {
+fn program_coverage(program: &[u8]) -> Coverage {
     const DISCARD: u32 = 13;
     const CUSTOM_DATA: u32 = 53;
+    const DCL_GLOBAL_FLAGS: u32 = 106;
+    const FORCE_EARLY_DEPTH_STENCIL: u32 = 1 << 13;
+    let mut masked = false;
+    let mut early = false;
     let (words, tail) = program.as_chunks::<4>();
     if !tail.is_empty() || words.len() <= 2 || u32::from_le_bytes(words[1]) as usize != words.len() {
-        return false;
+        return Coverage::Unknown;
     }
     let mut body = &words[2..];
     while let Some(&first) = body.first() {
         let token = u32::from_le_bytes(first);
-        let len = match token & 0x7ff {
-            DISCARD => return false,
+        let opcode = token & 0x7ff;
+        masked |= opcode == DISCARD;
+        early |= opcode == DCL_GLOBAL_FLAGS && token & FORCE_EARLY_DEPTH_STENCIL != 0;
+        let len = match opcode {
             CUSTOM_DATA => {
-                let Some(&size) = body.get(1) else { return false };
+                let Some(&size) = body.get(1) else { return Coverage::Unknown };
                 let n = u32::from_le_bytes(size);
                 if n < 2 {
-                    return false;
+                    return Coverage::Unknown;
                 }
                 n
             }
             _ => (token >> 24) & 0x7f,
         };
-        if len == 0 || len as usize > body.len() {
-            return false;
+        if len == 0 || len as usize > body.len() || (opcode == DCL_GLOBAL_FLAGS && len != 1) {
+            return Coverage::Unknown;
         }
         body = &body[len as usize..];
     }
-    true
+    // With forced early tests a discarded pixel can still hide a later occluder
+    // without replacing the colours left by an earlier draw.
+    match (masked, early) {
+        (false, _) => Coverage::Full,
+        (true, false) => Coverage::Masked,
+        (true, true) => Coverage::Unknown,
+    }
 }
 
 #[cfg(test)]
@@ -88,18 +111,24 @@ mod tests {
     }
 
     #[test]
-    fn reject_discard_and_broken_instruction_lengths() {
-        let accepts = |tokens: &[u32]| {
+    fn distinguish_masked_writers_from_forced_early_discard() {
+        let classify = |tokens: &[u32]| {
             let bytes: Vec<_> =
                 [0x50, 2 + tokens.len() as u32].iter().chain(tokens).flat_map(|t| t.to_le_bytes()).collect();
-            no_discard(&bytes)
+            program_coverage(&bytes)
         };
         let ret = 1 << 24 | 62;
         let discard = 2 << 24 | 13;
-        assert!(accepts(&[53, 3, discard, ret]));
-        assert!(!accepts(&[53, 3, 0, discard, 0, ret]));
+        let force_early = 1 << 24 | 1 << 13 | 106;
+        assert_eq!(classify(&[53, 3, discard, ret]), Coverage::Full);
+        assert_eq!(classify(&[53, 3, 0, discard, 0, ret]), Coverage::Masked);
+        assert_eq!(classify(&[force_early, discard, 0, ret]), Coverage::Unknown);
+        assert_eq!(classify(&[force_early | 1 << 11, discard, 0, ret]), Coverage::Unknown);
+        assert_eq!(classify(&[53, 3, force_early, discard, 0, ret]), Coverage::Masked);
+        assert_eq!(classify(&[2 << 24 | 106, 0, ret]), Coverage::Unknown);
+        assert_eq!(classify(&[force_early, ret]), Coverage::Full);
         for bad in [&[53][..], &[53, 1], &[53, 9], &[0], &[2 << 24]] {
-            assert!(!accepts(bad));
+            assert_eq!(classify(bad), Coverage::Unknown);
         }
     }
 }

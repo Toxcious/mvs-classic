@@ -292,6 +292,8 @@ pub struct StageBinds {
 /// A material bound for one (vertex factory, pass, policy): its shaders, the state, and its resources.
 #[derive(Debug)]
 pub struct BoundPass {
+    /// Every sample that writes depth replaces all six base colours.
+    pub(crate) replaces_scene: bool,
     /// The base vertex shader alone gives the same coverage and depth.
     pub(crate) early_depth: bool,
     pub vs: ShaderId,
@@ -966,6 +968,7 @@ impl MaterialInstance {
         Ok(BoundPass {
             vs,
             ps: Some(ps_id),
+            replaces_scene: false,
             early_depth: false,
             blend: gpu.state(StateKey::Blend(blend)),
             raster: gpu.state(StateKey::Raster(raster)),
@@ -1224,11 +1227,16 @@ impl MaterialInstance {
             })?,
             _ => BlendKey::OPAQUE,
         };
+        let coverage = if pass == PassKind::Base {
+            codes.get(1).map(|(_, code)| coverage::classify(code)).unwrap_or_default()
+        } else {
+            coverage::Coverage::Unknown
+        };
         Ok(BoundPass {
-            early_depth: pass == PassKind::Base
+            replaces_scene: coverage != coverage::Coverage::Unknown,
+            early_depth: coverage == coverage::Coverage::Full
                 && vf == VertexFactory::Local
-                && st.blend == "BLEND_Opaque"
-                && codes.get(1).is_some_and(|(_, code)| coverage::covers_mesh(code)),
+                && st.blend == "BLEND_Opaque",
             vs,
             ps,
             blend: gpu.state(StateKey::Blend(blend)),

@@ -177,13 +177,13 @@ pub fn execute(
     pass: PassKind,
     pass_input: Option<PassInput>,
 ) -> Result<()> {
-    draw_meshes::<false>(gpu, assets, scene, targets, materials, items, pass, pass_input)
+    draw_meshes::<false>(gpu, assets, scene, targets, materials, items, pass, pass_input, None)
 }
 
 /// Draw depth with the exact base vertex shader, including material offsets. DepthOnly can
 /// substitute the default material. The full base pass still resolves ties in its original
 /// order (GREATER_EQUAL) and writes all colour targets and the stencil.
-pub(crate) fn scenery_depth(fr: &mut crate::renderer::Frame, count: usize) -> Result<()> {
+pub(crate) fn scenery_depth(fr: &mut crate::renderer::Frame, count: usize, selective: bool) -> Result<()> {
     draw_meshes::<true>(
         fr.gpu,
         fr.assets,
@@ -193,7 +193,33 @@ pub(crate) fn scenery_depth(fr: &mut crate::renderer::Frame, count: usize) -> Re
         &fr.list.opaque[..count],
         PassKind::Base,
         None,
+        selective.then_some(fr.input.camera),
     )
+}
+
+// Estimate the overlap worth an extra draw. Project the box at its centre depth and clip it to the
+// view. An underestimate only misses a chance to reject hidden pixels. All colour draws still run.
+fn projected_pixels(scene: &SceneBuffers, id: u32, camera: &mvs_view::Camera, size: [u32; 2]) -> f64 {
+    let rows = &scene.primitive_rows.0[id as usize];
+    // ObjectWorldPositionAndRadius and ObjectBounds in FPrimitiveUniformShaderParameters.
+    let center = [0, 1, 2].map(|i| f64::from(f32::from_bits(rows[5][i])) - camera.origin[i]);
+    let half = [0, 1, 2].map(|i| f64::from(f32::from_bits(rows[19][i])));
+    let view = &camera.translated_world_to_view;
+    let axis = |c: usize| center[0] * view[0][c] + center[1] * view[1][c] + center[2] * view[2][c];
+    let extent = |c: usize| half[0] * view[0][c].abs() + half[1] * view[1][c].abs() + half[2] * view[2][c].abs();
+    let z = axis(2);
+    if z + extent(2) <= 0.0 {
+        return 0.0;
+    }
+    let projection = &camera.view_to_clip;
+    let span = |c: usize| {
+        let scale = projection[c][c].abs() / z.max(1.0);
+        let x = axis(c) * scale + projection[2][c];
+        let r = extent(c) * scale;
+        let width = ((x + r).min(1.0) - (x - r).max(-1.0)).max(0.0);
+        0.5 * f64::from(size[c]) * width
+    };
+    span(0) * span(1)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -206,12 +232,15 @@ fn draw_meshes<const EARLY_DEPTH: bool>(
     items: &[DrawItem],
     pass: PassKind,
     pass_input: Option<PassInput>,
+    selective: Option<&mvs_view::Camera>,
 ) -> Result<()> {
     // SAFETY: a plain state call.
     unsafe { gpu.ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) };
     let lightmap_sampler =
         gpu.state(StateKey::Sampler(SamplerKey::of(D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT, D3D11_TEXTURE_ADDRESS_WRAP)));
     let mut last_primitive = u32::MAX;
+    let mut area_id = u32::MAX;
+    let mut pixels = 0.0;
     // (the shaders and states the last draw set: a run of items of one material sets them once)
     let mut last_shaders = None;
     let mut last_states = None;
@@ -231,12 +260,30 @@ fn draw_meshes<const EARLY_DEPTH: bool>(
             continue;
         }
         let inst = materials.get_mut(item.material);
-        inst.bind(gpu, assets, item.vf, pass, item.policy)?;
+        let bound = inst.bind(gpu, assets, item.vf, pass, item.policy)?;
+        if EARLY_DEPTH {
+            let scenery = item.layer == Layer::Scene && item.clip.is_none();
+            // A nearer partial writer could retain colour from a draw hidden by a later
+            // occluder. Stop the selective pass before that writer, even if its mesh is tiny.
+            if selective.is_some() && (!scenery || !bound.replaces_scene) {
+                break;
+            }
+            if !scenery || !bound.early_depth {
+                continue;
+            }
+            if let Some(camera) = selective {
+                if area_id != item.primitive {
+                    area_id = item.primitive;
+                    pixels = projected_pixels(scene, area_id, camera, targets.size);
+                }
+                // Charge a fixed submission cost and a smaller cost per triangle.
+                if pixels < 131_072.0 + 16.0 * f64::from(section.triangles) {
+                    continue;
+                }
+            }
+        }
         let inst = &*inst;
         let bp = inst.bound(item.vf, pass, item.policy).expect("bound above");
-        if EARLY_DEPTH && (!bp.early_depth || item.layer != Layer::Scene || item.clip.is_some()) {
-            continue;
-        }
         let ps = if EARLY_DEPTH { None } else { bp.ps };
         if last_shaders != Some((bp.vs, ps)) {
             gpu.set_shaders(bp.vs, ps);
@@ -268,8 +315,8 @@ fn draw_meshes<const EARLY_DEPTH: bool>(
             if b.index.desc.kind == BufKind::Index16 { DXGI_FORMAT_R16_UINT } else { DXGI_FORMAT_R32_UINT };
         // SAFETY: a buffer of this device.
         unsafe { gpu.ctx.IASetIndexBuffer(&b.index.buf, index_format, 0) };
-        let reads_primitive =
-            [&bp.vs_binds, &bp.ps_binds].iter().any(|s| s.cbs.iter().any(|c| c.1 == Source::Primitive));
+        let uses_primitive = |s: &StageBinds| s.cbs.iter().any(|c| c.1 == Source::Primitive);
+        let reads_primitive = uses_primitive(&bp.vs_binds) || (!EARLY_DEPTH && uses_primitive(&bp.ps_binds));
         if reads_primitive && last_primitive != item.primitive {
             let rows = scene.primitive_rows.0.get(item.primitive as usize).unwrap_or_else(|| {
                 panic!("PrimitiveId {} of {} uploaded", item.primitive, scene.primitive_rows.0.len())
