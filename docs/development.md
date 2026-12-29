@@ -94,6 +94,31 @@ example `cargo dev play --play --size 1920x1080 --no-audio`. `play.bat` does the
 Builds use the `trace` profile: release code built incrementally, so a rebuild after a small change takes seconds,
 not minutes. `--release` is for timings and what ships.
 
+### Preview a screen
+
+Capture the screen before editing. Run the second command again after each change.
+
+```powershell
+cargo dev preview results --players 8 --before scoreboard
+cargo dev preview --after scoreboard
+```
+
+The command builds the current code, uses fresh settings and prints the PNG path. Each repeat
+keeps the original and writes a new picture and a local `compare.html` under `.shots/preview-scoreboard/`.
+Open it to drag between the two pictures or switch between them. Keep the folder together.
+Choose a new name to start another comparison. Omit `--before` to get an automatic name.
+
+- Use `cargo dev preview --help` for the list. Try `preview settings`, `preview local` or
+  `preview stages --size 1280x720`. Menus and synthetic results take `--frame N` on a 60 Hz script.
+  Add `--hover 960,540` to move the pointer to that pixel up to one second before the shot.
+  Previews pin the menu profile icon and park the pointer off the Lab roster by default.
+  Results default to the scoreboard at frame 480. Use `--frame 180` for the podium.
+- `cargo dev preview hud --match hud-run --tick 825` needs the recorded match. Use `MVS_TRACES`
+  to point the game at a different folder of recordings. Keep the recording and dev store fixed.
+- `preview lobbies` uses simulated listings. `preview launcher`, `preview launcher-settings`,
+  `preview launcher-online` and `preview mods` render sample data offline. To check a real interaction,
+  exercise that path in the app as well.
+
 ## Check a change
 ```powershell
 cargo dev check

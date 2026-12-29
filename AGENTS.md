@@ -10,7 +10,8 @@ These rules hold for anyone changing the code, by hand or with an agent.
 ## Finding your way
 - `cargo dev` lists the developer commands. `cargo dev doctor` checks the machine and suggests a next step.
   `cargo dev check` checks formatting and runs Clippy. `cargo dev test` reports tests and known missing
-  inputs. `cargo dev trace` compares the sim with your recorded baseline.
+  inputs. `cargo dev trace` compares the sim with your recorded baseline. For a visual edit,
+  `cargo dev preview --help` lists the screens you can capture before and after the change.
 - Every crate has a README with a map of its files, the path a change takes through them ("To add a ...") and its
   traps. Read the one of the crate you change before you search its code.
 - Every program answers `--help`.

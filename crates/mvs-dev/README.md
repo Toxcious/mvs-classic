@@ -14,6 +14,9 @@ guide that uses them.
 - `src/test_run.rs` splits Cargo and test arguments, discovers tests, runs the programs and counts
   missing inputs from their output. Named tests and `--strict` require every reported input.
 - `src/output.rs` finds the main checkout and checks import and recording destinations before a write.
+- `src/preview.rs` saves one offline view and repeats it in a fresh folder. Add a preset to
+  `src/preview/scene.rs` with its arguments and expected frame. `src/preview/compare.html.txt` is the
+  template for comparing the two PNGs.
 - `src/doctor.rs`: `cargo dev doctor`, one line per thing the machine needs and the next command to run.
 
 ## How to add a command

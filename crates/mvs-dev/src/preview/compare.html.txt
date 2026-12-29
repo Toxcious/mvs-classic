@@ -1,0 +1,76 @@
+<!doctype html>
+<!-- Comparison template. The original picture is on the left. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MVS Classic · Compare previews</title>
+<style>
+  :root { color-scheme: dark; font: 14px/1.4 system-ui, sans-serif; color: #eef4fa; background: #0c1016; }
+  body { margin: 0; height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto 1fr auto; }
+  header, footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+    gap: 10px 24px; padding: 12px 20px; background: #151b24; }
+  h1 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+  nav { display: flex; padding: 3px; border-radius: 9px; background: #090e15; }
+  button { font: inherit; font-weight: 600; color: #ced8e6; border: 0; background: transparent;
+    padding: 7px 16px; border-radius: 6px; cursor: pointer; }
+  button:hover { background: #233144; }
+  button[aria-pressed=true] { background: #83e3d1; color: #102721; }
+  main { display: grid; place-items: center; container-type: size; margin: 12px; }
+  figure { position: relative; margin: 0; --split: 50%; }
+  img { display: block; max-width: 100cqw; max-height: 100cqh; }
+  #before { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--split)) 0 0); }
+  #wipe { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: ew-resize; }
+  figure:focus-within { outline: 2px solid #83e3d1; outline-offset: 4px; }
+  #line { position: absolute; inset: 0 auto 0 var(--split); width: 2px; transform: translateX(-50%);
+    background: white; box-shadow: 0 0 4px #000b; }
+  #line::after { content: "‹  ›"; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 36px; border-radius: 50%; text-align: center; font: bold 22px/36px system-ui;
+    background: white; color: #151b24; box-shadow: 0 2px 8px #0007; }
+  footer { font-size: 13px; color: #aab8ca; }
+  a { margin-left: 12px; color: #83e3d1; text-underline-offset: 3px; }
+  a:hover { color: white; }
+</style>
+<header>
+  <h1>@@LABEL@@</h1>
+  <nav aria-label="View">
+    <button data-position="100">Before</button>
+    <button data-position="50" aria-pressed="true">Split</button>
+    <button data-position="0">After</button>
+  </nav>
+</header>
+<main>
+  <figure>
+    <img src="preview.png" alt="After">
+    <img id="before" src="../before/preview.png" alt="Before">
+    <span id="line"></span>
+    <input id="wipe" type="range" min="0" max="100" value="50" aria-label="Portion showing the original">
+  </figure>
+</main>
+<footer>
+  <span>Drag across the image or focus it and use the arrow keys.</span>
+  <span>Original PNGs <a href="../before/preview.png">Before</a> <a href="preview.png">After</a></span>
+</footer>
+<script>
+  const wipe = document.querySelector('#wipe');
+  const buttons = document.querySelectorAll('button');
+  function show() {
+    const position = wipe.valueAsNumber;
+    const split = position > 0 && position < 100;
+    wipe.parentElement.style.setProperty('--split', position + '%');
+    wipe.setAttribute('aria-valuetext', position + '% before');
+    document.querySelector('#line').hidden = !split;
+    for (const button of buttons) {
+      button.setAttribute('aria-pressed', Number(button.dataset.position) === (split ? 50 : position));
+    }
+  }
+  for (const button of buttons) {
+    button.onclick = () => { wipe.value = button.dataset.position; show(); };
+  }
+  wipe.oninput = show;
+  show();
+  Promise.all(Array.from(document.images, image => image.decode())).catch(() => {
+    document.querySelector('main').textContent = 'Could not load both captures. Check the original PNGs.';
+    document.querySelector('nav').remove();
+  });
+</script>
+</html>

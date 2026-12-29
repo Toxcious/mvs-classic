@@ -6,6 +6,7 @@ mod doctor;
 mod dump;
 mod fighters;
 mod output;
+mod preview;
 mod test_run;
 
 use std::path::{Path, PathBuf};
@@ -23,6 +24,9 @@ First steps
 
 While you work
   run [arguments]        the game alone, with its own arguments (cargo dev run --help lists them)
+  preview <scene> [options] [--before <name>]
+                         capture a screen with fresh settings (preview --help lists the scenes)
+  preview --after <name> repeat the saved scene and write a local comparison page
   check [-p <crate>]... [feature options] [--tests [--strict]]
                          format and lint the selected crates, or the workspace if none are named
                          --features <list>, --all-features and --no-default-features apply to Clippy
@@ -241,6 +245,7 @@ fn dispatch(command: &str, rest: &[String]) -> Res<()> {
         "import" => import(rest),
         "play" => play(rest),
         "run" => cargo(&with_args(&["run", "--profile", "trace", "-p", "mvs-app", "--bin", "mvs"], rest)),
+        "preview" => preview::run(rest),
         "check" => check(rest),
         "test" => {
             let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
