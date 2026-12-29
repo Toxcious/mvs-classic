@@ -107,8 +107,8 @@ fn the_stop_holds_the_shot_and_her_sphere_reflects_it() {
 }
 
 /// The probe's `sing`: Garnet holds special from Shaggy's throw on (40 ticks). The notify's SetSinging(true) at tick
-/// 26 gives her Buff_GarnetStackingSinging (its Increase Stack Timer 30 ticks, pending the first); the sandwich met in
-/// the sphere at 31 gets the stop buff with the sphere's overlap recorded (`o0.p0`), and its collision off ends the
+/// 26 gives her Buff_GarnetStackingSinging (its Increase Stack Timer 30 ticks, pending the first); the sandwich spawned in
+/// the sphere at 31 stops before its first 3250 / 60 units of movement. Turning off collision ends the
 /// sphere's overlap (both lists empty); the sing's end at 54 pauses the timer and sets the 5 s stack life.
 // Runs her neutral special whole: its release (the Cancel row at 53) takes the GarnetIsNotSinging / Sing-ready
 // conditions of `chars/garnet/pawn.rs`.
@@ -156,10 +156,10 @@ fn the_sing_stops_a_shot_in_her_sphere() {
         }
         if t >= 31 {
             let (a, p) = sandwich(&h);
-            assert_eq!((p.x, p.y, p.no_collision, p.hurt_radius), (-377.678_07, 387.342_74, true, 0.0));
+            assert_eq!((p.x, p.y, p.no_collision, p.hurt_radius), (-323.511_4, 387.342_74, true, 0.0));
             let e = p.elem.as_ref().map(|e| e.buffs.iter().map(|b| b.ext).collect::<Vec<_>>()).unwrap_or_default();
             let [ElemExt::GarnetStopProjectile(e)] = e[..] else { panic!("tick {t}: one stop buff on {a:?}: {e:?}") };
-            assert_eq!((e.instigator, e.adjusted, e.x, e.r, e.find_scale), (0, true, -377.678_07, 150.0, 100.0));
+            assert_eq!((e.instigator, e.adjusted, e.x, e.r, e.find_scale), (0, true, -323.511_4, 150.0, 100.0));
             assert_eq!(e.keys.iter().collect::<Vec<_>>(), vec![SphereKey::Pawn(0, 0)], "tick {t}");
         }
     }

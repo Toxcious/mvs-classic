@@ -23,8 +23,8 @@
 // Unverified: the capture runs ahead of the hit box handler's pfgDoDamage on the same begin (a ComponentBoundEvent is
 // bound in the construction, the handler binds later: multicast delegates are called in bind order); not a native
 // read of this pair.
-// Deviation: the begin is the port's projectile pass (the bubble's hit shape over the actor's HurtBox or a buff's
-// sphere, after every move of the frame) and its item pass; a World.actors actor is not tested.
+// Deviation: the projectile and item passes test the overlap after the moves of the frame. World actors need carry
+// hooks and can only be caught on the same team because their reflection is not ported.
 // Deviation: FindScale's MinimumScale and the shapes: garnet's `find_scale` reads the shapes, with the bubble's
 // "Checked Collision Types" given to it as its CheckedCollisionTypes.
 
@@ -34,8 +34,8 @@ use crate::Real;
 use crate::State;
 use crate::actors::item::item_attack_type;
 use crate::actors::projectile::{capsule_radius, class_p, hit_velocity, set_actor_scale, truthy};
-use crate::actors::tunnel_carry::{CarryExt, carry_hooks};
-use crate::actors::world_actor::{actor_dead, actor_elem, actor_p};
+use crate::actors::tunnel_carry::{CarryExt, carry_hooks, carry_velocity, set_carry_velocity};
+use crate::actors::world_actor::{actor_dead, actor_elem, actor_entry, actor_p};
 use crate::actors::{ActorClass, ActorRef, ProjectileClass, ProjectileExt, ProjectileId};
 use crate::combat::BuffClass;
 use crate::combat::buffs::mod_type;
@@ -162,6 +162,15 @@ fn find_scale(w: &World, id: ProjectileId, t: ActorRef) -> Real {
     if own > 0.0 { max / own } else { 0.0 }
 }
 
+/// World actors such as Jerry provide their own carry hooks. Projectiles and items have shared ones.
+fn can_carry(w: &World, a: ActorRef) -> bool {
+    match a {
+        ActorRef::Projectile(_) | ActorRef::Item(_) => true,
+        ActorRef::Actor(_) => actor_entry(w, a).is_some_and(|e| e.carry.is_some()),
+        _ => false,
+    }
+}
+
 /// `bubbleKind.hitboxBeginOverlap`: HandleProjectileOverlap @1663. Whoever owns the actor: one no one owns (a
 /// stage's or an item's projectile, a stage item never picked up) has the Comp_Actor_Destructible's default TeamIndex
 /// -1 (`owner_team`), another team than Marvin's, so it is reflected (made his) ahead of the capture. (A stage item
@@ -170,8 +179,8 @@ fn hitbox_begin_overlap(w: &mut World, pr: ProjectileId, other: ActorRef) {
     if captured(w, pr).is_some() {
         return; // IsValid(BubbledProjectile) @1663
     }
-    // The cast to SpawnedActorParent @1707: every projectile and item of the port (a World.actors actor is not met).
-    if !matches!(other, ActorRef::Projectile(_) | ActorRef::Item(_)) || actor_dead(w, other) {
+    // is_viable_for_projectile_tweaks also checks the SpawnedActorParent cast for world actors.
+    if !can_carry(w, other) || actor_dead(w, other) {
         return;
     }
     if actor_dead(w, ActorRef::Projectile(pr)) {
@@ -187,7 +196,7 @@ fn hitbox_begin_overlap(w: &mut World, pr: ProjectileId, other: ActorRef) {
         return;
     }
     if w.fighter(inst).team.team != owner_team(w, other) {
-        if !can_be_reflected(w, other) || !has_reflect_comp(w, inst) {
+        if matches!(other, ActorRef::Actor(_)) || !can_be_reflected(w, other) || !has_reflect_comp(w, inst) {
             return;
         }
         reflect_projectile(w, inst, other, V2 { x: 0.0, y: 0.0 }, None); // @2462, Success not read
@@ -253,6 +262,10 @@ fn velocity_of(w: &World, t: ActorRef) -> (Real, Real) {
     match t {
         ActorRef::Projectile(id) => w.actors.projectiles.get(id).map_or((0.0, 0.0), hit_velocity),
         ActorRef::Item(id) => w.actors.items.get(id).map_or((0.0, 0.0), |i| (i.vx, i.vy)),
+        ActorRef::Actor(_) => {
+            let v = carry_velocity(w, t);
+            (v.x, v.y)
+        }
         _ => (0.0, 0.0),
     }
 }
@@ -271,6 +284,7 @@ fn set_velocity(w: &mut World, t: ActorRef, vx: Real, vy: Real) {
                 p.vy = vy;
             }
         }
+        ActorRef::Actor(_) => set_carry_velocity(w, t, vx, vy),
         _ => {}
     }
 }
@@ -468,7 +482,7 @@ fn bubbled_begin(w: &mut World, a: ActorRef, b: u32, _from: Option<FighterId>) -
 /// Buff_C018BubbledProjectile's actor tick: the Delay(0) retry @30, then @1586 (no attach parent: destroy) and the
 /// carry's own tick.
 fn bubbled_tick(w: &mut World, a: ActorRef, b: u32) -> bool {
-    if !matches!(a, ActorRef::Projectile(_) | ActorRef::Item(_)) {
+    if !can_carry(w, a) {
         return false;
     }
     let Some(x) = ext_ref(w, a, b).copied() else { return false };
@@ -490,7 +504,7 @@ fn bubbled_tick(w: &mut World, a: ActorRef, b: u32) -> bool {
 
 /// Buff_C018BubbledProjectile's actor end @1480.
 fn bubbled_end(w: &mut World, a: ActorRef, b: u32) {
-    if !matches!(a, ActorRef::Projectile(_) | ActorRef::Item(_)) {
+    if !can_carry(w, a) {
         return;
     }
     let x = ext_ref(w, a, b).copied().unwrap_or_default();

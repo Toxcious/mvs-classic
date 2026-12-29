@@ -16,6 +16,7 @@ use mvs_data::value::{Props, Value};
 use crate::Real;
 use crate::State;
 use crate::actors::ActorRef;
+use crate::actors::ProjectileId;
 use crate::actors::world_actor::{actor_cls, actor_dead, actor_elem, warn};
 use crate::combat::BuffClass;
 use crate::combat::boxes::{PawnHitSphere, pawn_hit_spheres, pawn_sphere_place};
@@ -26,7 +27,7 @@ use crate::combat::elem::{ElemExt, spawn_actor_buff};
 use crate::combat::hit::timer_ticks;
 use crate::events::{Event, NotifyRef, UiStateOp, UiStateParams};
 use crate::fighter::common::{actor_is_a, buff_def, data_of, owner_team, peers, timer_frames};
-use crate::fighter::traces::sphere_overlap_actors;
+use crate::fighter::traces::{capsule_x_begin_overlaps, sphere_overlap_actors};
 use crate::fighter::{FighterId, actor_collision_off, actor_y, mesh_wx, mesh_wy};
 use crate::math::max;
 use crate::name;
@@ -238,14 +239,30 @@ fn no_actors(w: &World) -> bool {
         && a.accelerators.is_empty()
 }
 
-/// The sphere's overlaps, once a frame in the leftover latent pass (timer_tick): the ends first, then the begins in
+/// DispatchBeginPlay (1427f4bb0) updates overlaps before the projectile's own hit boxes turn on.
+/// Only this projectile can begin here. The frame-end pass still handles movement.
+pub(super) fn projectile_spawn_overlap(w: &mut World, f: FighterId, pr: ProjectileId) {
+    if !garnet(w, f).is_active_singing || actor_collision_off(w, f) {
+        return;
+    }
+    let Some(d) = sphere_def(w, f) else { return };
+    let [x, y, r] = sphere_place(w, f, &d);
+    let types: Vec<Real> = d.types.iter().map(|&t| crate::real(t)).collect();
+    let hit_box = crate::real(crate::combat::boxes::obj::HIT_BOX);
+    // A zero-length segment gives the sphere and keeps the bGenerateOverlapEvents test.
+    let now = capsule_x_begin_overlaps(w, x, y, 0.0, r, &types, &[Some(ActorRef::Fighter(f))], hit_box);
+    let a = ActorRef::Projectile(pr);
+    if now.contains(&a) {
+        begin_overlap(w, f, a);
+    }
+}
+
+/// The sphere's remaining overlaps in the leftover latent pass (timer_tick): the ends first, then the begins in
 /// the gather's order. The bodies met are the trace gather's (`fighter::traces` sphere_overlap_actors, responder
 /// HitBox): an actor Buff_GarnetStopProjectile has turned the collision of is not met (its end came through
 /// [`sing_sphere_end_overlap`]).
-// Deviation: the engine fires them inside the moves (the pawn's, the actor's) and at an actor's spawn; here at the
-// frame's end, where every move of the frame is done: a projectile spawned inside the sphere while she sings moves
-// (and may hit) once before its StopProjectile. SetActorEnableCollision(false) on Garnet (actor_collision_off) ends
-// them all.
+// Deviation: only a projectile spawned during the song gets its spawn overlap immediately. The other
+// spawns and the moves of the pawn and actors are tested at frame end, once per actor.
 fn sphere_overlaps(w: &mut World, f: FighterId) {
     if garnet(w, f).sing.inside.is_empty() && no_actors(w) {
         return;
@@ -271,10 +288,6 @@ fn sphere_overlaps(w: &mut World, f: FighterId) {
     }
     for o in now {
         let Some(a) = spawned_of(w, f, o) else { continue };
-        if actor_dead(w, a) || garnet(w, f).sing.inside.contains(&a) {
-            continue;
-        }
-        garnet_w(w, f).sing.inside.push(a);
         begin_overlap(w, f, a);
     }
 }
@@ -283,6 +296,10 @@ fn sphere_overlaps(w: &mut World, f: FighterId) {
 /// @13287 -> AddUnique to OverlappingSingActors @13401; singing @13469 -> SpawnBuffActor(Buff_GarnetStopProjectile,
 /// 0 stacks, 0.0 s) @13479. No fighter branch (the cast fails on one).
 fn begin_overlap(w: &mut World, f: FighterId, a: ActorRef) {
+    if actor_dead(w, a) || garnet(w, f).sing.inside.contains(&a) {
+        return;
+    }
+    garnet_w(w, f).sing.inside.push(a);
     if team_of(w, a) == w.fighter(f).team.team {
         return;
     }

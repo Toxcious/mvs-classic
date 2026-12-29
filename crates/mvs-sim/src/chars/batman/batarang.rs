@@ -35,9 +35,9 @@ use crate::combat::elem::clear_homing;
 use crate::combat::hit::knockback::timer_ticks;
 use crate::events::{Event, SoundKey};
 use crate::fighter::FighterId;
-use crate::fighter::common::latent_frames;
+use crate::fighter::common::{actor_def, def_is_projectile, latent_frames};
 use crate::fighter::match_side::SpawnRequest;
-use crate::fighter::moves::V2;
+use crate::fighter::moves::{V2, projectile_speed_buffed};
 use crate::math::ue::{KINDA_SMALL_NUMBER, SMALL_NUMBER, normal, safe_normal, size2d};
 use crate::math::{max, min, to_int32};
 use crate::name;
@@ -412,19 +412,24 @@ fn make(w: &mut World, f: FighterId, r: &SpawnRequest, x: Real, y: Real) -> Item
         0.0
     };
     let mult = num(&n, "ChargeSpeedMultiplier").unwrap_or(1.0);
+    let (cls, class) = (name!("Item_BatarangV2_C"), ItemClass::ItemBatarangV2);
     let mut speed = num(&n, "InitialSpeed").unwrap_or(0.0);
+    let mut max_n = num(&n, "MaxSpeed").unwrap_or(0.0);
+    // HandleActorPostSpawn @5329, @7255 applies the owner's projectile speed buffs before both charge Lerps.
+    if actor_def(w, ActorRef::Fighter(f), cls).is_some_and(def_is_projectile) {
+        speed = projectile_speed_buffed(w, f, speed);
+        max_n = projectile_speed_buffed(w, f, max_n);
+    }
     speed += (speed * mult - speed) * alpha;
     let launch = speed * size2d([dy, dz]);
     let facing = crate::fighter::facing(w, f);
     let (vx, vy) = (dy * speed * facing, dz * speed);
     let scale = obj("Transforms").and_then(|t| t.get("Scale3D")).and_then(|s| s.as_obj()).and_then(|s| num(s, "X"));
     let scale = scale.unwrap_or(1.0);
-    let max_n = num(&n, "MaxSpeed").unwrap_or(0.0);
-    let src = crate::world::items::resolve_def(w, Some(f), ItemClass::ItemBatarangV2.name())
-        .expect("Item_BatarangV2_C in its spawner's data");
+    let src =
+        crate::world::items::resolve_def(w, Some(f), class.name()).expect("Item_BatarangV2_C in its spawner's data");
     let data = Arc::clone(&w.data);
     let sb = crate::world::blast::spawn_box(w);
-    let (cls, class) = (name!("Item_BatarangV2_C"), ItemClass::ItemBatarangV2);
     let mut b = Item::make(w, cls, class, Some(f), src, ItemDef::at(&data, src), x, y, 0.0, facing, vx, vy, &sb, false);
     // EnableProjectileMovement: the ProjectileMovement flies from the spawn; IsThrown and HitBoxOn? are on in the
     // class defaults.

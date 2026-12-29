@@ -433,8 +433,8 @@ fn cannon_step(w: &mut World, id: ActorId) {
 /// test for the left token ignores case and finds the `l_` of `fml_`, the candidate it then builds (every `l_`
 /// replaced: fmR_un_R_wrist) is no socket, and the input is returned. The main mesh has no mirror node, so the
 /// socket facing left is the same bone reflected with the pawn: the sim's pose times the facing.
-// Deviation: the socket's depth is left out of the unit vector, so the launch is the full 5000 (the graph takes the
-// vector in 3D and drops X after, @1643-1968).
+/// GetDirectionUnitVector @1643 includes the wrist's depth from the aim plane. MakeVector @1968 drops that
+/// axis after normalization, reducing the shot's speed in the plane.
 fn fire_cannon(w: &mut World, id: ActorId) {
     let Some(a) = w.actors.actors.get(id) else { return };
     let f = a.owner;
@@ -455,7 +455,8 @@ fn fire_cannon(w: &mut World, id: ActorId) {
     let (ax, ay) = aim_at(a, s);
     let (wx, wy) = wrist(w, f);
     let (dx, dy) = (ax - wx, ay - wy);
-    let n = safe_normal([0.0, dx, dy], SMALL_NUMBER); // GetSafeNormal
+    let depth = super::pose::wrist_depth(w, f);
+    let n = safe_normal([depth, dx, dy], SMALL_NUMBER);
     let face = facing(w, f);
     let dir = [0.0, n[1] * face, n[2]];
     let n = shot_props(None, &[], dir, 5000.0, 5000.0, Some("fml_un_R_wrist"));

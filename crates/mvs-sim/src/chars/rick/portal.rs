@@ -297,10 +297,16 @@ fn has_group(w: &World, g: FighterId, group: &str) -> bool {
     })
 }
 
-/// ActorHasTag(IgnorePortal): the class default's Tags (a fighter's pawn data has none).
+/// ActorHasTag(IgnorePortal) @10405. UpdateDriverInfo keeps the tag only while a car has a driver
+/// (C023A_Car_SpawnedActor @4878, @5200 and Parent_Car_SpawnedActor @4613, @4935).
 fn ignores_portal(w: &World, a: ActorRef) -> bool {
     if matches!(a, ActorRef::Fighter(_)) {
         return false;
+    }
+    if let ActorRef::Projectile(id) = a
+        && let Some(car) = w.actors.projectiles.get(id).and_then(|p| crate::chars::gizmo::car::car_of(&p.ext))
+    {
+        return car.driven;
     }
     arr(actor_p(w, a), "Tags").iter().any(|t| t.as_str() == Some("IgnorePortal"))
 }

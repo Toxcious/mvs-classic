@@ -861,8 +861,8 @@ enum BoxAt<'a> {
     Gone,
 }
 
-/// Unverified: StevenCollisionBlock's Box is kept as a part here but treated as a plain PlatformBox
-/// (BlockBox), not a PlatformPart: no ignorePlatformCollision, canPassThrough or wallBounceMultiplier.
+/// StevenCollisionBlock derives directly from SpawnedActorParent. Its Box uses this module's
+/// movement code, but the actor fails BaseFighter's SpawnedPlatformParent cast (OnLanded @110894).
 fn plain_box(x: &WorldActor) -> bool {
     matches!(x.state, crate::actors::world_actor::WorldActorState::StevenBlock(_))
 }
@@ -1073,9 +1073,12 @@ pub fn spawned_ignore_platform_collision(w: &mut World, p: PlatformRef, f: Fight
 }
 
 /// Whether the box answers `canPassThrough` (a SpawnedPlatformParent's part and the ship; a projectile's box does not).
-pub fn spawned_has_pass_through(w: &World, a: ActorRef, i: u32) -> bool {
-    let _ = (w, i);
-    matches!(a, ActorRef::Actor(_) | ActorRef::Ship(_))
+pub fn spawned_has_pass_through(w: &World, a: ActorRef, _i: u32) -> bool {
+    match a {
+        ActorRef::Actor(id) => w.actors.actors.get(id).is_none_or(|x| !plain_box(x)),
+        ActorRef::Ship(_) => true,
+        _ => false,
+    }
 }
 
 /// A world actor's SpawnedPlatform parts as the traces gather them (`a.solids`): false for an actor without them,

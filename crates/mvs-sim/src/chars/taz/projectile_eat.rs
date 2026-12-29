@@ -6,6 +6,7 @@
 use crate::Real;
 use crate::State;
 use crate::actors::ActorRef;
+use crate::actors::item::ItemExt;
 use crate::actors::tunnel_carry::{CarryExt, carry_hooks};
 use crate::actors::world_actor::{actor_cls, actor_dead, actor_entry, actor_p, instance_attack_type, warn};
 use crate::chars::tom_and_jerry::jerry::jerry_of;
@@ -41,14 +42,18 @@ pub const TRASH: &str = "C015Trash_C";
 /// perks.rs; the speeds below are still the eaten actor's); then, the actor a SpawnedActorParent (every actor the eat
 /// takes), StoredStartingSpeed / StoredMaxSpeed = its ProjectileMovement's InitialSpeed / MaxSpeed and
 /// UpdateEatLevelServer(EatFromProjectile, true, true) @416.
-// Deviation: an Item's and a world actor's ProjectileMovement speeds are not kept by the port: 0 / 0 (the burp then
-// takes the notify's own speeds).
+// Deviation: the port lacks the ProjectileMovement speed pair for other items and world actors.
+// Their stored speeds are zero, so the burp takes the notify's own speeds.
 fn store_projectile(w: &mut World, f: FighterId, a: ActorRef, perk: bool) {
     let cls = if perk { name!("C015Anvil_C") } else { actor_cls(w, a).unwrap_or_default() };
     let speeds = match a {
         ActorRef::Projectile(id) => {
             w.actors.projectiles.get(id).map(|p| (crate::actors::projectile::pm_initial_speed(p), p.max_speed))
         }
+        ActorRef::Item(id) => w.actors.items.get(id).and_then(|i| match &i.ext {
+            ItemExt::Batarang(b) => Some((b.initial_speed, i.max_speed)),
+            _ => None,
+        }),
         _ => None,
     };
     let (start, top) = speeds.unwrap_or((0.0, 0.0));

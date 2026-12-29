@@ -540,6 +540,24 @@ pub fn giant_shapes(w: &World, f: FighterId, s: &mut [f32]) -> bool {
     posed
 }
 
+/// C017_CannonShotAim uses the depth of the main mesh's right wrist. Socket tracks keep only forward and up.
+pub(super) fn wrist_depth(w: &World, f: FighterId) -> Real {
+    let fi = w.fighter(f);
+    let Some(sk) = w.fixed.skels.get(&fi.ch) else { return 0.0 };
+    let Some(&wrist) = sk.bone.get("fml_un_R_wrist") else { return 0.0 };
+    let mut wk = Work::take(w, sk.n);
+    let depth = if compose(w, f, sk, &mut wk, true) {
+        let SkelWork { sc, p, .. } = &mut wk.k;
+        forward(sk, sc, &p[0]);
+        let xy = fi.body.actor_scale.map_or(fi.body.size_scale, |scale| scale[0]);
+        crate::math::narrow(sc.wt[wrist * 3 + 2] * (sk.index.mesh_scale * 100.0)) * xy
+    } else {
+        0.0
+    };
+    wk.put(w);
+    depth
+}
+
 /// `giantAnimUpdate` (CharHooks.anim_update).
 /// pre: BlueprintUpdateAnimation's tentacle aim (@13891-14786, only while Aim Target is valid: the pilot's
 /// reticle): TenticleAimVector = the unit vector from the head socket fml_un_C_head + (0, 0, 250) to the reticle

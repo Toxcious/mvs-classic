@@ -758,8 +758,6 @@ fn set_driver_check(w: &mut World, id: ProjectileId, on: bool) {
 /// stays), Driver null, IsDriven / PoppinWheelie false, UpdateMovementInfo(false, HitOff). Parent_Car_SpawnedActor's
 /// has DriverHidden -> the driver's RemoveInvisibility @2601 behind the timer. `in_buff`: the call is inside the
 /// CarBuff's own handler, which ends it on its return.
-// Deviation: the IgnorePortal tag the branch takes off is not ported: Rick's portal reads the class default's Tags
-// (`chars::rick::portal`), so a car nobody drives still never enters a portal.
 fn driver_off(w: &mut World, id: ProjectileId, hit_off: bool, in_buff: Option<BuffRef>) {
     car_w(w, id).hurt_on = true;
     let (d, b) = (car(w, id).driver, car(w, id).buff);
@@ -803,7 +801,7 @@ fn driver_hidden(w: &World, id: ProjectileId) -> bool {
 /// his pose; any other driver `carry_attach`); DriverOffset; the CarBuff on the driver (spawnCarBuff); IsDriven;
 /// PickupGate false @1436; HurtCollision overlap events off; DriverCheck off @1480 (its end overlaps: the reach
 /// entries go) and ClearOverlapsServer (nothing: the header); the BuffSafty timer 0.2 s; the IgnorePortal tag
-/// (Deviation at `driver_off`); the driver's binds; UpdateMovementInfo(true, false); UpdateLocality and
+/// (Rick's portal reads `driven`); the driver's binds; UpdateMovementInfo(true, false); UpdateLocality and
 /// BPI_COM_Carried_Override (view); Parent_Car_SpawnedActor's DriverHidden -> the driver's AddInvisibility @4545 last.
 /// GizmoState.drives is C023A_Car's alone.
 fn driver_on(w: &mut World, id: ProjectileId, d: FighterId) {

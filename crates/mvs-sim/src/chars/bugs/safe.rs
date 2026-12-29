@@ -403,13 +403,24 @@ fn set_box(s: &mut BugsBunnySafe, on: bool) {
 /// overlaps of a spawn BeginPlay moved began in that move (`begin_moved_safe`), the others begin in the
 /// UpdateOverlaps behind BeginPlay. So a safe spawned beside a wall it then stops on hits the wall, although its first
 /// Tick @5376 turns the box off again.
-// Deviation: a fighter it overlaps then is met where the safe's next move ends (`hitbox_overlap`), none if the box is
-// off by then.
 fn hitbox_on(w: &mut World, id: ProjectileId) {
-    let s = safe_mut(pm(w, id));
-    if !s.box_on {
-        set_box(s, true);
-        actor_hits(w, id);
+    if !safe(pr(w, id)).box_on {
+        begin_overlaps(w, id, true);
+    }
+}
+
+/// A fighter already inside gets the same begin event @4248 as one the moving safe reaches later.
+/// Unverified: the other actors first, then the fighters in pawn order.
+fn begin_overlaps(w: &mut World, id: ProjectileId, bound: bool) {
+    set_box(safe_mut(pm(w, id)), true);
+    actor_begins(w, id, bound);
+    let mut n = 0;
+    while let Some(vic) = crate::combat::hits::fighter_at(w, n) {
+        n += 1;
+        if w.actors.projectiles.get(id).is_none_or(|p| p.dead || !safe(p).box_on) {
+            break;
+        }
+        hitbox_overlap(w, id, vic);
     }
 }
 
@@ -843,10 +854,8 @@ fn construct_safe(w: &World, p: &mut Projectile) {
 /// X 0). The Hitbox (QueryOnly from its template) begins its overlaps at the new place inside that move. CurrentHP is
 /// still the class's (10000), so @3512 takes back what those hits cost, and OnHitByAlly is not bound yet (@3539): the
 /// overlap with its own DamageCollision costs nothing, and does not begin again while the box stays on.
-// Deviation: a fighter the Hitbox overlaps there is met as in `hitbox_on`, so its hit costs the safe 3 HP.
 fn begin_moved_safe(w: &mut World, id: ProjectileId) {
-    set_box(safe_mut(pm(w, id)), true);
-    actor_begins(w, id, false);
+    begin_overlaps(w, id, false);
 }
 
 fn begin_safe(w: &mut World, id: ProjectileId) {

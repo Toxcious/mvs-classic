@@ -9,9 +9,11 @@
 //! The end: MaxLifetime 10 s (the parent's timer) -> OnMaxLifetimeExpired -> Delay(DestroyActor_Delay 0.5) ->
 //! DestroySpawnedActor. Die With Instigator.
 // Deviation: a projectile overlaps by its HurtBox sphere against the box in the play plane, tested in the actor's tick
-// after the projectiles' moves; other spawned actors and items are not tested; a second overlap of a projectile that
+// after the projectiles' moves. Flying items use their ItemDestructible sphere. Inactive movement components with
+// physics bodies and other spawned actors are skipped. A second overlap of a projectile that
 // still has the buff replays the visuals only (taken as a stack added to the live buff), and the buff is not removed
-// at the projectile's hits; the fighter branch cannot fire: the box overlaps only ProjectileDestructible and
+// at the projectile's hits. Items use the buff's hit and reflection handlers. The fighter branch cannot fire:
+// the box overlaps only ProjectileDestructible and
 // ItemDestructible and no fighter body has those object types; the Delay is taken to count from the frame after the
 // lifetime timer fires.
 

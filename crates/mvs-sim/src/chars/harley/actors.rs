@@ -735,9 +735,9 @@ fn jack_step(w: &mut World, id: ActorId) {
         let oid = w.fighter(o).id;
         let Some(j) = jack_mut(w, id) else { return };
         let at = j.inside.iter().position(|&i| i == oid);
-        // Deviation: this tests the movement capsule too. The build's Pawn ignores the HitBox channel
-        // on this initial contact, unlike the timer and explosion queries.
-        if shape.as_ref().is_none_or(|s| !touches(w, f, o, s.x, s.y, s.r, true)) {
+        // BaseFighter's construction script @1639 makes the movement capsule ignore the detector's
+        // HitBox channel. The timer and explosion query Pawn explicitly instead.
+        if shape.as_ref().is_none_or(|s| !touches(w, f, o, s.x, s.y, s.r, false)) {
             let Some(at) = at else { continue };
             let Some(j) = jack_mut(w, id) else { return };
             j.inside.remove(at);

@@ -341,6 +341,8 @@ pub enum BuffClass {
     GauntletBurningCombo,
     GauntletGrappler,
     GauntletOverclock,
+    BuffSpeedUpProjectile,
+    // Keep optional variants last. StateHash uses the variant index in both builds.
     #[cfg(feature = "custom-fighters")]
     PackageSize,
     #[cfg(feature = "custom-fighters")]
@@ -365,7 +367,7 @@ pub enum BuffClass {
 
 impl BuffClass {
     /// Every class, in the order of the variants.
-    pub const ALL: [BuffClass; if cfg!(feature = "custom-fighters") { 307 } else { 297 }] = [
+    pub const ALL: [BuffClass; if cfg!(feature = "custom-fighters") { 308 } else { 298 }] = [
         BuffClass::BuffInvisibility,
         BuffClass::BuffInvisibilityFog,
         BuffClass::BuffInvulnerable,
@@ -663,6 +665,7 @@ impl BuffClass {
         BuffClass::GauntletBurningCombo,
         BuffClass::GauntletGrappler,
         BuffClass::GauntletOverclock,
+        BuffClass::BuffSpeedUpProjectile,
         #[cfg(feature = "custom-fighters")]
         BuffClass::PackageSize,
         #[cfg(feature = "custom-fighters")]
@@ -1021,6 +1024,7 @@ impl BuffClass {
             BuffClass::GauntletBurningCombo => "Buff_GauntletBurningCombo_C",
             BuffClass::GauntletGrappler => "Buff_GauntletGrappler_C",
             BuffClass::GauntletOverclock => "Buff_GauntletOverclock_C",
+            BuffClass::BuffSpeedUpProjectile => "Buff_SpeedUpProjectile_C",
             #[cfg(feature = "custom-fighters")]
             BuffClass::PackageSize => "@size",
             #[cfg(feature = "custom-fighters")]

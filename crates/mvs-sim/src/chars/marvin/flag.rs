@@ -41,9 +41,9 @@
 // top is within 97.6 under its feet; none -> no attach and no binding.
 // Deviation: the ride is the floor's move of the frame (Platform.dx / dy) added in the flag's own step (behind the
 // fighters' moves, ahead of the hit test); the build's weld moves the flag with its parent inside the parent's move.
-// Deviation: PlayerOverlap's overlaps are tested once a step against the fighters' root capsules (`sphere_hits`), the
-// Pawn channel; the fighters' HurtBox capsules it overlaps too are left out. A fighter waiting for its respawn keeps
-// the state it had (no edge).
+// Deviation: PlayerOverlap checks movement once a step, before growth, and tests the fighters' root capsules
+// (`sphere_hits`, the Pawn channel) only. The build checks overlaps during each move and includes HurtBox capsules.
+// A fighter waiting for its respawn keeps the state it had (no edge).
 // Deviation: OwnerKnockedBack is read in the flag's step (the owner's knocked-back count moved), not inside the hit.
 // Deviation: the Sphere component (HurtBox type, radius 80 under Scene) is not modelled: nothing hits the flag.
 // Unverified: the flag's destroy is read as firing PlayerOverlap's end overlaps (DestroyComponent's
@@ -448,12 +448,17 @@ fn tick(w: &mut World, id: ProjectileId) {
         let rate = pnum(w, id, if charging { "ChargingGrowthRate" } else { "PassiveGrowthRate" });
         let max = pnum(w, id, "MaxSize");
         let s = fl_w(w, id);
-        s.scene_scale = min(s.scene_scale + (C::DELTA_SECONDS * rate), max); // @1815-2273
+        let old_scale = s.scene_scale;
+        s.scene_scale = min(old_scale + (C::DELTA_SECONDS * rate), max); // @1815-2273
         if s.scene_scale >= max {
             s.is_max_size = true; // @2556
         }
         let r = radius_of(w, id);
         pm(w, id).hit_radius = r;
+        // Scene.SetRelativeScale3D @2273 updates child overlaps inside the call when the scale changes (14299e370).
+        if fl(w, id).scene_scale != old_scale {
+            overlaps(w, id);
+        }
     }
     // (authority) QueuedFighters backwards @2598.
     let inst = owner(w, id);

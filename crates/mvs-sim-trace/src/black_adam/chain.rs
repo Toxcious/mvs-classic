@@ -4,11 +4,15 @@
 //! `stunF` is the whole buff entry the oracle keeps (`FighterBuff`): written from the caught fighter's list through the
 //! reference, read back as a reference to a marker serial that [`resolve_stuns`] (after the World has its fighters'
 //! buffs) turns into the entry of the class the record names.
+//! `stunA` is the index in the caught actor's buffs. Loading the list assigns fresh serials, so
+//! resolve the index only once every actor has loaded.
 
 use mvs_sim::actors::ActorRef;
 use mvs_sim::actors::projectile::ProjectileExt;
+use mvs_sim::actors::world_actor::actor_elem;
 use mvs_sim::chars::black_adam::chain::Chain;
 use mvs_sim::combat::BuffRef;
+use mvs_sim::combat::elem::buff_place;
 use mvs_sim::world::World;
 use mvs_trace::{Obj, Value};
 
@@ -120,10 +124,12 @@ pub fn put(p: &Chain, x: &Wx, o: &mut Vec<(String, Value)>) {
         "chainAt" = chain_at, "throwAt" = throw_at, "tailAt" = tail_at, "conds" = conds, "listen" = listen,
         "hitAnyOff" = hit_any_off, "launchVx" = launch_vx, "launchVy" = launch_vy, "starter" = starter,);
     o.push(("stunF".to_owned(), stun_f_put(p, x)));
-    if p.stun_a.is_some() {
-        x.unmapped("a chain's stun buff on a projectile (no rule to write it)");
-    }
-    o.push(("stunA".to_owned(), Value::Null));
+    // As with Gizmo's attach buffs, -2 marks a reference whose entry has ended.
+    let stun = p.stun_a.map_or(Value::Null, |serial| {
+        let index = p.caught.and_then(|a| buff_place(x.w, a, serial));
+        Value::Num(index.map_or(-2.0, f64::from))
+    });
+    o.push(("stunA".to_owned(), stun));
 }
 
 /// [`put`]'s inverse.
@@ -139,10 +145,17 @@ pub fn load(p: &mut Chain, ob: &Obj, l: &mut Lx, known: &mut Vec<&'static str>) 
         "chainAt" = chain_at, "throwAt" = throw_at, "tailAt" = tail_at, "conds" = conds, "listen" = listen,
         "hitAnyOff" = hit_any_off, "launchVx" = launch_vx, "launchVy" = launch_vy, "starter" = starter,));
     known.extend(["stunF", "stunA"]);
-    p.stun_a = None;
-    if !matches!(ob.get("stunA"), None | Some(Value::Null)) {
-        l.miss("a chain's stun buff on a projectile (no rule to load it)");
-    }
+    p.stun_a = match ob.get("stunA") {
+        None | Some(Value::Null) => None,
+        Some(v) => l.at("stunA", |l| match i32::from_value(v, l)? {
+            -2 => Some(GONE_STUN),
+            i if i >= 0 => u32::try_from(i).ok(),
+            _ => {
+                l.miss("invalid actor stun index");
+                None
+            }
+        }),
+    };
     p.stun_f = match ob.get("stunF") {
         None | Some(Value::Null) => None,
         Some(v @ Value::Obj(b)) => match (p.caught, b.get("cls")) {
@@ -167,12 +180,25 @@ pub fn load(p: &mut Chain, ob: &Obj, l: &mut Lx, known: &mut Vec<&'static str>) 
     };
 }
 
-/// Turns the markers [`load`] left into the entries of the caught fighters' lists (the first of the class).
+/// Resolve the caught fighter's buff by class and the caught actor's buff by position.
 pub fn resolve_stuns(w: &mut World, l: &mut Lx) {
     let mut fix: Vec<(mvs_sim::actors::ProjectileId, BuffRef)> = Vec::new();
+    let mut actors = Vec::new();
     for (id, p) in w.actors.projectiles.iter() {
-        if let ProjectileExt::Chain(c) = &p.ext
-            && let Some(r) = c.stun_f
+        let ProjectileExt::Chain(c) = &p.ext else { continue };
+        if let Some(index) = c.stun_a.filter(|&i| i != GONE_STUN) {
+            let buff = c
+                .caught
+                .and_then(|a| actor_elem(w, a))
+                .and_then(Option::as_ref)
+                .and_then(|s| s.buffs.get(index as usize));
+            let serial = buff.filter(|b| matches!(b.class.name(&w.names), VICTIM | GAUNTLETS)).map(|b| b.serial);
+            if serial.is_none() {
+                l.miss(format_args!("no chain stun at index {index} on the caught actor"));
+            }
+            actors.push((id, serial));
+        }
+        if let Some(r) = c.stun_f
             && (r.serial == PENDING_VICTIM || r.serial == PENDING_GAUNTLETS)
         {
             let want = if r.serial == PENDING_VICTIM { VICTIM } else { GAUNTLETS };
@@ -180,6 +206,13 @@ pub fn resolve_stuns(w: &mut World, l: &mut Lx) {
                 Some(b) => fix.push((id, BuffRef { fighter: r.fighter, serial: b.serial })),
                 None => l.miss(format_args!("a chain's stun buff {want} is in no list of its fighter")),
             }
+        }
+    }
+    for (id, serial) in actors {
+        if let Some(p) = w.actors.projectiles.get_mut(id)
+            && let ProjectileExt::Chain(c) = &mut p.ext
+        {
+            c.stun_a = serial;
         }
     }
     for (id, r) in fix {

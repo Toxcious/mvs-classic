@@ -218,7 +218,7 @@ pub struct Accelerator {
     pub dead: bool,
     pub blast_at: crate::Clock,
     pub blast_bounds: BlastBounds,
-    /// The projectiles (actor `id`s) overlapping the box.
+    /// Overlapping projectiles by actor sequence and items by the bitwise complement of their item sequence.
     pub inside: IndexSet<i32>,
     pub doom: Option<i32>,
     pub end_tick: i32,

@@ -56,6 +56,7 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         state: Some(new_state),
         match_reset: Some(match_reset),
         timer_tick: Some(timer_tick),
+        projectile_spawn_overlap: Some(sing::projectile_spawn_overlap),
         ..CharHooks::default()
     };
     pawn::hooks(&mut h);

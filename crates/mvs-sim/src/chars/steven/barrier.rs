@@ -58,8 +58,8 @@
 //! is the Wwise integration's, not read: the UI stops the loop's key.
 //! Unverified: the up shield's yaw is taken as the owner's facing (Comp_Spawner's rotation for an unattached actor is
 //! not read); its pitched boxes lie the same either side, only the hit VFX side would read it (_Up's is 0).
-//! Unverified: the actors ahead of the projectiles in BlockBox's overlap pass, and the order of the overlap events
-//! within a frame, are not read.
+//! Unverified: BlockBox checks actors, projectiles, then thrown items. The order of the overlap events
+//! within a frame is not read.
 //! Unverified: IsBouncePerkActive of U_SpecialPlatform is read from the owner's buffs at the call (ShieldActor holds no
 //! field of this class's); the perk's marker is a permanent buff, so the answer is the BeginPlay's.
 //! Deviation: the detection sphere's events are taken from what changed since the barrier's last tick (in its tick,
@@ -68,8 +68,8 @@
 //! tick; the fighters' IsOnSolidGround before the barrier's spawn is taken from where they stand then. The overlap is
 //! the sphere against the root capsule in the play plane; only the fighters are tested (the other pawns fail the
 //! casts).
-//! Deviation: BlockBox's overlap is the projectile's hit circle (its hit box on) against the box in the play plane,
-//! begun when it was not inside at the last tick, as `actors::shield_actor` takes WW_ShieldActor's. The BlockingActor
+//! Deviation: BlockBox tests projectile and thrown item hit circles against the box in the play plane,
+//! on the shield's tick and for items again after their move, as `actors::shield_actor` does. The BlockingActor
 //! is the shield itself: a consumer that keeps it matches no fighter, so the shield's owner can be hit.
 //! Deviation: the bounce getter is called from a fighter's move: the destroy and its death sound come at the actor's
 //! next tick (`pending_death`); the build destroys it inside the move.
@@ -79,6 +79,7 @@
 
 use crate::Real;
 use crate::State;
+use crate::actors::block_overlap::{Region, item_touches};
 use crate::actors::projectile::MakeOpts;
 use crate::actors::world_actor::{WorldActor, WorldActorState};
 use crate::actors::{ActorClass, ActorId, ActorRef, ProjectileClass, ProjectileId, WorldActorClass};
@@ -158,7 +159,8 @@ pub struct StevenShield {
     pub hurt: Option<PlaneBox>,
     pub hurt_box: BoxCache,
     pub block_box: BoxCache,
-    /// The projectiles and actors (their numbers) overlapping BlockBox.
+    /// BlockBox overlaps. Actors and projectiles share a nonnegative sequence. Items count separately
+    /// from zero, so their keys are `!item.seq` (-1, -2, ...).
     pub inside: Vec<i32>,
     /// The fighters (ids) in FighterDetectionSphere (their bindings).
     pub near: Vec<i32>,
@@ -599,7 +601,7 @@ fn detect_tick(w: &mut World, id: ActorId, r: Real) {
 /// An actor of World.actors is met by its HitBox-type components that overlap ProjectileDestructible
 /// (`hit_shapes`: a dealer's hit box; a sphere against the box in the play plane, a box against it as two boxes),
 /// with the graph's IsProjectile-or-BPI_Projectiles test and the team test; its Blocked is the kind's. The numbers
-/// share the world's count, so one list holds both.
+/// of actors and projectiles share the world's count. Items use the negative keys of `inside`.
 fn block_tick(w: &mut World, id: ActorId) {
     let Some(s) = st(w, id) else { return };
     let Some(b) = s.block else { return };
@@ -645,10 +647,45 @@ fn block_tick(w: &mut World, id: ActorId) {
         crate::combat::hits::blocked(w, ActorRef::Projectile(pid), ActorRef::Actor(id));
         hit_visuals(w, id, false);
     }
+    let mut i = 0;
+    while let Some(it) = w.actors.items.nth(i) {
+        i += 1;
+        block_item(w, id, ActorRef::Item(it));
+    }
 }
 
-/// `actorAlive` or a live projectile of that number: a number the overlap list keeps.
+/// Steven_ShieldActor @1617-2051. Check ThrowHitBox when the shield appears over an item and when
+/// the item moves into it, before the item's hits. Only a new overlap can call BPI_Blocked.
+fn block_item(w: &mut World, id: ActorId, other: ActorRef) {
+    let ActorRef::Item(it) = other else { return };
+    let Some(s) = st(w, id).filter(|s| !s.no_collision) else { return };
+    let Some(b) = s.block else { return };
+    let Some(item) = w.actors.items.get(it).filter(|i| i.seq >= 0) else { return };
+    let key = !item.seq;
+    let over = item_touches(w, it, &Region::Box { x: s.x, y: s.y, hx: b.hx, hy: b.hy });
+    let Some(s) = st_mut(w, id) else { return };
+    if let Some(at) = s.inside.iter().position(|&n| n == key) {
+        if !over {
+            s.inside.remove(at);
+        }
+        return;
+    }
+    if !over {
+        return;
+    }
+    s.inside.push(key);
+    let team = crate::world::spawned_platform::plat_of(w, id).map_or(-1, |p| p.team);
+    if owner_team(w, other) != team && projectile_like(w, other) {
+        crate::combat::hits::blocked(w, other, ActorRef::Actor(id));
+        hit_visuals(w, id, false);
+    }
+}
+
+/// Whether an actor in the overlap list still exists.
 fn overlap_alive(w: &World, n: i32) -> bool {
+    if n < 0 {
+        return w.actors.items.iter().any(|(_, i)| i.seq == !n && !i.dead);
+    }
     if w.actors.projectiles.iter().any(|(_, p)| p.seq == n && !p.dead) {
         return true;
     }
@@ -1049,6 +1086,7 @@ fn shield_hooks() -> WorldActorHooks {
         any_damage: Some(shield_damage),
         damage_box: DAMAGE_BOXES,
         hit_box_on: Some(shield_box_on),
+        spawned_moved: Some(block_item),
         wall_bounce_multiplier: Some(bounce_mult),
         ignore_platform_collision: Some(crate::world::spawned_platform::ignore_platform_collision),
         ignore_wallbounce_collision: Some(crate::world::spawned_platform::ignore_wallbounce_collision),

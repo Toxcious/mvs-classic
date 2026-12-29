@@ -11,18 +11,19 @@ use super::ship::{self, ShipEvent};
 use crate::Real;
 use crate::actors::AcceleratorId;
 use crate::actors::ActorRef;
+use crate::actors::ItemClass;
 use crate::actors::MarkerId;
 use crate::actors::MortarId;
 use crate::actors::ProjectileClass;
 use crate::actors::ShipId;
 use crate::actors::projectile::{MakeOpts, ProjectileExt, hurt_y, make_projectile, speed_buff};
-use crate::combat::HitPacket;
-use crate::combat::elem::{charge_buff, charge_pct};
+use crate::combat::elem::{charge_buff, charge_pct, slow_projectile};
 use crate::combat::hits::{
     DamageCall, Dealer, actor_hit_enemy, ally_hit, apply_projectile_hit, do_damage, hit_buffs_ally, hit_buffs_call,
     projectile_blocks, projectile_mirror,
 };
 use crate::combat::packet::{DataEnum, DataVec, OnHitBuffRow};
+use crate::combat::{BuffClass, HitPacket};
 use crate::events::{Event, SoundKey};
 use crate::fighter::anim::start_montage;
 use crate::fighter::common::{actor_def, owner_team, warn_once};
@@ -647,20 +648,28 @@ pub fn accelerator_tick(w: &mut World, ac: AcceleratorId) {
     }
     let (left, right, bottom, top) = accel_box(w, ac);
     let owner = w.actors.accelerators.get(ac).expect("a live accelerator").owner;
+    let overlaps = |x: Real, y: Real, r: Real| {
+        r > 0.0 && size2d([max(max(left - x, 0.0), x - right), max(max(bottom - y, 0.0), y - top)]) <= r
+    };
+    let begin = |key, over: bool, w: &mut World| {
+        let inside = &mut w.actors.accelerators.get_mut(ac).expect("a live accelerator").inside;
+        if !over {
+            inside.shift_remove(&key);
+            return false;
+        }
+        inside.insert(key)
+    };
+    let feedback = |w: &mut World, px, py| {
+        let id = fid(w, owner);
+        w.events.push(Event::AcceleratorBuff { fighter: id, x: px, y: py });
+        sound(w, owner, name!("sfx_cha_C019_portal_buff"), Some((px, py)));
+    };
     let ids: Vec<_> = w.actors.projectiles.iter().map(|(id, _)| id).collect();
     for pid in ids {
         let Some(pr) = w.actors.projectiles.get(pid) else { continue };
         let (hx, hy) = (crate::actors::projectile::hurt_x(pr), hurt_y(pr));
-        let over = !pr.dead
-            && pr.hurt_radius > 0.0
-            && size2d([max(max(left - hx, 0.0), hx - right), max(max(bottom - hy, 0.0), hy - top)]) <= pr.hurt_radius;
-        let seq = pr.seq;
-        let inside = &mut w.actors.accelerators.get_mut(ac).expect("a live accelerator").inside;
-        if !over {
-            inside.shift_remove(&seq);
-            continue;
-        }
-        if !inside.insert(seq) {
+        let over = !pr.dead && overlaps(hx, hy, pr.hurt_radius);
+        if !begin(pr.seq, over, w) {
             continue;
         }
         if owner_team(w, ActorRef::Projectile(pid)) != team(w, owner) {
@@ -671,9 +680,23 @@ pub fn accelerator_tick(w: &mut World, ac: AcceleratorId) {
             speed_buff(p, 2.0);
         }
         let (px, py) = (p.x, p.y);
-        let id = fid(w, owner);
-        w.events.push(Event::AcceleratorBuff { fighter: id, x: px, y: py });
-        sound(w, owner, name!("sfx_cha_C019_portal_buff"), Some((px, py)));
+        feedback(w, px, py);
+    }
+    // ProjectileAccelerator @168 casts to SpawnedActorParent, which includes ItemActorParent.
+    let mut k = 0;
+    while let Some(it) = w.actors.items.nth(k) {
+        k += 1;
+        let Some(i) = w.actors.items.get(it) else { continue };
+        // Unverified: Fastball_C is taken as the item implementing BPI_FastBall (@247).
+        let (px, py) = (i.x, i.y);
+        let flying = !i.dead && i.class != ItemClass::Fastball && i.movement_active();
+        let over = flying && overlaps(px, py, i.hurt_radius());
+        let friendly = i.destructible_team(w) == team(w, owner);
+        if !begin(!i.seq, over, w) || !friendly {
+            continue;
+        }
+        slow_projectile(w, ActorRef::Item(it), BuffClass::BuffSpeedUpProjectile);
+        feedback(w, px, py);
     }
     if super::accelerator::step(w, ac) {
         destroy_accelerator(w, ac);

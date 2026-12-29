@@ -54,6 +54,8 @@ pub struct CharHooks {
     /// `spawner(f, p)`: `p` the spawn notify's parameters.
     pub spawner: Option<fn(&mut World, FighterId, NotifyRef)>,
     pub after_spawned_actor: Option<fn(&mut World, FighterId, ActorRef)>,
+    /// The pawn's own collision components at a projectile's FinishSpawningActor, before AfterSpawnedActor.
+    pub(crate) projectile_spawn_overlap: Option<fn(&mut World, FighterId, crate::actors::ProjectileId)>,
     pub jump_pressed: Option<fn(&mut World, FighterId)>,
     pub input_pre_triggered: Option<fn(&mut World, FighterId, i32, i32)>,
     pub evade_direction: Option<fn(&World, FighterId, i32) -> i32>,

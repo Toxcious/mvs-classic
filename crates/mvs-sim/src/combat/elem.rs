@@ -2188,7 +2188,9 @@ pub fn slow_projectile(w: &mut World, a: ActorRef, c: BuffClass) -> bool {
         );
     }
     let m = num(Some(d), "SpeedReduction").unwrap_or(1.0);
-    let Some(s) = elem_spawn(w, a, c, 0) else { return false };
+    // ProjectileAccelerator @947 supplies one stack for the speed-up child of Buff_SlowProjectile.
+    let stacks = i32::from(c == BuffClass::BuffSpeedUpProjectile);
+    let Some(s) = elem_spawn(w, a, c, stacks) else { return false };
     if scale(w, a, m, false)
         && let Some(b) = at_mut(w, a, s)
     {
@@ -2228,7 +2230,7 @@ pub fn slow_hit_anything(w: &mut World, a: ActorRef) {
     let Some(st) = state(w, a) else { return };
     let list: Vec<(u32, BuffClass, Option<Real>)> = st.buffs.iter().map(|b| (b.serial, b.class, b.speed_mod)).collect();
     for (s, c, m) in list {
-        if !SLOWS.contains(&c) {
+        if c != BuffClass::BuffSpeedUpProjectile && !SLOWS.contains(&c) {
             continue;
         }
         elem_destroy(w, a, s);
@@ -2311,7 +2313,7 @@ pub fn register(r: &mut crate::registry::Registry) -> Result<(), crate::registry
     for (c, h) in [(FIREPROOF, none), (ICEPROOF, none), (ELEM_FIRE, warn), (ELEM_ICE, warn)] {
         r.buffs.enter(c.registered_name().unwrap_or_default(), buff_entry(c, h, None))?;
     }
-    for c in SLOWS {
+    for c in SLOWS.into_iter().chain([BuffClass::BuffSpeedUpProjectile]) {
         r.buffs.enter(c.registered_name().unwrap_or_default(), buff_entry(c, warn, None))?;
     }
     let alter = ActorBuffHooks { begin: Some(alter_begin), ..ActorBuffHooks::default() };

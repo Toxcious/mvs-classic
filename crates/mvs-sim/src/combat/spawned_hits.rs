@@ -980,22 +980,24 @@ fn spawned_overlap(w: &mut World, a: ActorRef, b: ActorRef, set: Set, key: Actor
         set_delete(w, set, key);
         return;
     }
-    if !set_begin(w, set, key) {
+    if !set_begin(w, set, key) || !overlap_entry(w, a, b) {
         return;
     }
+    let hit = own_hit(w, a);
+    hits::do_damage(w, a, b, &hit, &hits::DamageCall { hit_box: true, comp: None, clank: false, rows: None });
+}
+
+/// The projectile's own begin handler runs before the hit box handler's entry rows.
+fn overlap_entry(w: &mut World, a: ActorRef, b: ActorRef) -> bool {
     if let ActorRef::Projectile(ap) = a
         && let Some(begin) = hooks_of(w, a).and_then(|h| h.hitbox_begin_overlap)
     {
         begin(w, ap, b);
         if dead(w, a) || dead(w, b) {
-            return;
+            return false;
         }
     }
-    if !entry_rows(w, a, b) {
-        return;
-    }
-    let hit = own_hit(w, a);
-    hits::do_damage(w, a, b, &hit, &hits::DamageCall { hit_box: true, comp: None, clank: false, rows: None });
+    entry_rows(w, a, b)
 }
 
 /// `spawnedHit`: pfgDoDamage of a spawned actor's hitbox handler on another
@@ -1393,7 +1395,8 @@ fn spawned_hit_non_player(w: &mut World, a: ActorRef, other_type: Real, victim: 
 
 /// `actorBodyOverlap`: a projectile's HitBox2D / HitBox or an item's ThrowHitBox over a World.actors actor: all
 /// its bodies when its entry says so (`ActorEntry::spawned_meet_bodies`, a pawn's too), else a pawn's root capsule
-/// (WorldActorHooks::pawn_body) and its `hurt_capsules` of an object type the hit body answers; the begin of the overlap is pfgDoDamage: the entry rows (`entry_rows`),
+/// (WorldActorHooks::pawn_body) and its `hurt_capsules` of an object type the hit body answers. On begin, run the
+/// projectile's own handler, then pfgDoDamage's entry rows (`overlap_entry`),
 /// TrackActorsHitByTag, then [`damage_world_actor`] (an IsProjectile victim takes damage only from a clank or a hit with
 /// DestroyProjectiles).
 // Unverified: over a root capsule, only a hit body of object type HitBox is taken.
@@ -1437,7 +1440,7 @@ fn actor_body_overlap(w: &mut World, a: ActorRef, b: crate::actors::ActorId, set
         set_delete(w, set, bref);
         return;
     }
-    if !set_begin(w, set, bref) || !entry_rows(w, a, bref) {
+    if !set_begin(w, set, bref) || !overlap_entry(w, a, bref) {
         return;
     }
     let hit = own_hit(w, a);

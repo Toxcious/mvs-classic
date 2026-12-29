@@ -49,8 +49,8 @@
 // where it hit.
 // Deviation: the Delay(0.0) of "Spawn Attach Point Visuals" before the VelmaTargeted UI state is not kept (the state
 // is added in the tick of the attach).
-// Deviation: the aim projectile's follow-up overlap's Pawn list is the match's pawns less those waiting for their
-// respawn, in the sim's order (equal distances: the first wins, the build's overlap order was not read).
+// Deviation: the follow-up ranks only fighters. The build casts to BP_FighterCharacter after the search
+// (@2643), so a closer non-fighter Pawn can prevent homing. The order of ties is unverified.
 // Unverified: the Delays follow the convention of the other kinds (a BeginPlay Delay's link runs in the tick where
 // age = latentFrames(seconds); a Delay started in a link counts from the next frame); no game read.
 // Unverified: the begin overlap of the aim projectile's hit box with a fighter is taken as the hurtbox test of the
@@ -70,8 +70,9 @@ use crate::combat::elem::{clear_homing, set_homing};
 use crate::combat::hit::knockback::timer_ticks;
 use crate::combat::{BuffClass, BuffRef, phases};
 use crate::events::{Event, SoundKey, UiStateOp, UiStateParams};
-use crate::fighter::common::{last_ally, latent_frames, peers};
+use crate::fighter::common::{last_ally, latent_frames};
 use crate::fighter::match_side::post_vo;
+use crate::fighter::traces::{OBJ_PAWN, sphere_overlap_actors};
 use crate::fighter::{FighterId, actor_y, has_equipped};
 use crate::math::to_int32;
 use crate::math::ue::size2d;
@@ -771,15 +772,17 @@ fn follow_begin(w: &mut World, id: ProjectileId) {
     w.events.push(Event::SoundStart { fighter, ev: LOOP_SOUND, key });
 }
 
-/// @15: the nearest pawn of another team to the owner, then CheckForHomingTarget and the speeds.
+/// SphereOverlapActors around the shot (@15-67), then distance to the owner (@612-854).
 fn follow_search(w: &mut World, id: ProjectileId) {
     let f = owner(w, id);
     let (fx, fy, team) = (w.fighter(f).body.x, actor_y(w, f), w.fighter(f).team.team);
     let mut best = None;
     let mut min = fol(w, id).min_dist;
-    for &o in peers(w) {
+    let (x, y) = (pr(w, id).x, pr(w, id).y);
+    for actor in sphere_overlap_actors(w, x, y, 35_000.0, &[crate::real(OBJ_PAWN)], &[], -1.0) {
+        let ActorRef::Fighter(o) = actor else { continue };
         let b = w.fighter(o);
-        if b.team.team == team || b.life.dead > 0.0 {
+        if b.team.team == team {
             continue;
         }
         let d = size2d([b.body.x - fx, actor_y(w, o) - fy]);

@@ -22,6 +22,7 @@ use crate::State;
 use crate::actors::projectile::{
     ProjectileExt, activate_movement, class_def, class_p, max_lifetime_at, set_hitbox, update_max_lifetime, yaw_x,
 };
+use crate::actors::world_actor::{actor_cls, actor_dead, actor_place};
 use crate::actors::{ActorClass, ActorRef, Projectile, ProjectileClass, ProjectileId};
 use crate::combat::buffs::{BuffExt, BuffRef, buff, buff_mut, end_buff, inst_def_of, inst_view, spawn_buff};
 use crate::combat::elem::ElemExt;
@@ -31,10 +32,11 @@ use crate::combat::elem::{
 use crate::combat::hit::knockback::timer_ticks;
 use crate::combat::hits::{self, actor_hit_enemy, apply_projectile_hit, dealer, direct_hit};
 use crate::combat::holds::{buff_root, grapple_to_root, remove_root_grapple, set_root_mobility};
+use crate::combat::melee_actors::{fighter_actor_damage, fighter_hits_item, projectile_hit_tail};
 use crate::combat::{BuffClass, DataEnum, DataVec, HitPacket};
 use crate::events::{Event, SoundKey};
 use crate::fighter::FighterId;
-use crate::fighter::common::{actor_class_def, buff_def, lookup_owner, owner_team, warn_text};
+use crate::fighter::common::{actor_by, actor_class_def, buff_def, def_is_projectile, lookup_owner, owner_team};
 use crate::fighter::control::{attack_dodged, dodge_over};
 use crate::fighter::moves::V2;
 use crate::fighter::traces::{TraceHit, sphere_trace_multi_for_objects};
@@ -48,7 +50,6 @@ use crate::registry::signals::{ActorBuffArg, ActorBuffSignal};
 use crate::registry::{Registry, RegistryError};
 use crate::world::World;
 use crate::world::pawns::match_fighters;
-use mvs_data::value::Props;
 
 const CHAIN: &str = "C021_ElectricChain_C";
 const STARTER: &str = "C021_ElectricChain_Starter_C";
@@ -158,25 +159,8 @@ fn team_of(w: &World, a: ActorRef) -> i32 {
 fn loc_of(w: &World, a: ActorRef) -> (Real, Real) {
     match a {
         ActorRef::Fighter(f) => (w.fighter(f).body.x, actor_y(w, f)),
-        ActorRef::Projectile(p) => w.actors.projectiles.get(p).map_or((0.0, 0.0), |p| (p.x, p.y)),
-        _ => (0.0, 0.0),
+        _ => actor_place(w, a).map_or((0.0, 0.0), |(x, y, _)| (x, y)),
     }
-}
-
-/// IsProjectile: the class implements BPI_Projectiles (ParentProjectilePhysics and its children) or its
-/// Comp_Actor_Destructible says so.
-fn is_projectile_actor(w: &World, x: ProjectileId) -> bool {
-    let p = pr(w, x);
-    let d = actor_class_def(w, lookup_owner(w, me(x)), p.cls);
-    let s = w.names.str(p.cls);
-    if s == "ParentProjectilePhysics_C" {
-        return true;
-    }
-    if d.and_then(|d| d.supers.as_deref()).is_some_and(|s| format!(" {s} ").contains(" ParentProjectilePhysics_C ")) {
-        return true;
-    }
-    d.and_then(|d| obj(&d.components, "Comp_Actor_Destructible"))
-        .is_some_and(|c| c.get("IsProjectile").is_some_and(truthy))
 }
 
 /// IsActorChainable: this attack has not chained it yet (AttackID > the manager's latest for it), it is not the
@@ -189,22 +173,29 @@ fn is_chainable(w: &World, id: ProjectileId, a: ActorRef) -> bool {
     if attack_id <= latest {
         return false;
     }
-    match a {
-        ActorRef::Fighter(f) => f != o,
+    // @257, @452: BPI_Projectiles OR Comp_Actor_Destructible.IsProjectile. The safe and Jerry
+    // implement the interface without deriving from ParentProjectilePhysics.
+    let attack_type = match a {
+        ActorRef::Fighter(f) => return f != o,
         ActorRef::Projectile(x) => {
             let Some(t) = w.actors.projectiles.get(x) else { return false };
-            if matches!(t.ext, ProjectileExt::Chain(_)) {
+            if matches!(t.ext, ProjectileExt::Chain(_)) || !class_def(w, t).is_some_and(def_is_projectile) {
                 return false;
             }
-            let t_type = t.attack_type;
-            is_projectile_actor(w, x)
-                && !arr(class_p(w, pr(w, id)), "UnchainableProjectileTypes")
-                    .iter()
-                    .any(|v| v.as_f64() == Some(f64::from(crate::real(t_type))))
+            t.attack_type
         }
-        // Unverified: an item (a chain on an item is not ported: here it is false).
-        _ => false,
-    }
+        ActorRef::Item(_) | ActorRef::Actor(_) if !actor_dead(w, a) => {
+            let target = actor_by(w, a, None);
+            if !target.projectile {
+                return false;
+            }
+            target.attack_type
+        }
+        _ => return false,
+    };
+    !arr(class_p(w, pr(w, id)), "UnchainableProjectileTypes")
+        .iter()
+        .any(|v| v.as_f64() == Some(f64::from(crate::real(attack_type))))
 }
 
 /// AttemptToHitActorWithChain @5469: IsActorChainable, a DoOnce, HitActorWithChain.
@@ -360,11 +351,7 @@ fn throw_actor(w: &mut World, id: ProjectileId) {
     end_stun(w, id);
     let o = owner(w, id);
     let Some(a) = a else { return };
-    let gone = match a {
-        ActorRef::Projectile(x) => w.actors.projectiles.get(x).is_none_or(|p| p.dead),
-        _ => false,
-    };
-    if gone || team_of(w, a) == w.fighter(o).team.team {
+    if actor_dead(w, a) || team_of(w, a) == w.fighter(o).team.team {
         return;
     }
     let up = super::state::black_adam_of(w, o)
@@ -410,6 +397,7 @@ fn throw_actor(w: &mut World, id: ProjectileId) {
             let t = pr(w, id).attack_type;
             hits::hit_by(w, x, false, dir.x, dir.y, bkb, t, Some(me(id)));
         }
+        // Deviation: ThrowDamage on an item or world actor is not ported. Its stun still ends above.
         _ => {}
     }
 }
@@ -424,8 +412,8 @@ fn end_stun(w: &mut World, id: ProjectileId) {
     {
         end_buff(w, f, b);
     }
-    if let (Some(s), Some(ActorRef::Projectile(_))) = (ba, a) {
-        end_actor_buff(w, a.expect("a caught actor"), s);
+    if let (Some(s), Some(target)) = (ba, a) {
+        end_actor_buff(w, target, s);
     }
     let c = chain_mut(w, id);
     c.stun_f = None;
@@ -534,7 +522,7 @@ fn hit_by(
     _t: i32,
     by: Option<ActorRef>,
 ) {
-    if !ally && let Some(b @ (ActorRef::Projectile(_) | ActorRef::Item(_))) = by {
+    if !ally && let Some(b @ (ActorRef::Projectile(_) | ActorRef::Item(_) | ActorRef::Actor(_))) = by {
         attempt(w, id, b);
     }
 }
@@ -675,6 +663,11 @@ fn set_mobility(w: &mut World, a: ActorRef, m: u8) {
                 set_root_mobility(i, m);
             }
         }
+        ActorRef::Actor(id) => {
+            if let Some(actor) = w.actors.actors.get_mut(id) {
+                set_root_mobility(actor, m);
+            }
+        }
         _ => {}
     }
 }
@@ -694,31 +687,21 @@ fn victim_actor_begin(w: &mut World, a: ActorRef, i: u32, from: Option<FighterId
     false
 }
 
-/// The DamageTick on a spawned actor, pfgDoDamage of the Instigator's (a fighter's) handler with the actor as
-/// HitActor: nothing while the Instigator is in hitstun (@5257); the chainable actors all have a
-/// Comp_Actor_Destructible with IsProjectile, so @15084 only the actor's Comp_Pawn_DamageManager HitByAlly (the
-/// Instigator's TeamIndex, @19370) or HitByEnemy broadcast @19575: the class's own handler (`hits::hit_by`) and its
-/// buffs' (Buff_C021_SlowReflectProjectile reflects it for the Instigator). Damage 1 never reaches ApplyDamage.
-/// The broadcast's direction: Damage Per Tick's vector (0, 0) with the Instigator's facing.
-// Deviation: the timer counts world ticks from the BeginPlay and fires in the actor's buff pass, not in the world's
-// timer pass; ApplyBuffDamageMods' dealt mods of the Instigator are not read.
+/// DamageTick @1056-1225 calls the Instigator's pfgDoDamage without a hit box. IsActorChainable
+/// accepts BPI_Projectiles, but the damage gate @15084 reads only Comp_Actor_Destructible.IsProjectile.
+/// Without that flag the safe and Jerry take DamageAndLaunch @15630 even with DestroyProjectiles false.
+/// A flagged projectile gets only the HitByAlly / HitByEnemy broadcast @19122-19575.
+// Deviation: the timer runs in the actor's buff pass. The fighter's item hit route needs an owner.
 fn victim_actor_tick(w: &mut World, a: ActorRef, i: u32) -> bool {
-    let ActorRef::Projectile(pid) = a else { return false };
     let Some(ElemExt::ChainVictim { at, by }) = elem_buff(w, a, i).map(|b| b.ext) else { return false };
     if crate::real(w.flow.tick) < at {
         return false;
     }
-    let (iv, kx, ky, bkb) = {
+    let (iv, mut packet) = {
         let d = actor_inst_def(w, a, i);
-        let d = d.as_deref().map(|d| d as &Props);
-        let dpt = d.and_then(|d| obj(d, "Damage Per Tick"));
-        let v = dpt.and_then(|p| obj(p, "KnockBackDirectionVector"));
-        (
-            d.and_then(|d| num(d, "Damage Interval")),
-            v.and_then(|v| num(v, "X")).unwrap_or(0.0),
-            v.and_then(|v| num(v, "Y")).unwrap_or(0.0),
-            dpt.and_then(|p| num(p, "BaseKnockBack")).unwrap_or(0.0),
-        )
+        let Some(d) = d.as_deref() else { return false };
+        let Some(p) = obj(d, "Damage Per Tick") else { return false };
+        (num(d, "Damage Interval"), HitPacket::from_props(&w.names, p, None))
     };
     if let Some(b) = elem_buff_mut(w, a, i)
         && let ElemExt::ChainVictim { at, .. } = &mut b.ext
@@ -726,23 +709,42 @@ fn victim_actor_tick(w: &mut World, a: ActorRef, i: u32) -> bool {
         *at += timer_ticks(iv);
     }
     let Some(by) = match_fighters(w).into_iter().find(|&f| w.fighter(f).id == by) else { return false };
-    // actorDamageTick: the Instigator in hitstun or the actor dead, nothing.
-    if w.actors.projectiles.get(pid).is_none_or(|p| p.dead) || in_hitstun(w, by) {
+    if actor_dead(w, a) || in_hitstun(w, by) {
         return false;
     }
-    let cls = pr(w, pid).cls;
-    let destructible = actor_class_def(w, lookup_owner(w, a), cls)
+    packet.hit_stun_mult = Some(iv.unwrap_or(Real::NAN) / 2.0);
+    packet.knock_back_direction = packet.knock_back_direction_vector;
+    packet.on_hit_sound = packet.on_hit_audio;
+    let p = crate::combat::buffs::apply_dealt_damage_mods(w, by, a, &packet, false);
+    if actor_dead(w, a) {
+        return false;
+    }
+    let dx = p.knock_back_direction.and_then(|v| v.x).unwrap_or(0.0) * facing(w, by);
+    let dy = p.knock_back_direction.and_then(|v| v.y).unwrap_or(0.0);
+    if let ActorRef::Item(it) = a {
+        if crate::actors::item::is_owned(w, it) {
+            let (x, y) = loc_of(w, a);
+            fighter_hits_item(w, by, it, &p, -dx, dy, 0.0, false, V2 { x, y });
+        }
+        return false;
+    }
+    let Some(cls) = actor_cls(w, a) else { return false };
+    let is_projectile = actor_class_def(w, lookup_owner(w, a), cls)
         .and_then(|d| obj(&d.components, "Comp_Actor_Destructible"))
         .is_some_and(|c| c.get("IsProjectile").is_some_and(truthy));
-    if !destructible {
-        let msg = format!(
-            "C021_Buff_ElectricChainVictim_C: DamageTick on {} (no IsProjectile: DamageAndLaunch @15630) is not ported",
-            w.names.str(cls)
-        );
-        warn_text(w, &msg);
+    if !is_projectile {
+        match a {
+            ActorRef::Projectile(id) => projectile_hit_tail(w, by, id, &p, dx, dy, false, 0.0, true),
+            ActorRef::Actor(id) => {
+                let (x, y) = loc_of(w, a);
+                fighter_actor_damage(w, by, id, &p, V2 { x, y }, false, 0.0);
+            }
+            _ => {}
+        }
         return false;
     }
-    let (dx, dy) = (kx * facing(w, by), ky);
+    let ActorRef::Projectile(pid) = a else { return false };
+    let bkb = p.base_knock_back.unwrap_or(0.0);
     let ally = w.fighter(by).team.team == owner_team(w, a);
     hits::hit_by(w, pid, ally, dx, dy, bkb, -1, None);
     if !ally && w.actors.projectiles.get(pid).is_some_and(|p| !p.dead && p.elem.is_some()) {

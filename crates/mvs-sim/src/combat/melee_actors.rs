@@ -293,7 +293,14 @@ pub fn melee_spawn_begins(w: &mut World, pr: ProjectileId) {
         if sh::dead(w, ActorRef::Projectile(pr)) {
             break;
         }
-        if phases::alive(w, att) && !w.fighter(att).montages.active_hits.is_empty() {
+        if !phases::alive(w, att) {
+            continue;
+        }
+        // A pawn's always-on components can overlap the new projectile without an active Hitframe.
+        if let Some(overlap) = w.fighter(att).hooks.char.projectile_spawn_overlap {
+            overlap(w, att, pr);
+        }
+        if !w.fighter(att).montages.active_hits.is_empty() {
             let old = at.filter(|&(i, m)| j > i || (j == i && !m.moved)).map(|(_, m)| m);
             let mut pose: Pose = old.map(|_| {
                 let mut v = anim::take_pose(w);
@@ -413,7 +420,7 @@ pub fn fighter_hits_actor(
 ) {
     let bref = ActorRef::Actor(b);
     let x = w.actors.actors.get(b).expect("a live actor");
-    let (cls, b_owner) = (x.cls, x.owner);
+    let b_owner = x.owner;
     // NotifyAllyOfHit, at the end of the call in the build: a team mate's actor takes no damage (CanBeHitBy), so
     // nothing of the steps below comes between.
     hits::fighter_ally_actor_hit(w, att, bref, Some(b_owner), q);
@@ -423,6 +430,22 @@ pub fn fighter_hits_actor(
     if !q.destroy_projectiles.unwrap_or(false) {
         return; // @19122: HitByAlly / HitByEnemy alone, which SpawnedActorParent ignores
     }
+    fighter_actor_damage(w, att, b, q, at, hit_box, charged_time);
+}
+
+/// DamageAndLaunch @15630. A target without Comp_Actor_Destructible.IsProjectile reaches this
+/// directly at @15084, including a chain victim with BPI_Projectiles but no projectile flag.
+pub(crate) fn fighter_actor_damage(
+    w: &mut World,
+    att: FighterId,
+    b: ActorId,
+    q: &HitPacket,
+    at: V2,
+    hit_box: bool,
+    charged_time: Real,
+) {
+    let bref = ActorRef::Actor(b);
+    let cls = w.actors.actors.get(b).expect("a live actor").cls;
     let dmg = q.damage.unwrap_or(0.0) * w.fighter(att).charge.charge_dmg_mult;
     let t = team(w, att);
     if !sh::actor_damage_and_launch(w, b, t, q, dmg, ActorRef::Fighter(att), Some(att), at, true) {
@@ -488,6 +511,24 @@ fn hits_projectile(
         return;
     }
     let destroy = p.destroy_projectiles.unwrap_or(false);
+    projectile_hit_tail(w, att, pr, p, dx, dy, hit_box, charged_time, destroy);
+}
+
+/// After the projectile gate: `destroy` selects DamageAndLaunch (@15630), also reached directly
+/// when the target's IsProjectile is false, regardless of the packet's DestroyProjectiles.
+#[allow(clippy::too_many_arguments, reason = "the call's inputs and the branch taken at @15084")]
+pub(crate) fn projectile_hit_tail(
+    w: &mut World,
+    att: FighterId,
+    pr: ProjectileId,
+    p: &HitPacket,
+    dx: Real,
+    dy: Real,
+    hit_box: bool,
+    charged_time: Real,
+    destroy: bool,
+) {
+    let prr = ActorRef::Projectile(pr);
     // DamageAndLaunch @51: CanTakeDamage false ends the call (no HitBy either), only on a hit that reaches it.
     if destroy && sh::cannot_take_damage(w, prr) {
         return;
