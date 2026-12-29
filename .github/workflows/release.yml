@@ -12,8 +12,8 @@
 #      On that clean tree make self-check.json for that code (tools/self-check.ps1, which refuses uncommitted code),
 #      commit it on its own and push everything together. build.yml and test.yml run on the last commit.
 #   2. When both have passed, tag that commit v0.2.0 and push the tag: git tag v0.2.0 && git push origin v0.2.0
-#      This workflow waits for the build if it is still running. A tag that already has a release (a draft
-#      included) is refused before anything else: delete that release, and the tag, first.
+#      This workflow waits for the build if it is still running. A tag with a release, including a draft,
+#      is refused. Keep version tags immutable. A corrected build needs a new version.
 #      A suffix (v0.2.0-test1) makes a prerelease, a test tag: mvs-version's version must then be 0.2.0-test1 too,
 #      exactly, and the zips are named by it.
 #   3. When this has run, the release is a draft on the repo's Releases page. Check it, then publish it there (Edit,

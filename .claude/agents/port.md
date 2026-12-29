@@ -18,10 +18,9 @@ traps save a search.
   a player reads comes from their own `Game.locres`; the words of the port's own features go in the UI crate's
   word modules.
 - Follow `docs/code-style.md`. Comments say what the code does and why, not how the change came about.
-- Before you are done: `cargo dev check -p <crate>` for each crate touched, `cargo dev test -p <crate>`, and for a
-  change to the sim `cargo dev trace`. A change not meant to change behaviour leaves every match `same`; one that
-  is meant to names the matches that moved and why. With no baseline recorded, say so: do not call the sim change
-  checked.
+- Follow the checks in `AGENTS.md` under "Code and commits". Show a focused result first.
+  For a sim change compare the recordings with `cargo dev trace`. Name the matches that moved
+  and explain any intended differences. Say if recordings are missing or no match was checked.
 - Do not commit unless the brief says so. A commit is one change: `type(scope): subject`, no full stop.
 
 Report, as your last message: what you changed (files), what each check printed, what you did not test, and

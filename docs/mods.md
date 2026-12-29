@@ -74,7 +74,8 @@ With any custom fighters enabled, even a match between original fighters gives n
 replay, KO Cam or Play of the Match. Both highlights need the match recording. KO Zoom works separately.
 
 With the original roster, the game records Versus, Local Play, Custom Games and online matches, including
-matches you watch. Custom stage layouts, the Lab, tutorials, Arcade, Waves and Gauntlet are excluded.
+matches you watch. Built-in custom maps support replays. Layouts supplied through `--stage-layout`,
+the Lab, tutorials, Arcade, Waves and Gauntlet are excluded.
 
 ## Cosmetic mods
 

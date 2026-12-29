@@ -32,13 +32,10 @@ branch also makes a Linux test build (no EOS files, not a release): when its tes
 "test" run on the repo's Actions tab and download `mvs-classic-linux` under "Artifacts".
 
 ## Make a release
-A release is packed on GitHub from the programs GitHub already built for the commit you tag; nothing is built again
-for it. On every push to every branch, [`build.yml`](../.github/workflows/build.yml) builds the programs and
-[`test.yml`](../.github/workflows/test.yml) runs the format check, Clippy and the tests.
-[`release.yml`](../.github/workflows/release.yml) packs the release when a version tag is pushed. It waits for the
-commit's build, not for its tests: you wait for both before you tag. The release's version is the version of the
-small crate `mvs-version`, and every other crate stays at `0.0.0`, so setting it compiles again only what reads it
-(the game and launcher, and the relay's program). The workflows' header comments say what each step does and why.
+Each branch push starts [`build.yml`](../.github/workflows/build.yml) for the programs and
+[`test.yml`](../.github/workflows/test.yml) for formatting, Clippy and tests. A version tag starts
+[`release.yml`](../.github/workflows/release.yml), which reuses that commit's build. It waits only for
+the build, so check both runs before tagging. Only `mvs-version` carries the release version.
 
 1. Commit the release's code. Then set the version in `crates/mvs-version/Cargo.toml` (`0.2.0` say) and commit it
    with `Cargo.lock` and nothing else (`cargo check -p mvs-version` writes the lock).
@@ -47,19 +44,16 @@ small crate `mvs-version`, and every other crate stays at `0.0.0`, so setting it
    - on Linux, `pwsh -NoProfile -File tools/self-check.ps1 -Version 0.2.0`, with PowerShell (`pwsh`) installed and
      `tools/linux-build.sh deps` run first.
 
-   The script refuses to run while the code has uncommitted changes, because the release checks that the code has
-   not changed since the commit that holds `self-check.json`, and not in that commit either: commit the code first,
-   then `self-check.json` on its own. Push the code and both commits together.
-3. Once both `test.yml` and `build.yml` have passed on the last commit, tag it and push the tag:
-   `git tag v0.2.0`, then `git push origin v0.2.0`. `release.yml` also waits for the commit's build if it is still
-   running, but a version tag cannot be moved or deleted on this repo, so a tag on a commit whose build then fails
-   costs its version number. A suffix (`v0.2.0-test1`) makes a prerelease: a test tag. For one,
-   `mvs-version`'s version must be `0.2.0-test1` exactly (step 1 and `self-check.json` are made for it), and the zips
-   are named by it. The updater never offers it.
-   A tag that already has a release, a draft included, is refused before anything runs: delete that release (and
-   the tag, if it is to move) first.
-4. When `release.yml` has run, the release is a draft on the repo's Releases page: three zips (the Windows game, the
-   Linux game, the relay for both), a `.sha256` beside each and `SHA256SUMS`. Check it, then publish it there
+   Commit `self-check.json` on its own. The packer refuses code changes in that commit or later.
+   If the code changes, commit the change and generate a fresh reference.
+3. Push the commits together. Once both workflows pass on the final commit, tag that exact commit
+   with `git tag v0.2.0 <commit>` and push the tag with `git push origin v0.2.0`. Version tags are permanent.
+   For a prerelease such as `v0.2.0-test1`, use `0.2.0-test1` throughout steps 1 and 2.
+4. The release workflow creates a draft on the Releases page. An existing release for that tag, including
+   a draft, blocks another run. Check the existing draft before continuing. Fix a published release
+   with a new version.
+5. Verify the three zips (Windows game, Linux game and relay), their `.sha256` files, `SHA256SUMS`,
+   attestations and release notes. Publish the checked draft on the Releases page
    (Edit, then "Publish release") or with `gh release edit v0.2.0 --draft=false`. The launcher's patch notes show
    the release's text with a picture its version chooses; a line `<!-- picture: festiversus -->` in the text picks
    one by name instead (the names are `NAMED` in `mvs-ui` `launcher/notes.rs`; GitHub's page does not show the line).

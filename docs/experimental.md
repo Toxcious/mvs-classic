@@ -265,8 +265,8 @@ every game of its set); the code is
   to the hitter. It stays inside the game camera's own frame, with a small turn toward the flight; up to the burst
   it goes past that frame where the game camera lags a fighter launched hard, so the victim stays in view.
 - The re-run has no HUD (a KO CAM tag and a skip hint instead) and no sound; the music goes on.
-- Only a match won by a ring-out shows one: not a time up, a leave or a forfeit; not a replay played back, not
-  Local Play.
+- KO Cam can show a winning ring-out in Local Play too. Timeouts, leaving, forfeits and replay playback
+  do not trigger it. Matches with custom fighters enabled have no recording for KO Cam.
 - Online each game keeps its own copy of the confirmed line (the same on every game, a spectator's too), handed by
   its session (`Session::on_kept`, `on_confirmed_events`), never the predicted line it shows. At Travel the game
   sends its result and leaves the match before its highlights (the KO cam, the play of the match), so nobody waits
@@ -302,8 +302,9 @@ A Versus lobby of 2, 3 or 4 teams (`LobbyOptions::teams`, `TEAM_COUNTS`; the lob
 number that many). The code is `mvs-protocol` `lobby_rules.rs` (`set_team_count`, `match_setup`) and `mvs-ui`
 `menu/widgets/custom_game.rs` (`add_team_columns`: the third and fourth columns, made like the second's).
 
-- Up to 4 players a team and 8 in all, any split; every team needs one player to start. A joiner goes to the
-  smallest team; a row's switch moves it to the next team with room (the last's to the first). At four teams the
+- Two teams allow four players each. Three or four teams allow two each. Every team needs one player
+  to start. A joiner goes to the smallest team. A row's switch moves it to the next team with room,
+  wrapping from the last to the first. At four teams the
   rows' portraits are narrower, so the names stay readable.
 - Fewer teams: each member of a removed team goes to the smallest team with room, else a human to the spectators,
   else a bot is dropped. More teams: the new ones start empty.

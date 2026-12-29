@@ -8,15 +8,14 @@ beta, the renderer on Direct3D 11, the UI, audio and the online code. `crates/RE
 These rules hold for anyone changing the code, by hand or with an agent.
 
 ## Finding your way
-- One command runs the developer's jobs, with the arguments each needs: `cargo dev` lists them. `cargo dev doctor`
-  says what the machine has and what to run next; `cargo dev check -p <crate>` is the format check and Clippy as CI
-  runs them; `cargo dev test -p <crate>` runs the tests and says how many passed without checking anything, for
-  lack of the dev store or a recording; `cargo dev trace` compares the sim with your recorded baseline.
+- `cargo dev` lists the developer commands. `cargo dev doctor` checks the machine and suggests a next step.
+  `cargo dev check` checks formatting and runs Clippy. `cargo dev test` reports tests and known missing
+  inputs. `cargo dev trace` compares the sim with your recorded baseline.
 - Every crate has a README with a map of its files, the path a change takes through them ("To add a ...") and its
   traps. Read the one of the crate you change before you search its code.
 - Every program answers `--help`.
-- What is already decoded of the engine and of the game's native code is in `docs/engine-facts/`, one file a
-  section: look a rule up there before you derive it again, and add a row for a new one.
+- Look up existing engine and native rules in the engine facts under `docs/` before deriving them again.
+  Record new findings there.
 - The beta's own behaviour is read from your copy of it: `tools/analysis/README.md` is how a package becomes
   readable pseudo-code.
 - For a coding agent that takes agent definitions (`.claude/agents/`): `decode` reads the build, `port` makes one
@@ -70,9 +69,13 @@ These rules hold for anyone changing the code, by hand or with an agent.
 ## Code and commits
 - Code, comments and file names follow `docs/code-style.md`. Keep each file's line endings (`.gitattributes`); a new
   file is LF.
-- The checks fit the change. While you work: the one test or picture that shows it. Before a change is done:
-  `cargo dev check -p <crate>` for each crate it touches (the whole workspace when it changes something other crates
-  use) and the tests that cover it: by name for a small change, the crates' whole suites for a larger one.
+- Start with one reproduction, test or preview. Add a test only for a failure existing checks miss.
+  Extend the nearest case when possible. A purely decorative change can be checked by eye.
+- Before finishing code, run `cargo dev check -p <crate>` with all affected crates in one command
+  (repeat `-p`). Use the whole workspace for changes to shared interfaces. Run the tests that cover
+  a small edit by name and the affected suites for a larger one. `--tests` on `dev check` already runs
+  those suites. Reuse passes on unchanged code and inputs. Confirm the selected cases ran and report
+  missing fixtures, empty selections and anything left untested.
 - One build profile, `trace`: `--release` compiles everything a second time and is for timings and what ships.
 - A commit is one change, its message `type(scope): subject` (`feat`, `fix`, `perf`, `refactor`, `test`, `docs`,
   `build`, `ci`, `style`, `chore`, `revert`; the scope a crate without its `mvs-` prefix), with no full stop, and
