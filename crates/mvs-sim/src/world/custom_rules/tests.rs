@@ -139,6 +139,37 @@ fn uncontested_time_survives_rewind_and_ring_outs_never_win_a_mode() {
 }
 
 #[test]
+fn hazards_use_playable_landings_on_a_stage_without_a_main_floor() {
+    let Some(mut w) = world("trainingroomsmall") else { return };
+    Arc::make_mut(&mut w.data).stage.name = "Custom_stage_islands".into();
+    w.stage.blast = crate::world::BlastBounds { left: -1500.0, right: 1500.0, bottom: -1000.0, top: 1500.0 };
+    w.stage.ko_box0.z = [w.stage.blast.bottom, w.stage.blast.top];
+    w.stage.ground.top = f64::from(w.stage.blast.bottom) - mvs_stage::PARK_DEPTH + mvs_stage::PARK_HALF;
+    let platform = |left, right, top| crate::fighter::StagePlatform { left, right, top, ..Default::default() };
+    w.stage.stage_platforms =
+        vec![platform(-700.0, -300.0, 100.0), platform(100.0, 300.0, 100.0), platform(400.0, 600.0, 350.0)];
+    w.activate_rules(ActiveRules::new(vec![shower(false)]).unwrap()).unwrap();
+    flow::start_match(&mut w);
+    for id in w.players.clone() {
+        let body = &mut w.fighter_mut(id).body;
+        body.x = 500.0;
+        body.y = 450.0;
+    }
+    for _ in 0..60 {
+        step(&mut w);
+    }
+    let marker = w.custom_rules.markers().next().unwrap();
+    assert_eq!((marker.x, marker.floor), (500.0, 350.0));
+
+    Arc::make_mut(&mut w.setup).mutators = vec!["Chaos_Magnet".into(), "Chaos_Flood".into(), "Chaos_LavaFloor".into()];
+    w.flow.tick = w.flow.match_start_tick + own_rules::LAVA_RISE_TICKS;
+    let hole = own_rules::hole_at(&w, 0.0).unwrap();
+    assert_eq!((hole.x, hole.y), (-200.0, 100.0 + own_rules::HOLE_HEIGHT));
+    assert_eq!(own_rules::lava_level(&w), Some(100.0 + own_rules::LAVA_OVER));
+    assert_eq!(own_rules::water_at(&w, 0.0).unwrap().level, 100.0 + own_rules::WATER_OVER);
+}
+
+#[test]
 fn warning_and_fall_restore_on_two_stages() {
     for stage in ["trainingroomsmall", "m011"] {
         let Some(mut w) = world(stage) else { return };

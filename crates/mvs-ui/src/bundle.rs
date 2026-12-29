@@ -904,6 +904,22 @@ pub fn selectable_layouts() -> Vec<mvs_stage::Layout> {
         .collect()
 }
 
+/// Hand-placed collision can compose without touching the imported scenery. Reject
+/// bad placements before a room or queue can agree to play on the map.
+fn check_player_layout(
+    store: &mvs_store::Store,
+    original: &mvs_store::Store,
+    p: &mvs_stage::package::Package,
+) -> std::result::Result<(), String> {
+    use mvs_render::scenery::layout;
+    let l = &p.layout;
+    crate::menu::weather::check_layout(l)?;
+    if !l.pieces.is_empty() || !l.hide.is_empty() || !l.blocks.is_empty() {
+        layout::check_layout(original, l).map_err(|e| e.to_string())?;
+    }
+    layout::check_scene(store, p).map_err(|e| e.to_string())
+}
+
 /// Check the first four starts too. A missing fourth start can break an uneven team
 /// even if both players of a duel can spawn.
 pub fn small_starts(stage: &mvs_data::StageData) -> bool {
@@ -940,8 +956,7 @@ impl Bundle {
                 let package = mvs_stage::package::lookup(&layout.key).filter(|p| !p.included());
                 let player = package.is_some();
                 if let Some(p) = package
-                    && let Err(e) = crate::menu::weather::check_layout(layout)
-                        .and_then(|_| mvs_render::scenery::layout::check_scene(store, p).map_err(|e| e.to_string()))
+                    && let Err(e) = check_player_layout(store, &original, p)
                 {
                     eprintln!("menu: skipping stage {}: {e}", layout.key);
                     continue;
@@ -1303,6 +1318,34 @@ impl Bundle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hand_placed_ground_still_needs_valid_scenery() {
+        let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
+            eprintln!("skip: no dev store");
+            return;
+        };
+        let mut p = mvs_stage::package::included().clone();
+        p.layout.hide.clear();
+        p.layout.pieces.clear();
+        p.scene = None;
+        let original = store.base();
+        let check = |p: &mvs_stage::package::Package| check_player_layout(&store, &original, p);
+        check(&p).unwrap();
+        p.layout.pieces.push(
+            serde_json::from_value(serde_json::json!({
+                "instance":"MissingDecoration", "loc":[0,0,0], "light":"baked"
+            }))
+            .unwrap(),
+        );
+        assert!(check(&p).unwrap_err().contains("MissingDecoration"));
+        p.layout.pieces[0] = serde_json::from_value(serde_json::json!({
+            "mesh":{"path":"/Missing/Decoration","materials":["/Missing/Leaf"]},
+            "name":"Decoration", "loc":[0,0,0], "light":"movable"
+        }))
+        .unwrap();
+        assert!(check(&p).unwrap_err().contains("/Missing/Decoration"));
+    }
 
     /// A bundle and a skin as the importer writes them: the fields the shop's cells read come back typed, and a
     /// member the importer leaves out takes its default.

@@ -3,6 +3,58 @@
 use super::*;
 
 #[test]
+fn starts_need_support_inside_the_blast_box_even_with_hazards_off() {
+    let Ok(store) = Store::open(mvs_store::dev_store_dir()) else {
+        eprintln!("skip: no dev store");
+        return;
+    };
+    let store = store.base();
+    let temp = Scratch::new().unwrap();
+    let folder = temp.0.join("landing");
+    package::landing(&folder, "trial_floor", "Landing").unwrap();
+    let mut p = read(&folder).unwrap();
+    let mut stage = validate(&store, &p, &[]).unwrap().stage;
+    let fits = |st: &mvs_data::StageData| {
+        mvs_sim::world::starts::big_match_starts_ok(st, mvs_sim::setup::TeamStyle::FreeForAll)
+    };
+    assert!(fits(&stage));
+    for markers in [&mut stage.spawns, &mut stage.respawns] {
+        markers.truncate(4);
+        for (marker, y) in markers.iter_mut().zip([75., -75., 225., -225.]) {
+            marker.loc[1] = y;
+        }
+    }
+    assert!(fits(&stage), "room to place the extra starts on the deck");
+    stage.blast_boxes[mvs_stage::BLAST_BOX].y = vec![-290., 290.];
+    assert!(mvs_ui::bundle::small_starts(&stage));
+    assert!(!fits(&stage), "extra starts would be outside the blast box");
+
+    let check = |p: &Package| validate(&store, p, &[]).map(|_| ());
+    p.layout.floor.center.as_mut().unwrap()[2] -= 10_000.;
+    assert!(check(&p).is_err());
+    p.layout.solids.push(
+        serde_json::from_value(json!({
+            "id":0,"kind":"box","name":"deck","center":[0,0,-20],"halfExtent":[160,2528,20],
+            "flags":2043,"profile":"Floor"
+        }))
+        .unwrap(),
+    );
+    check(&p).unwrap();
+    p.layout.solids[0].center[0] = 300.;
+    assert!(check(&p).is_err(), "deck misses the fight plane");
+    p.layout.solids[0].center[0] = 0.;
+    p.layout.solids[0].flags |= mvs_sim::consts::SOLID_ONE_WAY;
+    assert!(check(&p).is_err(), "one-way solids do not block fighters");
+    p.layout.solids[0].flags &= !mvs_sim::consts::SOLID_ONE_WAY;
+    for (disabled, hazard) in [(true, false), (false, true), (false, false)] {
+        let deck =
+            mvs_stage::logic::Object { name: "deck".into(), solid: Some(0), disabled, hazard, ..Default::default() };
+        p.logic = Some(mvs_stage::logic::Logic { objects: vec![deck], ..Default::default() });
+        assert_eq!(check(&p).is_ok(), !disabled && !hazard);
+    }
+}
+
+#[test]
 fn creator_archives_round_trip_without_private_work_files() {
     let temp = Scratch::new().unwrap();
     for example in ["landing", "blank", "switchyard", "moonbridge"] {
@@ -64,7 +116,7 @@ fn switchyard_trial_replays_from_the_countdown() {
     for (n, case) in cases.iter().enumerate() {
         assert_eq!(case["hazards"], n == 1);
         assert_eq!(case["ticks"], 600);
-        assert!(case["replayed_steps"].as_u64().unwrap() > 600);
+        assert_eq!(case["replayed_steps"], mvs_sim::setup::MATCH_START_TICKS - 1 + 600);
         assert_eq!(case["checks"], 5);
     }
 }

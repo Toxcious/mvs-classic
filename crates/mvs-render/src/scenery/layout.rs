@@ -332,6 +332,17 @@ pub fn mesh_bounds(store: &mvs_store::Store, path: &str) -> Result<MeshBounds> {
 
 /// Check the same local scenery and material references a stage load uses, without a device.
 pub fn check_layout(store: &mvs_store::Store, layout: &Layout) -> Result<()> {
+    // A named mesh can be decorative, so no collision box ever asks for its bounds.
+    // Use the pack index here without loading the mesh's geometry.
+    let mut meshes = layout.pieces.iter().filter_map(|p| p.mesh.as_ref()).peekable();
+    if meshes.peek().is_some() {
+        let pack = store.kind("mesh")?;
+        for m in meshes {
+            if !pack.has(&m.path) {
+                return Err(bad(&m.path, "no such mesh in the local import"));
+            }
+        }
+    }
     let mut scene = if layout.blank { Scenery::default() } else { read_scenery(store, &layout.base)? };
     apply_from_store(&mut scene, layout, store)
 }

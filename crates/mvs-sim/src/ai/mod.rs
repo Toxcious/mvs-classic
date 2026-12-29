@@ -22,7 +22,7 @@ mod runner;
 mod runner_tests;
 pub mod sea;
 pub mod services;
-mod support;
+pub(crate) mod support;
 pub mod sweep;
 #[cfg(test)]
 mod task_tests;

@@ -1,4 +1,4 @@
-//! Recovery targets for player stages. Both bot levels use the surfaces
+//! Landings for bots and player stage hazards. Both use the surfaces
 //! inside the current blast box, in stable stage order.
 use super::util::Waypoint;
 use crate::{
@@ -89,7 +89,7 @@ fn surfaces(w: &World, mut visit: impl FnMut(Surface)) {
 
 /// Prefer a place directly below the fighter. Otherwise aim for the nearest
 /// edge, measuring both the horizontal gap and the height still to climb.
-pub(super) fn nearest(w: &World, id: FighterId) -> Ground {
+pub(crate) fn nearest(w: &World, id: FighterId) -> Ground {
     if !external(w) {
         return w.stage.ground;
     }
@@ -121,9 +121,13 @@ pub(super) fn nearest(w: &World, id: FighterId) -> Ground {
     Ground { left: x, right: x, top: y, bottom: y }
 }
 
+pub(crate) fn for_each_top(w: &World, mut visit: impl FnMut(Real, Real, Real)) {
+    surfaces(w, |s| visit(s.l, s.r, s.height(s.centre())));
+}
+
 pub(super) fn tops(w: &World) -> Vec<(Real, Real, Real)> {
     let mut tops = vec![];
-    surfaces(w, |s| tops.push((s.l, s.r, s.height(s.centre()))));
+    for_each_top(w, |l, r, y| tops.push((l, r, y)));
     tops
 }
 

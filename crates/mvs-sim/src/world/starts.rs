@@ -1,7 +1,7 @@
 //! The players' start points: ParentGameMode.GetPlayerStart's PlayerStart by tag and team-sorted index, and the port's
 //! own starts past the stage's four for the big matches (more than four players).
 
-use crate::consts::{BF_CAPSULE_RADIUS, SOLID_FLOOR};
+use crate::consts::{BF_CAPSULE_RADIUS, SOLID_FLOOR, SOLID_ONE_WAY};
 use crate::fighter::FighterId;
 use crate::registry::props::{num_or, obj};
 use crate::setup::{self as S, MatchSetup, TeamStyle};
@@ -209,6 +209,14 @@ fn extra_start(st: &StageData, kind: StartKind, tag: &str, n: usize, taken: &[Sp
 /// a start hanging past a floor's end over nothing fails. The two sides may stand on different boxes.
 // Deviation: the port's own test for its big matches' starts; Trophy's Edge's unused Player7 / 8 stand past its floor.
 pub fn grounded(st: &StageData, p: SpawnPoint) -> bool {
+    // The package checks authored markers. Extra starts can extend beyond
+    // them on a floor wider than the blast box.
+    if st.name.starts_with(mvs_stage::CUSTOM_PREFIX)
+        && let Some(b) = st.blast_boxes.get(mvs_stage::BLAST_BOX)
+        && (!(b.y[0]..b.y[1]).contains(&-f64::from(p.x)) || !(b.z[0]..b.z[1]).contains(&f64::from(p.y)))
+    {
+        return false;
+    }
     let r = f64::from(BF_CAPSULE_RADIUS);
     // A start's height is narrowed to f32: a floor top up to 1 above it still counts as under it.
     let (x, y) = (f64::from(p.x), f64::from(p.y) + 1.0);
@@ -217,22 +225,47 @@ pub fn grounded(st: &StageData, p: SpawnPoint) -> bool {
 
 /// The trace down from (x, y): the highest top at or below `y` of the stage's walking boxes whose span holds `x`.
 fn floor_top(st: &StageData, x: f64, y: f64) -> Option<f64> {
+    let bottom = st.blast_boxes.get(mvs_stage::BLAST_BOX).map_or(f64::NEG_INFINITY, |b| b.z[0]);
+    // A map must work with hazards both on and off. StageLogic::new removes
+    // initially disabled solids and optional hazards before the fighters spawn.
+    let logic = mvs_stage::package::for_stage(st).and_then(|p| p.logic.as_ref());
+    let absent = |i: usize| {
+        logic.is_some_and(|l| {
+            l.objects.iter().any(|o| (o.disabled || o.hazard) && o.solid.is_some_and(|k| k as usize == i))
+        })
+    };
     let mut best: Option<f64> = None;
-    let mut meet = |left: f64, right: f64, top: f64| {
-        if x >= left && x <= right && top <= y && best.is_none_or(|b| top > b) {
+    let mut meet = |left: f64, right: f64, top: f64, solid: Option<usize>| {
+        if x >= left
+            && x <= right
+            && top >= bottom
+            && top <= y
+            && best.is_none_or(|b| top > b)
+            && !solid.is_some_and(absent)
+        {
             best = Some(top);
         }
     };
     let f = &st.floor;
-    meet(-(f.center[1] + f.half_extent[1]), -(f.center[1] - f.half_extent[1]), f.top);
+    meet(-(f.center[1] + f.half_extent[1]), -(f.center[1] - f.half_extent[1]), f.top, None);
     for p in st.platforms.iter().flatten() {
-        meet(-p.y[1], -p.y[0], p.top);
+        meet(-p.y[1], -p.y[0], p.top, None);
     }
-    for s in st.solids.iter().flatten() {
-        if s.kind != SolidKind::Box || s.flags & SOLID_FLOOR == 0 || s.enabled == Some(false) {
+    for (i, s) in st.solids.iter().flatten().enumerate() {
+        // Match stage::solid_boxes and the box section through the fight plane.
+        if s.kind != SolidKind::Box
+            || s.flags & (SOLID_FLOOR | SOLID_ONE_WAY) != SOLID_FLOOR
+            || crate::math::narrow(s.center[0]).abs() > crate::math::narrow(s.half_extent[0])
+            || s.enabled == Some(false)
+        {
             continue;
         }
-        meet(-(s.center[1] + s.half_extent[1]), -(s.center[1] - s.half_extent[1]), s.center[2] + s.half_extent[2]);
+        meet(
+            -(s.center[1] + s.half_extent[1]),
+            -(s.center[1] - s.half_extent[1]),
+            s.center[2] + s.half_extent[2],
+            Some(i),
+        );
     }
     best
 }

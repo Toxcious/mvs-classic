@@ -219,6 +219,11 @@ fn validate(store: &Store, p: &Package, fighters: &[&str]) -> Result<mvs_data::G
     let mut data = mvs_data::GameData::load(store, fighters, &p.layout.base)?;
     let bounds = scenery::PieceBounds::read(store, &p.layout)?;
     mvs_stage::apply(&mut data, &p.layout, &|piece| bounds.get(&p.layout, piece))?;
+    // Check and pack run before the game has an active stage library. Give the
+    // start checks the same initial collision switches as a prepared match.
+    if p.logic.is_some() {
+        data.stage.replay_package = Some(std::sync::Arc::new(p.clone()));
+    }
     if !mvs_ui::bundle::small_starts(&data.stage) {
         return Err("give each team style separate, grounded starts and respawns for two to four players".into());
     }

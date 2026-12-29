@@ -31,7 +31,7 @@ pub(super) fn create(folder: &Path, id: &str, name: &str, example: &str) -> Resu
             {"phase":3,"signal":2,"object":"span","active":false},
             {"signal":3,"object":"span","active":true},
             {"hazards":false,"tick":400,"object":"sweep","active":false},
-            {"hazards":true,"signal":4,"object":"sweep","active":true}
+            {"hazards":true,"tick":360,"signal":4,"object":"sweep","active":true}
         ]);
     }
     fs::write(folder.join("trial.json"), serde_json::to_vec_pretty(&test)?)?;

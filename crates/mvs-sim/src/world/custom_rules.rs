@@ -434,8 +434,12 @@ pub(super) fn tick(w: &mut World, event_start: usize) {
                 {
                     let pick =
                         usize::try_from((elapsed / *interval).wrapping_add(w.custom_rules.seed)).expect("u32 fits");
-                    let x = w.fighter(w.players[pick % w.players.len()]).body.x;
-                    let y = math::narrow(w.stage.ground.top);
+                    let player = w.players[pick % w.players.len()];
+                    let x = w.fighter(player).body.x;
+                    // Keep the landing height at the time of the warning even if the platform moves.
+                    let ground =
+                        if own_rules::parked(w) { crate::ai::support::nearest(w, player) } else { w.stage.ground };
+                    let y = math::narrow(ground.top);
                     let index = pick % effects.len();
                     w.custom_rules.rounds[i].state.falls.push(Fall { x, y, index, age: 0, struck: 0 });
                 }

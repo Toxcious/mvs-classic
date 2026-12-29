@@ -204,6 +204,8 @@ fn play(
     let mut events = Vec::new();
     let mut event_count = 0;
     let mut phase = 0;
+    // The final intro step starts the match before applying inputs and advancing stage logic.
+    let countdown = if world.setup.flow { mvs_sim::setup::MATCH_START_TICKS - 1 } else { 0 };
     let mut tick = 0;
     let mut steps = 0_u32;
     let mut pending: Vec<_> =
@@ -227,18 +229,19 @@ fn play(
             // events queued on its fighters which the first step appends to world.events.
             queued.extend(world.fighters.iter().map(|(id, f)| (id, f.events.clone(), f.controls.ui_state_ops.clone())));
         }
-        if tick > 0 || world.flow.match_started {
-            tick += 1;
+        steps += 1;
+        tick = steps.saturating_sub(countdown);
+        if tick > 0 {
             for (i, h) in held.iter_mut().enumerate() {
                 if let Some(new) = inputs.get(&(tick, i + 1)) {
                     *h = *new;
                 }
             }
-        } else if steps >= 1800 {
+        }
+        let hash = step(&mut world, &mut bots, &held);
+        if tick == 1 && world.setup.flow && !world.flow.match_started {
             return Err("the match never started".into());
         }
-        steps += 1;
-        let hash = step(&mut world, &mut bots, &held);
         frames.push((
             steps,
             held.clone(),
@@ -373,7 +376,7 @@ pub(super) fn teams(stage: &mvs_data::StageData) -> Vec<String> {
 #[test]
 fn trial_rewinds_summoned_controllers_with_their_owners() {
     let Ok(store) = Store::open(mvs_store::dev_store_dir()) else {
-        eprintln!("note: no dev store, skipped summoned controller trial");
+        eprintln!("skip: no dev store for summoned controller trial");
         return;
     };
     let temp = super::Scratch::new().unwrap();

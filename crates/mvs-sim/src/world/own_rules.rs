@@ -490,6 +490,35 @@ pub struct Hole {
     pub age: Real,
 }
 
+/// A player stage made of islands or platforms can park its ground below the original blast box.
+pub(super) fn parked(w: &World) -> bool {
+    w.stage.ground.top <= f64::from(w.stage.ko_box0.z[0]) && super::stage::external(w)
+}
+
+/// Treat the lowest playable islands as one deck, centred over their whole span.
+/// All landings can disappear during a stage transition.
+fn island_deck(w: &World) -> (Real, Real) {
+    use crate::math::{max, min};
+    let blast = &w.stage.blast;
+    let (mut left, mut right, mut top) = (blast.left, blast.right, blast.top);
+    crate::ai::support::for_each_top(w, |l, r, y| {
+        if y < top {
+            (left, right, top) = (l, r, y);
+        } else if y == top {
+            left = min(left, l);
+            right = max(right, r);
+        }
+    });
+    if top == blast.top {
+        top = (blast.bottom + blast.top) * 0.5;
+    }
+    ((left + right) * 0.5, top)
+}
+
+fn floor_height(w: &World) -> Real {
+    if parked(w) { island_deck(w).1 } else { crate::math::narrow(w.stage.ground.top) }
+}
+
 /// Black Hole `part` of a tick after this one (the view's), None while it is off.
 #[allow(clippy::cast_precision_loss)]
 pub fn hole_at(w: &World, part: Real) -> Option<Hole> {
@@ -501,8 +530,8 @@ pub fn hole_at(w: &World, part: Real) -> Option<Hole> {
         return None;
     }
     let open = max(min(min(t / HOLE_OPEN as Real, (len - t) / HOLE_CLOSE as Real), 1.0), 0.0);
-    let g = &w.stage.ground;
-    Some(Hole { x: floor_middle(w), y: narrow(g.top) + HOLE_HEIGHT, open, age: t })
+    let (x, y) = if parked(w) { island_deck(w) } else { (floor_middle(w), narrow(w.stage.ground.top)) };
+    Some(Hole { x, y: y + HOLE_HEIGHT, open, age: t })
 }
 
 /// How far a walking box's top may lie from the main floor's and still be a piece of it (units).
@@ -595,7 +624,7 @@ pub fn lava_level_at(w: &World, part: Real) -> Option<Real> {
     let (t, len, _) = clock(w, Rule::LavaFloor.key(), Some((LAVA_ROW_WINDOW, LAVA_ROW_REST)))?;
     let len = len?;
     let low = w.stage.blast.bottom;
-    let high = crate::math::narrow(w.stage.ground.top) + LAVA_OVER;
+    let high = floor_height(w) + LAVA_OVER;
     let rise = LAVA_RISE_TICKS.min(len / 2).max(1);
     let sink = LAVA_SINK_TICKS.min(len / 4).max(1);
     let (t, len, rise, sink) = (t as Real + part, len as Real, rise as Real, sink as Real);
@@ -655,7 +684,7 @@ pub fn water_at(w: &World, part: Real) -> Option<Water> {
         .find_map(|(r, style)| Some((style, clock(w, r.key(), Some((WATER_ROW_WINDOW, WATER_ROW_REST)))?)))?;
     let len = len?;
     let low = w.stage.blast.bottom;
-    let high = crate::math::narrow(w.stage.ground.top) + WATER_OVER;
+    let high = floor_height(w) + WATER_OVER;
     let rise = WATER_RISE_TICKS.min(len / 2).max(1);
     let drain = WATER_DRAIN_TICKS.min(len / 4).max(1);
     let (t, len, rise, drain) = (t as Real + part, len as Real, rise as Real, drain as Real);
