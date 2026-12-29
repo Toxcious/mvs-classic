@@ -1,27 +1,25 @@
-//! The fighters enabled for Quick Play, or the gameplay mods in a custom lobby.
-//! Names and creator pages come from other players. Show plain text, never rich text or automatic links.
+//! The custom lobby's gameplay mods and the host's switches.
 
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use mvs_protocol::fighters::{FighterRow, LobbyMod, ModKey, ModKind, mod_disabled};
+use mvs_protocol::fighters::{LobbyMod, ModKey, ModKind, mod_disabled};
 use serde_json::json;
 
 use super::common::{ModalBase, fill_page};
-use super::controls::buttons::{ButtonMain, ButtonSecondary, IconButton};
+use super::controls::buttons::{ButtonMain, IconButton};
 use super::controls::interactor::{self, batch_set_context};
 use super::controls::{find, wd};
 use super::input_binding_modal::CapturePlayersFocus;
 use super::lobby_chat::plain;
-use super::quick_match_settings::{MODE_BG, MODE_FG};
 use crate::bundle::Rgba;
 use crate::menu::controller::{Controller, Cx, Event, Handler};
 use crate::menu::custom_text as text;
-use crate::menu::list_look::{self, BODY_FACE, CREAM, CREAM_DIM, TITLE_FACE};
+use crate::menu::list_look::{self, BODY_FACE, CREAM, CREAM_DIM};
 use crate::menu::lobby::net::NetLobby;
 use crate::menu::manager::{Manager, MenuKey, Modal, menu_key};
-use crate::menu::online::{FighterPool, SessionView};
+use crate::menu::online::SessionView;
 use crate::menu::view::MenuView;
 use crate::slate::{Vis, WidgetId};
 
@@ -32,39 +30,6 @@ mod toggles;
 pub const CLASS: &str = "LobbyFighters";
 pub const MODAL: &str = "lobbyFighters";
 
-fn pool_label(pool: &FighterPool) -> String {
-    match pool {
-        FighterPool::Checking => text::FIGHTERS_CHECKING.into(),
-        FighterPool::Invalid(_) => text::FIGHTERS_INVALID.into(),
-        FighterPool::Ready(rows) => text::fighter_pool(rows.len()),
-    }
-}
-
-/// Both Quick Play and its fighter pick show the same check, including a party member who skipped mode select.
-pub fn update_pool_button(cx: &mut Cx<'_>, button: WidgetId) {
-    let label = pool_label(&cx.view.session.online.fighter_pool);
-    let tree = cx.view.tree();
-    if tree.widget(tree.find_in(button, "label")).text != label {
-        cx.visit::<ButtonSecondary, _>(button, |b, cx| {
-            b.init(cx, &label);
-            b.set_label(cx, &label);
-            b.set_icon(cx, None);
-        });
-    }
-}
-
-pub fn show_pool(cx: &mut Cx<'_>) {
-    let Some(w) = Manager::show_modal(cx, CLASS, MODAL, "", "") else { return };
-    cx.visit::<LobbyFighters, _>(w, |m, cx| {
-        let pool = cx.view.session.online.fighter_pool.clone();
-        m.bind_pool(cx);
-        m.set_view(cx, FightersView::pool(&pool));
-        m.pool = Some(pool);
-    });
-}
-
-/// The scroll box's height (the page's units): the settings page's room, less the count's line.
-const SCROLL_H: f64 = 560.0;
 /// What an arrow key scrolls (`scroll_list`'s units, a stick's amount).
 const KEY_STEP: f64 = 12.0;
 const BUILD_ROWS: [&str; 4] = ["UI_DropMenu_TeamStyle", "UI_DropMenu_Ringouts", "UI_DropMenu_Time", "Toggle_Hazards"];
@@ -74,23 +39,6 @@ const H_CLOSE: u32 = 2;
 const H_SCROLL: u32 = 3;
 const H_NAV: u32 = 4;
 const H_KEY: u32 = 5;
-
-/// Quick Play uses the same scrollable page, with the local fighter details.
-struct FightersView {
-    rows: Vec<FighterRow>,
-    pool_info: (String, String),
-}
-
-impl FightersView {
-    fn pool(pool: &FighterPool) -> Self {
-        let (rows, hint) = match pool {
-            FighterPool::Checking => (Vec::new(), String::new()),
-            FighterPool::Invalid(why) => (Vec::new(), text::fighter_problem(why)),
-            FighterPool::Ready(list) => (list.clone(), text::SHARED_SEARCH.into()),
-        };
-        Self { rows, pool_info: (pool_label(pool), hint) }
-    }
-}
 
 /// Keep the scroll position while the same report is open. Names or selected settings may
 /// change independently of the files that players have enabled.
@@ -205,10 +153,6 @@ pub struct LobbyFighters {
     entries: Vec<ModEntry>,
     board: Option<board::Board>,
     base: ModalBase,
-    count: Option<WidgetId>,
-    scroll: Option<WidgetId>,
-    list: Option<WidgetId>,
-    pool: Option<FighterPool>,
     mods: Option<ModsView>,
 }
 
@@ -217,44 +161,9 @@ impl LobbyFighters {
         Box::<LobbyFighters>::default()
     }
 
-    /// The list, with the mode's art of the settings page (`team_style` an ETeamStyle).
-    fn bind_pool(&mut self, cx: &mut Cx<'_>) {
-        let style = 0;
-        let (bg, fg) = (find(cx, "TeamStyle_BG"), find(cx, "TeamStyle_FG"));
-        wd(cx, bg).tex = MODE_BG[style].map(str::to_string);
-        wd(cx, fg).tex = MODE_FG[style].map(str::to_string);
-        self.make_list(cx);
-    }
-
     fn clear(cx: &mut Cx<'_>, list: WidgetId) {
         for c in cx.view.tree().widget(list).children.clone() {
             MenuView::discard(cx, c);
-        }
-    }
-
-    fn set_view(&mut self, cx: &mut Cx<'_>, view: FightersView) {
-        let Some((count, list)) = self.count.zip(self.list) else { return };
-        Self::clear(cx, list);
-        let (title, hint) = view.pool_info;
-        wd(cx, count).text = title;
-        if !hint.is_empty() {
-            let w = Self::line(cx, "FighterPoolHint", &hint, BODY_FACE, 22.0, CREAM, [2.0, 22.0]);
-            cx.view.tree_mut().add(list, w);
-        }
-        for fighter in view.rows {
-            let title = text::fighter_version(&fighter.name, fighter.version);
-            let name = Self::line(cx, "FighterName", &title, TITLE_FACE, 26.0, CREAM, [0.0, 0.0]);
-            let id = Self::line(cx, "FighterId", &fighter.id, BODY_FACE, 20.0, CREAM_DIM, [2.0, 0.0]);
-            cx.view.tree_mut().add(list, name);
-            cx.view.tree_mut().add(list, id);
-            let last = if fighter.page.is_empty() {
-                id
-            } else {
-                let page = Self::line(cx, "FighterPage", &fighter.page, BODY_FACE, 20.0, CREAM_DIM, [2.0, 0.0]);
-                cx.view.tree_mut().add(list, page);
-                page
-            };
-            wd(cx, last).pad.b = 26.0;
         }
     }
 
@@ -266,7 +175,9 @@ impl LobbyFighters {
         let view = ModsView::new(session, lobby);
         if self.board.is_none() {
             let b = board::Board::make(cx);
-            self.register_list(cx, b.scroll, b.list);
+            cx.view.manager.register_scrollbox(b.scroll);
+            cx.view.manager.on_scroll.add(Handler { owner: cx.w, id: H_SCROLL });
+            cx.view.manager.on_key_input.add(Handler { owner: cx.w, id: H_KEY });
             self.board = Some(b);
         }
         let board = self.board.as_ref().expect("the lobby board");
@@ -315,10 +226,8 @@ impl LobbyFighters {
         }
         if let Some(board) = &self.board {
             board.resize(cx, self.entries.len(), view.players.len(), notice.is_some());
-        }
-        if let Some(scroll) = self.scroll {
             let hits: Vec<_> = self.entries.iter().filter_map(|e| e.toggle.as_ref().map(|t| t.hit)).collect();
-            toggles::link(cx, &self.base.context, scroll, &hits);
+            toggles::link(cx, &self.base.context, board.scroll, &hits);
         }
         // Keyboard and D-pad focus follow the mod. A cursor can now be over a
         // different switch, so leave mouse hover to the next hit test.
@@ -328,34 +237,6 @@ impl LobbyFighters {
         {
             Manager::set_focused(cx, toggle.hit);
         }
-    }
-
-    /// The count's line and the scroll box under it, in the place of the build's rows over Done; made once.
-    fn make_list(&mut self, cx: &mut Cx<'_>) {
-        let done = find(cx, "buttonDone");
-        let Some(parent) = cx.view.tree().widget(done).parent.filter(|_| self.list.is_none()) else { return };
-        let at = cx.view.tree().widget(parent).children.iter().position(|c| *c == done);
-        let count = Self::line(cx, "FightersReady", "", TITLE_FACE, 26.0, CREAM, [6.0, 14.0]);
-        cx.view.tree_mut().insert(parent, count, at);
-        let size = plain(cx, "SizeBox", "FightersScrollSize", json!({}), json!({}), "VerticalBoxSlot");
-        wd(cx, size).h_override = SCROLL_H;
-        cx.view.tree_mut().insert(parent, size, at.map(|a| a + 1));
-        let scroll = plain(cx, "ScrollBox", "FightersScroll", json!({}), json!({}), "SizeBoxSlot");
-        cx.view.tree_mut().add(size, scroll);
-        let pad = json!({ "Padding": { "Right": 24 } });
-        let list = plain(cx, "VerticalBox", "FightersList", json!({}), pad, "ScrollBoxSlot");
-        cx.view.tree_mut().add(scroll, list);
-        self.count = Some(count);
-        self.register_list(cx, scroll, list);
-    }
-
-    fn register_list(&mut self, cx: &mut Cx<'_>, scroll: WidgetId, list: WidgetId) {
-        let me = cx.w;
-        let m = &mut cx.view.manager;
-        m.register_scrollbox(scroll);
-        m.on_scroll.add(Handler { owner: me, id: H_SCROLL });
-        m.on_key_input.add(Handler { owner: me, id: H_KEY });
-        (self.scroll, self.list) = (Some(scroll), Some(list));
     }
 
     /// A line of the page: `gap` is the space over and under it.
@@ -391,8 +272,8 @@ impl LobbyFighters {
         if cx.view.manager.get_current_context(player) != self.base.context {
             return;
         }
-        if let Some(sb) = self.scroll {
-            crate::menu::scroll::scroll_list(cx.view.tree_mut(), sb, amount);
+        if let Some(board) = &self.board {
+            crate::menu::scroll::scroll_list(cx.view.tree_mut(), board.scroll, amount);
         }
     }
 }
@@ -403,8 +284,6 @@ impl Modal for LobbyFighters {
     }
 
     fn post_show(&mut self, cx: &mut Cx<'_>, _instructions: &str, _extra_data: &str) {
-        let title = find(cx, "TextBlock_37");
-        wd(cx, title).text = text::CUSTOM_FIGHTERS.to_owned();
         let me = cx.w;
         cx.view.play(me, "EnterAnim", false, 1.0);
         let guid = cx.view.manager.new_guid();
@@ -447,11 +326,6 @@ impl Controller for LobbyFighters {
     fn tick(&mut self, cx: &mut Cx<'_>, _dt: f64) {
         let b = find(cx, "SizeBox_0");
         fill_page(cx, b);
-        if self.pool.as_ref().is_some_and(|p| p != &cx.view.session.online.fighter_pool) {
-            let pool = cx.view.session.online.fighter_pool.clone();
-            self.set_view(cx, FightersView::pool(&pool));
-            self.pool = Some(pool);
-        }
     }
 
     fn on_initialized(&mut self, cx: &mut Cx<'_>) {
@@ -469,8 +343,8 @@ impl Controller for LobbyFighters {
     fn destruct(&mut self, cx: &mut Cx<'_>) {
         let me = cx.w;
         let m = &mut cx.view.manager;
-        if let Some(sb) = self.scroll {
-            m.unregister_scrollbox(sb);
+        if let Some(board) = &self.board {
+            m.unregister_scrollbox(board.scroll);
         }
         m.on_scroll.remove(Handler { owner: me, id: H_SCROLL });
         m.on_key_input.remove(Handler { owner: me, id: H_KEY });
@@ -530,25 +404,5 @@ impl Controller for LobbyFighters {
 
     fn as_modal(&mut self) -> Option<&mut dyn Modal> {
         Some(self)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_checked_empty_pool_shows_the_original_roster() {
-        let checking = FighterPool::Checking;
-        let invalid = FighterPool::Invalid("Missing demo".into());
-        let original = FighterPool::Ready(Vec::new());
-        assert_eq!(pool_label(&checking), text::FIGHTERS_CHECKING);
-        assert_eq!(pool_label(&invalid), text::FIGHTERS_INVALID);
-        assert!(FightersView::pool(&invalid).pool_info.1.contains("Missing demo"));
-        assert_eq!(pool_label(&original), text::ORIGINAL_POOL);
-        let demo = mvs_protocol::fighters::FighterRow { id: "demo".into(), name: "One".into(), ..Default::default() };
-        let pool = FighterPool::Ready(vec![demo.clone()]);
-        assert_eq!(pool_label(&pool), text::fighter_pool(1));
-        assert_eq!(FightersView::pool(&pool).rows, [demo]);
     }
 }

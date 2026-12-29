@@ -50,7 +50,6 @@ use crate::menu::widgets::controls::grid_item::GridItemState;
 use crate::menu::widgets::controls::input_label::InputLabelParams;
 use crate::menu::widgets::controls::interactor::{self, batch_set_context, set_interactable};
 use crate::menu::widgets::controls::{bind, find, wd};
-use crate::menu::widgets::lobby_fighters;
 use crate::menu::widgets::nav::{self, GlobalNav};
 use crate::menu::widgets::perks::{
     LoadoutPick, LoadoutSelection, PMEditPerks, Perk, PerksEquipper, PerksLoadout, perk_data, perk_pictures,
@@ -383,7 +382,6 @@ const H_CLICKABLE_UNFOCUS: u32 = 24;
 const H_EQ_PERK: u32 = 25;
 const H_EQ_CLEARED: u32 = 26;
 const H_ALLY_PICK: u32 = 27;
-const H_POOL: u32 = 28;
 
 const D_INIT: u32 = 100;
 const D_LOADING: u32 = 101;
@@ -1024,10 +1022,6 @@ impl PreMatch {
         let h = |id| Handler { owner: me, id };
         let si = Self::state_info(cx);
         cx.visit::<PMStateInfo, _>(si, |s, _| s.on_time_expired.add(h(H_TIME_EXPIRED)));
-        if self.queue() {
-            let b = cx.view.tree().find_in(si, "Button_ChangeQueue");
-            cx.visit::<ButtonSecondary, _>(b, |b, _| b.on_click.add(h(H_POOL)));
-        }
         let grid = Self::grid(cx);
         cx.visit::<GridItemList, _>(grid, |g, _| {
             g.focused_event.add(h(H_GRID_FOCUSED));
@@ -1587,10 +1581,8 @@ impl PreMatch {
     fn update_context(&mut self, cx: &mut Cx<'_>, guid: &str) {
         cx.view.manager.set_root_context_for_level(guid);
         let wait = Self::wait_in_lab_w(cx);
-        let si = Self::state_info(cx);
-        let change = cx.view.tree().find_in(si, "Button_ChangeQueue");
-        let list = [interactor_of(cx, wait), interactor_of(cx, change)];
-        batch_set_context(cx, &list, guid);
+        let i = interactor_of(cx, wait);
+        interactor::set_context(cx, i, guid);
         let s = self.state;
         if s == CHOOSING_CHARACTER {
             let grid = Self::grid(cx);
@@ -2417,27 +2409,6 @@ impl Controller for PreMatch {
     fn tick(&mut self, cx: &mut Cx<'_>, _dt: f64) {
         self.fill(cx);
         self.take_online(cx);
-        if self.queue() {
-            let si = Self::state_info(cx);
-            let sw = cx.view.tree().find_in(si, "Switcher_ChangeQueue");
-            let show = !self.kicked
-                && !self.match_found
-                && self.pending_primary.is_none()
-                && matches!(
-                    self.state,
-                    CHOOSING_CHARACTER
-                        | CHOOSING_SKIN
-                        | CONFIRMING_CHARACTER
-                        | CHARACTER_CONFIRMED
-                        | MATCHMAKING
-                        | STARTING_MATCHMAKING
-                );
-            wd(cx, sw).vis = if show { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
-            if show {
-                let b = cx.view.tree().find_in(si, "Button_ChangeQueue");
-                lobby_fighters::update_pool_button(cx, b);
-            }
-        }
         // the points the level sent are placed once the program has projected them
         if self.checkmarks_dirty {
             self.apply_player_info_locations(cx);
@@ -2516,9 +2487,6 @@ impl Controller for PreMatch {
             H_BACK_TO_LOBBY => self.back_to_lobby(cx),
             H_EDIT_PERKS => self.on_perks_button(cx),
             H_MOVE_LIST => self.show_move_list(cx),
-            H_POOL if self.queue() && !self.match_found && self.pending_primary.is_none() => {
-                lobby_fighters::show_pool(cx)
-            }
             H_CANCEL_MM => {
                 // CancelMM_Ghost OnClick -> StepBack(0) PM@93374: the step-back sound PM@69663, then its body
                 if !self.can_back || self.kicked {

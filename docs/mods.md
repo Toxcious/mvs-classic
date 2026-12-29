@@ -150,9 +150,9 @@ automatically join the next match you can watch.
 
 ### If you can't join
 
-- **Checking fighters...** means the game is still reading your files. The list updates when it finishes.
-- **Check fighter files** opens the local error. In **Mods**, reinstall or turn off a missing or invalid
-  fighter, remove any duplicate copies and enable at most 64 fighters for online play.
+- If **Check fighter files** appears when you confirm a mode, the notification tells you what went
+  wrong. In the launcher's **Mods** tab, reinstall or turn off a missing or invalid fighter,
+  remove duplicate copies and enable at most 64 fighters for online play.
 - If the game resets damaged fighter settings, it keeps the old list as `fighters.bad.json` or a numbered
   backup beside it. Your installed fighters stay in place. Turn your selections back on in **Mods**.
 - To play an unavailable mod together, get matching files from the author, enable the mod

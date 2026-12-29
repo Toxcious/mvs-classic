@@ -299,51 +299,50 @@ fn match_options_open_on_the_normal_row() {
 }
 
 #[test]
-fn quick_play_explains_the_checked_roster_before_search() {
-    use mvs_protocol::fighters::FighterRow;
+fn quick_play_only_reports_invalid_fighter_files_and_allows_a_retry() {
     use mvs_ui::menu::MenuInput;
-    use mvs_ui::menu::custom_text as t;
-    use mvs_ui::menu::online::FighterPool;
-    use mvs_ui::menu::widgets::lobby_fighters;
+    use mvs_ui::menu::custom_text;
+    use mvs_ui::menu::online::{FighterPool, OnlineCmd};
 
     let Some(mut e) = env() else { return };
     let mut s = e.screen();
     let m = s.with_cx(&mut e.run(), |cx| show_modal_generic(cx, true, "WBP_MatchOptions", "matchoptions", ""));
     let m = m.expect("match options are shown");
     frames(&mut e, &mut s, 1.0, 0.6);
-    let b = s.view.tree().find_in(m, "QueueFightersButton");
-    let label = s.view.tree().find_in(b, "label");
-    assert!(s.view.visible_in_hierarchy(label));
-    assert_eq!(s.view.tree().widget(label).text, t::FIGHTERS_CHECKING);
-    let p = s.view.tree().painted(b).expect("roster button on screen");
+    assert!(s.view.tree().find_opt(m, "QueueFightersButton").is_none());
+    let card = s.view.tree().find_in(m, "WBP_GameModeCard_1v1");
+    let p = s.view.tree().painted(card).expect("duel card");
     let [a, d, c, f, left, top] = p.transform;
     let x = left + (a * p.size[0] + c * p.size[1]) / 2.0;
     let y = top + (d * p.size[0] + f * p.size[1]) / 2.0;
-    assert!((0.0..1600.0).contains(&x) && (0.0..900.0).contains(&y), "button at {x},{y}");
     let mut out = ElementList::default();
     s.frame(&mut e.run(), &[MenuInput::MouseMove { x, y }], 1.61, &mut out);
     s.frame(&mut e.run(), &[MenuInput::MouseButton { button: 0, down: true }], 1.64, &mut out);
     s.frame(&mut e.run(), &[MenuInput::MouseButton { button: 0, down: false }], 1.68, &mut out);
-    let modal = s.view.manager.get_modal(lobby_fighters::MODAL).expect("roster list");
-    s.view.session.online.fighter_pool = FighterPool::Invalid("Missing demo".into());
     frames(&mut e, &mut s, 1.7, 0.3);
-    let tree = s.view.tree();
-    assert!(tree.widget(tree.find_in(modal, "FighterPoolHint")).text.contains("Missing demo"));
+    assert!(s.view.manager.notifications_shown().is_empty());
 
-    let row = FighterRow { id: "mod.test.demo".into(), name: "Demo".into(), version: 3, ..Default::default() };
-    s.view.session.online.fighter_pool = FighterPool::Ready(vec![row]);
-    frames(&mut e, &mut s, 2.1, 0.2);
+    let mut confirm = |s: &mut MenuScreen, time| {
+        for down in [true, false] {
+            let key = MenuInput::Key { key: "V", down, repeat: false, player: 0, keyboard: 0 };
+            s.frame(&mut e.run(), &[key], time + if down { 0.0 } else { 0.02 }, &mut out);
+        }
+        frames(&mut e, s, time + 0.04, 0.3);
+    };
+    s.view.session.online.fighter_pool = FighterPool::Invalid("Missing demo\n".repeat(30));
+    confirm(&mut s, 2.1);
+    confirm(&mut s, 2.5);
+    assert!(s.view.take_online_cmds().is_empty());
+    assert_eq!(s.view.manager.get_modal("matchoptions"), Some(m));
+    let [note] = s.view.manager.notifications_shown() else { panic!("expected one file error") };
     let tree = s.view.tree();
-    assert_eq!(tree.widget(tree.find_in(modal, "FightersReady")).text, t::fighter_pool(1));
-    assert_eq!(tree.widget(tree.find_in(modal, "FighterName")).text, "Demo v3");
-    assert_eq!(tree.widget(tree.find_in(modal, "FighterPoolHint")).text, t::SHARED_SEARCH);
+    assert_eq!(tree.widget(tree.find_in(*note, "titleLabel")).text, custom_text::FIGHTERS_INVALID);
+    let body = &tree.widget(tree.find_in(*note, "bodyLabel")).text;
+    assert!(body.contains("Missing demo") && body.lines().count() == 1);
 
     s.view.session.online.fighter_pool = FighterPool::Ready(Vec::new());
-    frames(&mut e, &mut s, 2.4, 0.2);
-    let tree = s.view.tree();
-    assert_eq!(tree.widget(tree.find_in(modal, "FightersReady")).text, t::ORIGINAL_POOL);
-    assert_eq!(tree.widget(tree.find_in(modal, "FighterPoolHint")).text, t::SHARED_SEARCH);
-    assert!(tree.find_opt(modal, "FighterName").is_none());
+    confirm(&mut s, 2.9);
+    assert!(matches!(s.view.take_online_cmds().as_slice(), [OnlineCmd::Queue { .. }]));
 }
 
 /// A full party's leader opens the modes to queue together: the modal stays (OnPartyChanged dismisses it only when
@@ -382,7 +381,6 @@ fn match_options_from_arcade_hide_the_type_bar() {
     assert!(frames(&mut e, &mut s, 1.0, 1.0) > 0);
     let t = s.view.tree();
     assert_eq!(t.widget(t.find_in(m, "UI_SectionBar_Type")).vis, Vis::Hidden);
-    assert!(!s.view.visible_in_hierarchy(t.find_in(m, "QueueFightersButton")));
     assert!(t.widget(t.find_in(m, "WBP_GameModeCard_ArcadeNormal")).shown());
     assert!(!t.widget(t.find_in(m, "WBP_GameModeCard_2v2")).shown());
 }

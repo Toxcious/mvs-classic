@@ -347,8 +347,7 @@ fn the_grid_offers_what_every_member_has() {
     let tree = l.s.view.tree();
     let info = tree.find_in(l.pm.widget, "UI_PM_StateInfo");
     let b = tree.find_in(info, "Button_ChangeQueue");
-    assert!(l.s.view.visible_in_hierarchy(b));
-    assert_eq!(tree.widget(tree.find_in(b, "label")).text, custom_text::fighter_pool(1));
+    assert!(!l.s.view.visible_in_hierarchy(b));
 }
 
 #[test]

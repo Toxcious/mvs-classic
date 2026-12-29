@@ -579,19 +579,13 @@ pub const NO_PLAYERS_AVAILABLE: &str = "NO PLAYERS AVAILABLE";
 pub const INVITE_HINT: &str = "Players can only be invited if they are online and not already in a party.";
 pub const ROOM_SETTINGS: &str = "ROOM SETTINGS";
 /// Fighter compatibility compares gameplay only. Cosmetic mods stay local.
-pub const CUSTOM_FIGHTERS: &str = "Custom Fighters";
 pub const MODDED_MODE: &str = "Modded";
 pub const FIGHTER_FAILED: &str = "The match stopped because a custom fighter could not run.";
 pub const MOD_SCRIPT_FAILED: &str = "The match stopped because a mod script could not run.";
 pub const FIGHTER_QUEUE_ERROR: &str =
     "The game couldn't verify the fighters for this match. Check Mods in the launcher.";
 pub const FIGHTER_JOIN_ERROR: &str = "Check your mods in the launcher before joining.";
-pub const FIGHTERS_CHECKING: &str = "Checking fighters...";
 pub const FIGHTERS_INVALID: &str = "Check fighter files";
-pub const ORIGINAL_POOL: &str = "Original roster";
-pub const SHARED_SEARCH: &str = "You can match with anyone. Custom fighters and stages are available when everyone \
-    has them enabled. Fighter gameplay files and stage files must match. If you choose a custom fighter, pick a \
-    backup from the original roster too. You'll play as your backup if your first pick isn't available to everyone.";
 pub const SHARED_PICK: &str = "Next, choose a backup fighter.";
 pub const CHOOSE_BACKUP: &str = "Choose a Backup";
 pub const BACKUP_HINT: &str = "Used only if your first pick isn't shared.";
@@ -602,18 +596,19 @@ pub const PICK_AGAIN: &str = "Match found! A fighter isn't shared. Pick again.";
 pub fn fighter_problem(why: &str) -> String {
     format!("Check Mods in the launcher. {why}")
 }
+/// A notification has no scroll box. Keep the first problem and the route to the launcher.
+pub fn fighter_notice(why: &str) -> String {
+    let mut first: String = why.lines().next().unwrap_or_default().chars().take(120).collect();
+    if first.len() < why.len() {
+        first.push_str(" ...");
+    }
+    fighter_problem(&first)
+}
 pub fn fighter_missing(id: &str) -> String {
     format!("Missing fighter {id}. Reinstall it or turn it off.")
 }
 pub fn fighter_limit(limit: usize) -> String {
     format!("Turn on at most {limit} fighters to play online.")
-}
-pub fn fighter_pool(count: usize) -> String {
-    match count {
-        0 => ORIGINAL_POOL.into(),
-        1 => "1 custom fighter".into(),
-        _ => format!("{count} custom fighters"),
-    }
 }
 pub const LOBBY_MODS: &str = "Mods";
 pub const MOD_LIMIT_NOTICE: &str = "Showing up to 64 per type per player";
@@ -637,9 +632,6 @@ pub fn mod_type(kind: mvs_protocol::fighters::ModKind) -> &'static str {
         ModKind::Stage => "STAGE",
         ModKind::Rule => "RULE",
     }
-}
-pub fn fighter_version(name: &str, version: u32) -> String {
-    format!("{name} v{version}")
 }
 /// (the port's own) The tooltip of the leader's pencil for the game's name, and the title of the box it opens.
 pub const GAME_NAME: &str = "GAME NAME";
