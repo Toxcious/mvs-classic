@@ -309,8 +309,8 @@ pub struct Look {
     whole: StateId,
     wrap: StateId,
     clamp: StateId,
-    /// (the port's own) The shapes draw only where no fighter's base pass pixels are (draw::Layer): a fighter stands
-    /// in front of them. The screen passes draw everywhere.
+    /// (the port's own) Keep both shapes and screen passes behind fighters. The base pass marks
+    /// their visible pixels even when outlines are off and custom depth is empty.
     pub under_fighters: bool,
     /// Which of the file's shapes read SceneColor's copy (SceneColorTex), by shape; empty: every one does. A draw
     /// whose shapes read none takes no copy.
@@ -584,7 +584,7 @@ impl Look {
             }
             false => None,
         };
-        let shape_depth = if dsv.is_some() { self.no_fighters } else { self.no_depth };
+        let scene_depth = if dsv.is_some() { self.no_fighters } else { self.no_depth };
         gpu.viewport([0, 0, size[0], size[1]]);
         gpu.set_geometry_shader(None);
         // (the shapes' copy; a screen pass takes its own: none here when the screens draw first or no shape reads it)
@@ -657,7 +657,7 @@ impl Look {
         let draw_screens = |rows: &[[f32; 4]; ROWS]| {
             for ps in &self.screens[..screen_count] {
                 gpu.write_rows(&self.constants, &rows.map(|r| r.map(f32::to_bits)));
-                gpu.set_states(self.opaque, self.raster, self.no_depth, 0);
+                gpu.set_states(self.opaque, self.raster, scene_depth, 0);
                 // SAFETY: as above; SceneColor is unbound while its copy is refreshed for the pass to read.
                 unsafe {
                     let ctx = &gpu.ctx;
@@ -703,7 +703,7 @@ impl Look {
             }
             gpu.write_rows(&self.constants, &rows.map(|r| r.map(f32::to_bits)));
             if previous != Some(s.shape) {
-                gpu.set_states(draw.blend, self.raster, shape_depth, 0);
+                gpu.set_states(draw.blend, self.raster, scene_depth, 0);
                 // SAFETY: the shape shader belongs to this device.
                 unsafe { gpu.ctx.PSSetShader(&draw.ps, None) };
                 previous = Some(s.shape);

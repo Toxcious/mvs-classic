@@ -179,6 +179,64 @@ impl Layers {
 mod tests {
     use super::*;
     #[test]
+    fn screen_effects_leave_fighters_visible_with_outlines_off() {
+        use mvs_d3d::Direct3D11::{D3D11_CLEAR_DEPTH, D3D11_CLEAR_STENCIL};
+        let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
+            eprintln!("skip: no developer store");
+            return;
+        };
+        let Ok(gpu) = Gpu::new(None, false) else {
+            eprintln!("skip: no D3D11 device");
+            return;
+        };
+        let assets = Assets::open(store, &gpu).unwrap();
+        let mut scene: Scene =
+            serde_json::from_str(r#"{"version":1,"effects":{"graph":[{"op":"constant","value":[1,0,0,1]}]}}"#).unwrap();
+        scene.check_and_index(&Default::default()).unwrap();
+        let mut layers = Layers::build(&gpu, &assets, &scene, &Default::default()).unwrap().unwrap();
+        let targets = crate::targets::SceneTargets::new(&gpu, [2, 2]).unwrap();
+        let camera = mvs_view::Camera {
+            origin: [0.; 3],
+            translated_world_to_view: crate::view::identity(),
+            view_to_clip: crate::view::identity(),
+        };
+        let frame = Frame {
+            gpu: &gpu,
+            assets: &assets,
+            scene: &crate::view::SceneBuffers::new(&gpu).unwrap(),
+            targets: &targets,
+            materials: &mut Default::default(),
+            list: &Default::default(),
+            primitives: &Default::default(),
+            lights: &Default::default(),
+            input: &mvs_view::FrameInput {
+                tick: 0,
+                alpha: 1.,
+                time: Default::default(),
+                camera: &camera,
+                fighters: &[],
+                actors: &[],
+                events: &[],
+            },
+        };
+        // With outlines off, only the base pass's stencil distinguishes the fighter from scenery.
+        let flags = D3D11_CLEAR_DEPTH.0 | D3D11_CLEAR_STENCIL.0;
+        for (mask, red) in [(0x10, 0x3c00_u16), (0x10 | crate::draw::FIGHTER_BIT, 0)] {
+            // SAFETY: all views are this device's own scene targets.
+            unsafe {
+                gpu.ctx.ClearRenderTargetView(targets.scene_color.rtv.as_ref().unwrap(), &[0.; 4]);
+                gpu.ctx.ClearDepthStencilView(targets.custom_depth.dsv.as_ref().unwrap(), flags, 0., 0);
+                gpu.ctx.ClearDepthStencilView(targets.depth.dsv.as_ref().unwrap(), flags, 0.5, mask);
+            }
+            layers.draw(&frame, &scene, &Motion::default(), 0.).unwrap();
+            let pixels = gpu.read_texture(&targets.scene_color).unwrap();
+            // The graph writes red (1 in half precision) over the black background.
+            assert_eq!(pixels.len(), 2 * 2 * 8);
+            assert!(pixels.as_chunks::<8>().0.iter().all(|p| p[..2] == red.to_le_bytes()), "stencil {mask}");
+        }
+    }
+
+    #[test]
     fn the_scene_supplies_lighting_masks_and_independent_effect_inputs() {
         let e = &mvs_stage::package::included().scene.as_ref().unwrap().effects;
         let r = rows(e);
