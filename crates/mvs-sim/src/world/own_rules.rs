@@ -58,16 +58,21 @@ pub enum Rule {
     /// Blackout: the picture goes dark but for a pool of light on each fighter (`blackout_at`, the view's). Nothing
     /// a fighter does changes.
     Blackout,
-    // Combat windows. Only the wheel activates these rules.
+    // Only the wheel activates these rules.
     Revenge,
     Overload,
     ComboBreaker,
     Pickpocket,
     SeventhHeaven,
+    Showoff,
+    PressureCooker,
+    HighRoller,
+    BuyNowPayLater,
+    TrickShot,
 }
 
 impl Rule {
-    pub const ALL: [Rule; 20] = [
+    pub const ALL: [Rule; 25] = [
         Rule::MoonJump,
         Rule::Featherweight,
         Rule::Heavyweight,
@@ -88,6 +93,11 @@ impl Rule {
         Rule::ComboBreaker,
         Rule::Pickpocket,
         Rule::SeventhHeaven,
+        Rule::Showoff,
+        Rule::PressureCooker,
+        Rule::HighRoller,
+        Rule::BuyNowPayLater,
+        Rule::TrickShot,
     ];
 
     /// The rule's key in `mvs_mutators::ALL` and a set-up's mutators.
@@ -113,6 +123,11 @@ impl Rule {
             Rule::ComboBreaker => "Chaos_ComboBreaker",
             Rule::Pickpocket => "Chaos_Pickpocket",
             Rule::SeventhHeaven => "Chaos_SeventhHeaven",
+            Rule::Showoff => "Chaos_Showoff",
+            Rule::PressureCooker => "Chaos_PressureCooker",
+            Rule::HighRoller => "Chaos_HighRoller",
+            Rule::BuyNowPayLater => "Chaos_BuyNowPayLater",
+            Rule::TrickShot => "Chaos_TrickShot",
         }
     }
 
@@ -305,6 +320,7 @@ pub fn damage_dealt(w: &mut World, f: FighterId, damage: Real, dealer: Option<Fi
     }
     let Some(d) = dealer.filter(|&d| d != f && damage > 0.0) else { return };
     crate::world::wheel_combat::damage(w, d, f, damage);
+    crate::world::wheel_risk::damage(w, d, f, damage);
     let share = if on(w, Rule::Vampire) { VAMPIRE } else { crate::modes::gauntlet::lifesteal(w, d) };
     if w.fighter(d).life.is_minion || share == 0.0 {
         return;

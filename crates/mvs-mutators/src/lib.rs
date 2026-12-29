@@ -80,6 +80,11 @@ pub const ALL: &[Mutator] = &[
     wheel_only("Chaos_ComboBreaker", Tier::Wild),
     wheel_only("Chaos_Pickpocket", Tier::Wild),
     wheel_only("Chaos_SeventhHeaven", Tier::Chaos),
+    wheel_only("Chaos_Showoff", Tier::Wild),
+    wheel_only("Chaos_PressureCooker", Tier::Chaos),
+    wheel_only("Chaos_HighRoller", Tier::Chaos),
+    wheel_only("Chaos_BuyNowPayLater", Tier::Chaos),
+    wheel_only("Chaos_TrickShot", Tier::Wild),
 ];
 
 /// The list's index of `key`.

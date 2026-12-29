@@ -1,4 +1,4 @@
-//! (the port's own) The five combat windows. The clock, marks and short-lived effects live in the
+//! (the port's own) The combat windows and Trick Shot's blast. The clock, marks and short-lived effects live in the
 //! wheel's rollback state. A resimulated hit therefore also replaces the old picture of the hit.
 
 use crate::combat::{buffs, hit};
@@ -9,16 +9,21 @@ use crate::{Real, State, World};
 
 mod blasts;
 mod counters;
+pub use blasts::COOLDOWN;
+pub use counters::STEAL_TICKS;
 pub(crate) use counters::{dodged, struck};
 
-pub const RULES: [Rule; 5] = [Rule::Revenge, Rule::Overload, Rule::ComboBreaker, Rule::Pickpocket, Rule::SeventhHeaven];
+pub const RULES: [Rule; 6] =
+    [Rule::Revenge, Rule::Overload, Rule::ComboBreaker, Rule::Pickpocket, Rule::SeventhHeaven, Rule::TrickShot];
 
 // Effect numbers in the Combat pixel shader. One fighter can fire both active rules in the same tick.
 const REVENGE: i32 = 1;
-const OVERLOAD: i32 = 2;
+pub const OVERLOAD: i32 = 2;
 const BREAKER: i32 = 3;
 const PICKPOCKET: i32 = 4;
 const SEVENTH: i32 = 5;
+/// A separate cue for the HUD when both shockwaves are in play.
+pub const TRICK: i32 = 6;
 
 #[derive(Debug, Default)]
 pub struct Combat {
@@ -95,6 +100,10 @@ fn pair(w: &World, attacker: FighterId, victim: FighterId) -> Option<(usize, usi
     if w.wheel.as_ref()?.combat.players.is_empty() || attacker == victim || w.flow.match_over {
         return None;
     }
+    opponents(w, attacker, victim)
+}
+
+pub(super) fn opponents(w: &World, attacker: FighterId, victim: FighterId) -> Option<(usize, usize)> {
     let a = w.fighter(attacker);
     let b = w.fighter(victim);
     if a.team.team == b.team.team || a.life.dead > 0.0 || b.life.dead > 0.0 {
@@ -102,6 +111,11 @@ fn pair(w: &World, attacker: FighterId, victim: FighterId) -> Option<(usize, usi
     }
     let slot = |f| w.players.iter().position(|&p| p == f);
     Some((slot(attacker)?, slot(victim)?))
+}
+
+/// Trick Shot shares Overload's radius and shockwave but awards its own damage.
+pub(crate) fn trick_blast(w: &mut World, slot: usize) {
+    blasts::blast(w, slot, Rule::TrickShot);
 }
 
 fn cue(w: &mut World, slot: usize, kind: i32, x: Real, y: Real) {

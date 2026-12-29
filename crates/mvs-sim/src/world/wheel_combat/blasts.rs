@@ -8,7 +8,7 @@ use crate::fighter::{control, invulnerable, moves::V2};
 
 pub(super) const CHARGE: Real = 40.0;
 pub(super) const BREAK: Real = 18.0;
-pub(super) const COOLDOWN: i32 = 300;
+pub const COOLDOWN: i32 = 300;
 const WINDOW: i32 = 120;
 const SHIELD: i32 = 45;
 const RADIUS: Real = 350.0;
@@ -98,24 +98,25 @@ pub(super) fn tick(w: &mut World) {
     }
     for slot in 0..n {
         if std::mem::take(&mut state_mut(w).players[slot].overload) {
-            blast(w, slot, OVERLOAD);
+            blast(w, slot, Rule::Overload);
         }
         if std::mem::take(&mut state_mut(w).players[slot].breaker) {
-            blast(w, slot, BREAKER);
+            blast(w, slot, Rule::ComboBreaker);
         }
     }
 }
 
-fn blast(w: &mut World, slot: usize, kind: i32) {
+pub(super) fn blast(w: &mut World, slot: usize, rule: Rule) {
     let owner = w.players[slot];
     let center = &w.fighter(owner).body;
     let (x, y) = (center.x, center.y);
-    cue(w, slot, kind, x, y);
-    let (class, damage, base, scaling) = if kind == OVERLOAD {
-        (crate::name!("Chaos_Overload"), 30.0, 2500.0, 8.0)
-    } else {
-        (crate::name!("Chaos_ComboBreaker"), 25.0, 2200.0, 4.0)
+    let (class, damage, base, scaling, kind) = match rule {
+        Rule::TrickShot => (w.lit(Rule::TrickShot.key()), 35.0, 2500.0, 8.0, super::TRICK),
+        Rule::Overload => (crate::name!("Chaos_Overload"), 30.0, 2500.0, 8.0, OVERLOAD),
+        Rule::ComboBreaker => (crate::name!("Chaos_ComboBreaker"), 25.0, 2200.0, 4.0, BREAKER),
+        _ => unreachable!("only the three shockwaves"),
     };
+    cue(w, slot, kind, x, y);
     let packet = HitPacket {
         damage: Some(damage),
         base_knock_back: Some(base),

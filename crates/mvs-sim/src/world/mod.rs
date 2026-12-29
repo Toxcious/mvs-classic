@@ -33,6 +33,7 @@ pub mod wall_bp;
 pub mod wheel;
 pub mod wheel_combat;
 pub mod wheel_events;
+pub mod wheel_risk;
 pub mod winter;
 
 pub use blast::{BlastBounds, KoBox, Shrunk};
@@ -558,6 +559,7 @@ impl World {
         // While closed the fighters take no input (`tick::begin_frame`, `pawns::pawn_input`).
         w.scratch.closed = flow::intro_tick(w);
         w.flow.tick += 1;
+        wheel_risk::moves::poses(w);
         w.time_seconds += crate::consts::DELTA_SECONDS;
         depth3d::tick(w); // the port's own 3D feel test, when on
         blast::shrink_tick(w);

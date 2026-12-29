@@ -107,6 +107,11 @@ pub fn wheel_hint(key: &str) -> &'static str {
         "Chaos_ComboBreaker" => "Taking hits triggers a shield blast",
         "Chaos_Pickpocket" => "Dodge an attack to steal health",
         "Chaos_SeventhHeaven" => "Fill the last dot for a massive hit",
+        "Chaos_Showoff" => "Risk a taunt to heal and boost knockback",
+        "Chaos_PressureCooker" => "Land hits or get launched when time runs out",
+        "Chaos_HighRoller" => "High rolls heal, low rolls hurt",
+        "Chaos_BuyNowPayLater" => "Heal now. Hit back or owe double",
+        "Chaos_TrickShot" => "Ground, air and special hits heal you and blast foes",
         _ => "",
     }
 }
@@ -114,6 +119,28 @@ pub fn wheel_hint(key: &str) -> &'static str {
 /// The first window, or the rest between two spins of a single-entry pool.
 pub fn wheel_wait(seconds: u32) -> String {
     format!("Next spin in {seconds}s")
+}
+
+/// Live feedback on the scoreboard portraits.
+pub const PORTRAIT_BLAST: &str = "BLAST";
+pub const PORTRAIT_GUARD: &str = "GUARD";
+pub const PORTRAIT_STEAL: &str = "STEAL";
+pub const PORTRAIT_HOT: &str = "HOT!";
+pub const PORTRAIT_FULL: &str = "FULL";
+pub const PORTRAIT_BUFFED: &str = "BUFFED";
+pub const PORTRAIT_READY: &str = "READY";
+pub const PORTRAIT_PAID: &str = "PAID";
+pub const PORTRAIT_DUE: &str = "DUE";
+pub const PORTRAIT_OWED: &str = "OWED";
+pub const PORTRAIT_HEAL: &str = "HEAL";
+pub const PORTRAIT_HURT: &str = "HURT";
+pub const PORTRAIT_BOOM: &str = "BOOM!";
+pub const PORTRAIT_GROUND: &str = "GROUND";
+pub const PORTRAIT_AIR: &str = "AIR";
+pub const PORTRAIT_SPECIAL: &str = "SPECIAL";
+
+pub fn portrait_target(names: &super::PlayerNumbers, slot: usize) -> String {
+    format!("HIT {}", names.local_play_username(slot).short)
 }
 
 /// (Chaos Wheel) Hot Potato's pop text over the bomb's holder.

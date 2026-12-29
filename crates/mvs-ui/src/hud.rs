@@ -30,6 +30,7 @@ pub use package::PackageHud;
 pub mod lab_review;
 pub mod ping;
 mod pop;
+mod portrait;
 pub mod replay_bar;
 mod replay_ui;
 mod skill_shot;
@@ -588,6 +589,7 @@ pub struct Hud {
     /// (the port's own) The Chaos Wheel's status, set each step by the app, and its card (a match with a wheel).
     wheel: Option<WheelHud>,
     wheel_card: Option<WheelCard>,
+    portrait_cues: portrait::Cues,
     names: PlayerNumbers,
     /// A minion's own queue (BPI_PopText on the Watermelon, the pawn's AddPopTextToQueue), by its id.
     minion_queues: IndexMap<Fid, VecDeque<Queued>>,
@@ -978,6 +980,7 @@ impl Hud {
             gauntlet: None,
             wheel: None,
             wheel_card,
+            portrait_cues: portrait::Cues::default(),
             names,
             minion_queues: IndexMap::new(),
             minion_pops: Vec::new(),
@@ -1479,8 +1482,9 @@ impl Hud {
     }
 
     fn observe_wheel(&mut self, w: &World) {
+        self.portrait_cues.observe(w);
         let Some(c) = &mut self.wheel_card else { return };
-        c.observe_combat(w, &self.setup);
+        c.seventh = mvs_sim::world::wheel_combat::seventh(w);
         let seen = c.observe(self.wheel.as_ref());
         if seen.rolled {
             self.sounds.push(wheel::ROLL_SOUND.to_owned());
@@ -1868,7 +1872,12 @@ impl Hud {
                 self.scoreboard.hide(real);
             }
             Event::PopText { fighter, kind, stacks, gain, params } => {
-                self.pop_text(w, *fighter, *kind, f64::from(*stacks), *gain, params.as_ref(), now);
+                // The portrait carries the fuse. Keep a single urgent warning in the fight.
+                if !matches!(kind, PopKind::HotPotato)
+                    || w.wheel.as_ref().is_some_and(|s| (1..=60).contains(&(s.change_at - w.flow.tick)))
+                {
+                    self.pop_text(w, *fighter, *kind, f64::from(*stacks), *gain, params.as_ref(), now);
+                }
             }
             // Buff_Enlarge SpawnVFX @99-664: UI_Functions PopText called directly, attached to the owner.
             Event::EnlargeFx { fighter, begin: true } => {
@@ -2203,7 +2212,7 @@ impl Hud {
             }
             // Buff_TransferDebuffs @1067-1571.
             PopKind::Transferred => queued(fighter, &x.transferred, [0.0, 1.0, 0.204562, 1.0], 1.0, [0.0, 0.0, 250.0]),
-            // (the port's own Chaos Wheel's Hot Potato: the Chaos tier's orange, shown at once each second)
+            // (the port's own Chaos Wheel's Hot Potato: the Chaos tier's orange in the final second)
             PopKind::HotPotato => now1(custom_text::HOT_POTATO, 0.9, [1.0, 0.35, 0.05, 1.0], [0.0, 0.0, 300.0]),
             // (the port's own Parry: DODGED's place, a gold of its own and a size up)
             PopKind::Parried => {
@@ -2385,14 +2394,8 @@ impl Hud {
             let Some(p) = at(k) else { continue };
             let i = k >> 1;
             if k & 1 == 1 {
-                let start = out.elements.len();
                 if self.tops[i].draw(fonts, out, p.x, p.y, dpi) {
                     self.drawn.push(Part::Top(i));
-                    if let Some(c) = &self.wheel_card
-                        && !f.ghosts.get(i).copied().unwrap_or(false)
-                    {
-                        c.draw_gauges(i, p, dpi, out.elements.len() > start, out);
-                    }
                 }
             } else if self.huds[i].draw(fonts, out, p.x, p.y, dpi) {
                 self.drawn.push(Part::Bottom(i));
@@ -2422,6 +2425,14 @@ impl Hud {
         self.scoreboard.tick(&self.res, now, real, f.round_time_remaining, &mut self.sounds);
         if self.scoreboard.draw(fonts, out, size[0], size[1], dpi) {
             self.drawn.push(Part::Scoreboard);
+            self.portrait_cues.draw(
+                &self.scoreboard,
+                &self.names,
+                self.setup.ui.hud_position_bottom,
+                f.ghosts,
+                fonts,
+                out,
+            );
         }
         // (the port's own) the Gauntlet's wave bar, event card, XP bar and build strip, under the clock just painted
         if self.setup.mode == MODE_GAUNTLET
@@ -2434,7 +2445,7 @@ impl Hud {
         }
         // (the port's own) the Chaos Wheel's card, under the clock just painted
         if let Some(c) = &mut self.wheel_card
-            && c.draw(self.wheel.as_ref(), &self.scoreboard, &self.setup, fonts, out)
+            && c.draw(self.wheel.as_ref(), &self.scoreboard, &self.setup, &self.portrait_cues, fonts, out)
         {
             self.drawn.push(Part::Wheel);
         }

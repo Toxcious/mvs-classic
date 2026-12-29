@@ -7,6 +7,7 @@ use mvs_sim::setup::Wheel;
 use mvs_sim::world::World;
 use mvs_sim::world::wheel::{WheelSaved, WheelState};
 use mvs_sim::world::wheel_combat::{Combat, Cue, Damage, Player};
+use mvs_sim::world::wheel_risk::{Moves, Outcome, Player as RiskPlayer, Risk, Timed};
 use mvs_trace::{Obj, Value};
 
 use crate::conv::{Plain, plain_struct};
@@ -34,6 +35,31 @@ plain_struct!(Combat {
     "seventhAt" = seventh_at,
     "cues" = cues,
 });
+
+plain_struct!(Timed {
+    "fuseAt" = fuse_at,
+    "rollAt" = roll_at,
+    "face" = face,
+    "debt" = debt,
+    "borrowed" = borrowed,
+    "paidAt" = paid_at,
+});
+plain_struct!(Moves {
+    "poseUntil" = pose_until,
+    "showReady" = show_ready,
+    "doubled" = doubled,
+    "tricks" = tricks,
+    "trickAt" = trick_at,
+    "casts" = casts,
+    "firstCast" = first_cast,
+    "firstActor" = first_actor,
+    "pending" = pending,
+});
+plain_struct!(RiskPlayer { "timed" = timed, "moves" = moves });
+plain_struct!(Outcome {
+    "slot" = slot, "until" = until, "burst" = burst, "face" = face, "paid" = paid, "owed" = owed,
+});
+plain_struct!(Risk { "players" = players, "seed" = seed, "results" = results });
 
 plain_struct!(WheelState {
     "also" = also,
@@ -76,6 +102,9 @@ pub fn rest_put(w: &World, x: &Wx, o: &mut Vec<(&'static str, Value)>) {
         if !st.combat.players.is_empty() {
             o.push(("wheelCombat", st.combat.to_value(x)));
         }
+        if !st.risk.players.is_empty() || !st.risk.results.is_empty() {
+            o.push(("wheelRisk", st.risk.to_value(x)));
+        }
     }
 }
 
@@ -92,6 +121,13 @@ pub fn rest_load(w: &mut World, ob: &Obj, l: &mut Lx) {
         } else {
             st.combat = Combat::default();
         }
+        if let Some(risk) = ob.get("wheelRisk") {
+            l.at("wheelRisk", |l| st.risk.load_value(risk, l));
+        } else {
+            // An idle frame still needs the match seed for its next High Roller window.
+            st.risk.players.clear();
+            st.risk.results.clear();
+        }
     }
 }
 
@@ -106,5 +142,49 @@ mod tests {
         w.chaos = mvs_mutators::ChaosRate::Rare;
         w.two = true;
         assert_eq!(setup_of(&setup_put(&w)), Ok(w));
+    }
+
+    #[test]
+    fn risk_round_trip_clears_the_players_but_keeps_the_seed_between_windows() {
+        use mvs_sim::setup::{MatchPlayer, MatchSetup};
+        use mvs_sim::state::hash_of;
+
+        let player = |c: &str| MatchPlayer { character: Some(c.to_owned()), ..MatchPlayer::default() };
+        let setup = MatchSetup {
+            players: vec![player("shaggy"), player("superman")],
+            wheel: Some(Wheel::of(vec!["Chaos_HighRoller".to_owned()])),
+            ..MatchSetup::default()
+        };
+        let Some(mut h) = crate::harness::fresh(&setup, 73) else { return };
+        h.step_recorded();
+        let Value::Obj(idle) = h.record().world.rest else { panic!("world rest") };
+        assert!(idle.get("wheelRisk").is_none());
+
+        mvs_sim::world::wheel::change_to(&mut h.w, Some(0));
+        let risk = &mut h.w.wheel.as_mut().unwrap().risk;
+        risk.players[0].timed = Timed { fuse_at: 21, roll_at: 45, face: 3, borrowed: 32.5, debt: 4.0, paid_at: 16 };
+        risk.players[1].moves = Moves {
+            pose_until: 37,
+            show_ready: 81,
+            doubled: true,
+            tricks: 2,
+            trick_at: 18,
+            casts: vec![3, 5],
+            first_cast: 3,
+            first_actor: 7,
+            pending: true,
+        };
+        risk.results.push(Outcome { slot: 1, until: 27, face: 6, ..Outcome::default() });
+        let expected = hash_of(risk);
+        let Value::Obj(active) = h.record().world.rest else { panic!("world rest") };
+        let mut l = Lx::new(&h.w, &h.book);
+        rest_load(&mut h.w, &idle, &mut l);
+        let risk = &mut h.w.wheel.as_mut().unwrap().risk;
+        assert!(risk.players.is_empty());
+        assert_eq!(risk.seed, 73);
+        risk.seed = 0;
+        rest_load(&mut h.w, &active, &mut l);
+        assert!(l.misses.is_empty(), "the load missed {:?}", l.misses);
+        assert_eq!(hash_of(&h.w.wheel.as_ref().unwrap().risk), expected);
     }
 }

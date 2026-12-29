@@ -42,7 +42,7 @@ use crate::rng::Rng;
 use crate::setup::{MatchSetup, Wheel};
 use crate::world::own_rules::{self, Rule};
 use crate::world::wheel_events::{self, WheelEvent};
-use crate::world::{World, blast, flow, items, mutators, wheel_combat};
+use crate::world::{World, blast, flow, items, mutators, wheel_combat, wheel_risk};
 
 /// A Random Items window's first item, in seconds into the window. The build's spawner gives its first 12.5 s after
 /// it starts, one item a 20 s window; the rule's own rate is quicker.
@@ -111,6 +111,7 @@ pub struct WheelState {
     pub swap_teams: Vec<i32>,
     pub swap_kept: bool,
     pub combat: wheel_combat::Combat,
+    pub risk: wheel_risk::Risk,
 }
 
 /// What the app and the HUD read of the rule each frame (`status`). The indexes are into the set-up's pool
@@ -181,6 +182,7 @@ pub fn new_state(setup: &MatchSetup, seed: i32) -> Option<WheelState> {
         swap_teams: Vec::new(),
         swap_kept: false,
         combat: wheel_combat::Combat::default(),
+        risk: wheel_risk::Risk { seed, ..Default::default() },
     })
 }
 
@@ -383,6 +385,7 @@ pub fn wheel_latent(w: &mut World) {
         return;
     }
     wheel_combat::tick(w);
+    wheel_risk::tick(w);
     wheel_events::latent(w);
     let tick = w.flow.tick;
     if state(w).from < 0 {
@@ -397,6 +400,7 @@ pub fn wheel_latent(w: &mut World) {
     }
     if w.flow.match_over {
         wheel_combat::end(w);
+        wheel_risk::end(w, false);
         state_mut(w).over = true;
         // (the results read each player's own fighter: its team back)
         wheel_events::swap_back(w);
@@ -517,11 +521,14 @@ fn begin_window(w: &mut World) {
             give(w, f, cls);
         }
     }
+    // Set the bill after a simultaneous Fresh Start or Damage Swap has settled.
+    wheel_risk::begin(w);
 }
 
 /// A window's end: each of its mutators off every fighter (`buffs::remove_buff`: K2_DestroyActor, its EndPlay and
 /// the state manager's end pass), then the rule's own tail; or Random Items' spawner stopped.
 fn end_window(w: &mut World) {
+    wheel_risk::end(w, true);
     wheel_combat::end(w);
     wheel_events::end(w);
     for i in on_indexes(w) {
@@ -632,6 +639,7 @@ pub fn change_to(w: &mut World, index: Option<usize>) {
 /// Fighter: the window's mutator on it, as the build gives a match's own mutators at each respawn.
 pub fn wheel_fighter_spawned(w: &mut World, f: FighterId) {
     wheel_combat::spawned(w, f);
+    wheel_risk::spawned(w, f);
     for cls in on_classes(w) {
         if !is_world_class(w, cls) {
             give(w, f, cls);
@@ -642,6 +650,10 @@ pub fn wheel_fighter_spawned(w: &mut World, f: FighterId) {
 /// `wheelReset`: the World's reset made a new item area (a Lab reset: a new level); a Random Items window on gets
 /// the rule's spawner again from there.
 pub fn wheel_reset(w: &mut World) {
+    wheel_risk::end(w, false);
+    if w.wheel.is_some() {
+        wheel_risk::begin(w);
+    }
     wheel_combat::end(w);
     wheel_combat::begin(w);
     if !w.wheel.as_ref().is_some_and(|s| s.items) {

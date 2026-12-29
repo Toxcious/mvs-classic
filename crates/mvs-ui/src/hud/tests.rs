@@ -256,6 +256,7 @@ fn local_play_hud_keeps_names_and_sparse_controller_numbers() {
         let mut hud = Hud::new(&bundle, &text, &h.w, &s).expect("the HUD");
         hud.set_local_controllers(&[(0, 0), (1, 2)]);
         assert_eq!(hud.players[0].username, "SAM");
+        assert_eq!(custom_text::portrait_target(&hud.names, 1), "HIT P3");
         let attached = &hud.huds[1].t;
         let marker = attached.find("UI_IGv3_PlayerMarker");
         let meter = attached.find_in(marker, "UI_IGv3_DodgeMeter");

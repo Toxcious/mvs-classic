@@ -498,6 +498,7 @@ const WORLD: &[(&str, &str)] = &[
     ("gauntlet", "modes::gauntlet"),
     ("wheel", "world::wheel"),
     ("wheelCombat", "world::wheel_combat"),
+    ("wheelRisk", "world::wheel_risk"),
     ("newPawns", "world::pawns"),
 ];
 

@@ -626,7 +626,7 @@ pub(super) fn spawned_hit(
     let post = taken + w.fighter(vic).stats.damage; // CurrentDamage after ApplyDamage, a float32
     let (mut k, kd) = knock_pair(&hp, post, t.hit_pause);
     // VacuumInfo.UseVacuumKnockBack: as in apply_hit, from the dealer actor.
-    let vac = match &p.vacuum_info {
+    let mut vac = match &p.vacuum_info {
         Some(v) if v.use_vacuum_knock_back.unwrap_or(false) => Some(actor_vacuum(w, pr, vic, v)),
         _ => None,
     };
@@ -648,6 +648,14 @@ pub(super) fn spawned_hit(
     let mut vy = ny * k.speed;
     if vy == 0.0 && vx != 0.0 {
         vy = 0.001;
+    }
+    if boxed
+        && taken > 0.0
+        && inst == att
+        && pr.a.is_some()
+        && crate::world::wheel_risk::moves::struck(w, inst, vic, pr.attack_id, pr.a)
+    {
+        boost_launch(&mut vx, &mut vy, &mut vac, 2.0);
     }
     (vx, vy) = keep_pending_launch(w, vic, vx, vy);
     (vx, vy) = buff::apply_knock_back_multipliers(w, vic, vx, vy, true);

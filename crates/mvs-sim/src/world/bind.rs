@@ -57,6 +57,16 @@ pub fn intern_setup(names: &mut Names, setup: &crate::setup::MatchSetup) {
     for s in &setup.mutators {
         intern(names, s);
     }
+    // Only the matches that use these new hit and grey health IDs need to intern them.
+    // Adding them to the shared name table would renumber unrelated replays.
+    if let Some(wheel) = &setup.wheel {
+        use super::own_rules::Rule;
+        for key in &wheel.pool {
+            if matches!(Rule::of_key(key), Some(Rule::HighRoller | Rule::PressureCooker | Rule::TrickShot)) {
+                intern(names, key);
+            }
+        }
+    }
     if let Some(crate::setup::MatchMode::Tutorial { actor, .. }) = &setup.mode {
         intern(names, actor);
     }

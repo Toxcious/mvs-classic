@@ -136,6 +136,22 @@ fn give_shield(w: &mut World, f: FighterId, b: BuffRef) {
     defense::add_temp_health_pack(w, f, kind, SHIELD, can_override, 0.0);
 }
 
+/// The active Shields Up pack's refill progress, 1 while full. A hit can arrive after this tick's buff pass.
+pub fn shield_refill(w: &World, f: FighterId) -> Option<Real> {
+    let pawn = w.fighter(f);
+    let b = pawn.buffs.buffs.iter().find(|b| b.frames > 0.0 && b.class == BuffClass::MutatorGreyHealth)?;
+    let BuffExt::Chaos(e) = &b.ext else { return None };
+    let (kind, _) = shield_kind(w, f, BuffRef { fighter: f, serial: b.serial })?;
+    let shield = pawn.stats.temp_health.iter().find(|p| p.kind == kind).map_or(0.0, |p| p.amount);
+    Some(if shield >= SHIELD {
+        1.0
+    } else if shield < e.shield || pawn.stats.damage > e.damage {
+        0.0
+    } else {
+        crate::real(e.quiet) / latent_frames(SHIELD_QUIET)
+    })
+}
+
 /// Shields Up's tick: a hit is a fall of the pack's health or a rise of the damage; `SHIELD_QUIET` seconds with
 /// none and a pack below `SHIELD` give it again whole.
 fn shields_up_tick(w: &mut World, f: FighterId, b: BuffRef) -> bool {

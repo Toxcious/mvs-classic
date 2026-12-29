@@ -303,7 +303,7 @@ plain_struct!(mvs_sim::world::items::ItemArea {
 plain_struct!(mvs_sim::world::mutators::WorldMutator { "bound" = bound, "chosen" = chosen, "cls" = cls, "delayAt" = delay_at });
 plain_struct!(mvs_sim::world::flow::WorldMutatorHandler { "buffs" = buffs });
 
-const REST_KEYS: [&str; 29] = [
+const REST_KEYS: [&str; 30] = [
     "blast",
     "blastOuter",
     "blastShrinkBy",
@@ -332,6 +332,7 @@ const REST_KEYS: [&str; 29] = [
     "waves",
     "wheel",
     "wheelCombat",
+    "wheelRisk",
     "worldMutators",
 ];
 

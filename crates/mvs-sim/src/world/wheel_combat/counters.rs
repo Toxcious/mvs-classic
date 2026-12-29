@@ -6,7 +6,7 @@ use crate::actors::ActorRef;
 use crate::combat::phases;
 
 const REVENGE_TICKS: i32 = 180;
-const STEAL_TICKS: i32 = 120;
+pub const STEAL_TICKS: i32 = 120;
 
 /// Give the player credit without passing the bonus back through the dealer's on-damage rules.
 fn reward(w: &mut World, slot: usize, victim: FighterId, kind: i32, damage: Real, heal: Real) {

@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::world::wheel_risk::moves as wheel_moves;
 
 // ---- the call surface of actions: the button presses of a frame, attack execution and the attack spam
 // delay
@@ -1203,6 +1204,7 @@ pub fn taunt_press(w: &mut World, f: FighterId, slot: i32, in_hitpause: bool) {
     attack_begin(w, f, true);
     w.fighter_mut(f).abilities.attack_slot = br.ability_slot.unwrap_or(-1);
     start_montage(w, f, attack, &PROXY_NONE, None);
+    wheel_moves::taunt(w, f, attack);
 }
 
 /// `rowOk`'s row of a branch: its conditions (an empty one the none name) and ability slot.
@@ -1293,6 +1295,9 @@ pub fn free_action(w: &mut World, f: FighterId, b: Btn) -> bool {
             attack_begin(w, f, true);
             w.fighter_mut(f).abilities.attack_slot = e.ability_slot.unwrap_or(-1);
             start_montage(w, f, e.montage, &PROXY_ATTACK, None);
+            if !e.item {
+                wheel_moves::attack(w, f, e.montage, b, air);
+            }
             // The air special's free start (ubergraph 118583 -> 30916, after the montage play): AirSpecialNumber + 1
             // unless ByPassAirAttack (the attack has no AirSpecialLimitCondition). No movement mode test here.
             let limit = crate::name!("AirSpecialLimitCondition_C");
@@ -1353,7 +1358,8 @@ pub fn force_attack(w: &mut World, f: FighterId, row: &AttackEntry) -> bool {
         return false;
     };
     let d = dir_of(d).expect("an attack row's direction byte");
-    let sd = swapped_dir(w, f, Some(b), d, in_air(w, f));
+    let air = in_air(w, f);
+    let sd = swapped_dir(w, f, Some(b), d, air);
     let Some(e) = pick_attack(w, f, b, sd, d, Some(std::slice::from_ref(row))) else { return false };
     if spammed_attack(w, f, b, sd, e.montage, d) {
         return false;
@@ -1364,6 +1370,9 @@ pub fn force_attack(w: &mut World, f: FighterId, row: &AttackEntry) -> bool {
     w.fighter_mut(f).abilities.attack_slot = e.ability_slot.unwrap_or(-1);
     // Unverified: BPI_ForceAttack's play is taken as one of BaseFighter's free-attack proxies (BeginAttack = false).
     start_montage(w, f, e.montage, &PROXY_ATTACK, None);
+    if !e.item {
+        wheel_moves::attack(w, f, e.montage, b, air);
+    }
     true
 }
 
@@ -1521,6 +1530,7 @@ pub fn execute_branch(
     // A taunt's row has no button (tauntBranch).
     let proxy = if br.button.is_empty() { PROXY_NONE } else { PROXY_BRANCH_ATTACK };
     start_montage(w, f, attack, &proxy, None);
+    wheel_moves::branch(w, f, attack, &br.button);
     true
 }
 
@@ -1629,6 +1639,7 @@ pub fn fire_spam_delayed(w: &mut World, f: FighterId) {
     let s = w.fighter_mut(f).controls.spam_delayed.take().expect("the delayed attack tested above");
     // BranchManagerGetAttack @147 takes DelayedSpammedAttackDirection as its UnmodifiedDir too, so the override check
     // compares the kept row direction, not the live stick.
+    let air = in_air(w, f);
     let Some(e) = pick_attack(w, f, s.b, s.d, s.d, None) else { return };
     // Trigger Current Attack Client(DelayedSpammedAttackForceDir, DelayedSpammedAttackUnmoddedDir) @333: the attack
     // path's MoveXAxisValue = InputAxisX and RightStickInputX, the last press's.
@@ -1656,6 +1667,9 @@ pub fn fire_spam_delayed(w: &mut World, f: FighterId) {
     stop_active_grouped(w, f);
     // Trigger Current Attack Client's play @12224
     start_montage(w, f, e.montage, &PROXY_BRANCH_ATTACK, None);
+    if !e.item {
+        wheel_moves::attack(w, f, e.montage, s.b, air);
+    }
     // the trigger's exit (@5768-6036)
     clear_foreign_windows(w, f, false);
 }

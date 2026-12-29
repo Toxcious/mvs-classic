@@ -296,8 +296,7 @@ pub struct WheelCard {
     pool: Vec<usize>,
     names: Vec<String>,
     seen: Option<Track>,
-    gauges: Vec<mvs_sim::world::wheel_combat::Gauges>,
-    seventh: Option<(u8, i32)>,
+    pub(super) seventh: Option<(u8, i32)>,
 }
 
 /// What the card keeps of the last observe: its mutator on, its next, whether the next had landed, the furthest
@@ -382,21 +381,7 @@ impl WheelCard {
         };
         t.widget_mut(root).vis = Vis::Collapsed;
         let names = names.iter().map(|s| s.to_uppercase()).collect();
-        WheelCard {
-            t,
-            badge,
-            label,
-            count,
-            first,
-            also,
-            fill,
-            pool,
-            names,
-            still: None,
-            seen: None,
-            gauges: Vec::new(),
-            seventh: None,
-        }
+        WheelCard { t, badge, label, count, first, also, fill, pool, names, still: None, seen: None, seventh: None }
     }
 
     /// After each observe: what changed since the last one. A status that shows no card (before the start, the
@@ -437,6 +422,7 @@ impl WheelCard {
         h: Option<&WheelHud>,
         board: &super::fixed::Scoreboard,
         setup: &super::HudSetup,
+        cues: &super::portrait::Cues,
         fonts: &mut Fonts,
         out: &mut ElementList,
     ) -> bool {
@@ -491,7 +477,7 @@ impl WheelCard {
         let plate = Plate::new(double);
         let cx = r[0] + r[2] / 2.0;
         // A double draw spans both inner names on a crowded scoreboard. Clear that row on either HUD edge.
-        let gap = if double
+        let gap: f64 = if double
             && (0..setup.players.len())
                 .filter_map(|i| board.slot_rect(i))
                 .any(|[x, _, w, _]| x < cx + plate.half * dpi && x + w > cx - plate.half * dpi)
@@ -500,8 +486,12 @@ impl WheelCard {
         } else {
             0.0
         };
+        let bottom = setup.ui.hud_position_bottom;
+        let clock_edge = if bottom { r[1] } else { r[1] + r[3] };
+        let gap =
+            gap.max(cues.clearance(board, [cx - plate.half * dpi, cx + plate.half * dpi], clock_edge, bottom) / dpi);
         let cx = cx / dpi;
-        let y = if setup.ui.hud_position_bottom { r[1] / dpi - gap - HEIGHT } else { (r[1] + r[3]) / dpi + gap };
+        let y = if bottom { r[1] / dpi - gap - HEIGHT } else { (r[1] + r[3]) / dpi + gap };
         let centre = [cx * dpi, (y + HEIGHT / 2.0) * dpi];
         let x = self.t.widget_mut(root);
         x.vis = Vis::HitTestInvisible;

@@ -528,14 +528,12 @@ pub fn apply_hit_behind_entry(
     if vy == 0.0 && vx != 0.0 {
         vy = 0.001; // Calculate Knock Back: a flat launch gets Z 0.001
     }
-    // Seventh Heaven triples only this blow, never an earlier launch held through hitpause.
-    if hit_box && taken > 0.0 && crate::world::wheel_combat::struck(w, att, vic, true) {
-        vx *= 3.0;
-        vy *= 3.0;
-        // A full-strength vacuum replaces the velocity below, so scale its endpoint too.
-        if let Some(v) = &mut vac {
-            v.vx *= 3.0;
-            v.vy *= 3.0;
+    if hit_box && taken > 0.0 {
+        if crate::world::wheel_combat::struck(w, att, vic, true) {
+            boost_launch(&mut vx, &mut vy, &mut vac, 3.0);
+        }
+        if crate::world::wheel_risk::moves::struck(w, att, vic, attack_id, None) {
+            boost_launch(&mut vx, &mut vy, &mut vac, 2.0);
         }
     }
     (vx, vy) = keep_pending_launch(w, vic, vx, vy);

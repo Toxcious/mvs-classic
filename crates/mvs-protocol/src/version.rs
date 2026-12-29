@@ -42,7 +42,9 @@
 /// lobby.fighters message. A mismatch fails admission with the fighters code. match.record marks modded games.
 /// queue.found names the join it answers (`draw`).
 /// 43: the Chaos Wheel pool adds bits 37 to 41 for Revenge, Overload, Combo Breaker, Pickpocket and Seventh Heaven.
-pub const PROTOCOL: u32 = 43;
+/// 44: the Chaos Wheel pool adds bits 42 to 46 for Showoff, Pressure Cooker, High Roller, Buy Now, Pay Later
+/// and Trick Shot.
+pub const PROTOCOL: u32 = 44;
 
 /// The version of what a server needs to know to referee another server's match (`crate::match_server`): a match's
 /// packets, the referee's rules and the match requests. Bumped by hand by a change to any of them, apart from

@@ -989,6 +989,55 @@ impl Scoreboard {
         Some([m.transform[4], m.transform[5], m.size[0] * m.transform[0], m.size[1] * m.transform[3]])
     }
 
+    /// (the port's own) The Chaos Wheel strip follows the edge of the portrait facing the stage.
+    /// Its x and width come from that edge. The y range includes visible labels and meters in its column.
+    pub(super) fn portrait_strip(&self, player: usize) -> Option<([f64; 4], f64)> {
+        use crate::slate::{bounds, visible_in_hierarchy};
+
+        let s = self.slots.get(player)?.as_ref()?;
+        let t = &self.t;
+        let portrait = s.portrait.w;
+        let plate = t.find_in(portrait, "shearContainer");
+        if !visible_in_hierarchy(t, plate) {
+            return None;
+        }
+        let m = t.painted(plate)?;
+        // Both Image_118 and colorBar span this sheared box. The two edges have different centres.
+        let x = m.transform[4] + if s.position_bottom { 0.0 } else { m.transform[2] * m.size[1] };
+        let width = m.transform[0] * m.size[0];
+        let [_, mut top, _, mut bottom] = bounds(&m.transform, m.size[0], m.size[1]);
+        let meter = t.find_in(s.w, "UI_IGv3_DodgeMeter");
+        let damage = t.find_in(s.w, "UI_IGv3_Percentage");
+        let cooldowns = t.find_in(s.w, "UI_IGv3_Cooldowns");
+        let username = t.find_in(portrait, "usernameLabel");
+        for w in [
+            username,
+            t.find_in(portrait, "LeaderLabel"),
+            t.find_in(portrait, "WBP_Quadrilateral"),
+            t.find_in(meter, "outline"),
+            t.find_in(damage, "container"),
+            t.find_in(damage, "grayPercentage"),
+            t.find_in(cooldowns, "cooldownContainer"),
+        ] {
+            // A blank username still has a line box below the upper plate.
+            if w == username && t.widget(w).text.trim().is_empty() {
+                continue;
+            }
+            // A hidden widget retains its last paint.
+            if let Some(p) = t.painted(w)
+                && visible_in_hierarchy(t, w)
+            {
+                let [left, y0, right, y1] = bounds(&p.transform, p.size[0], p.size[1]);
+                if left < x + width && right > x {
+                    top = top.min(y0);
+                    bottom = bottom.max(y1);
+                }
+            }
+        }
+        let opacity = t.widget(t.root()).opacity * t.widget(self.main).opacity * t.widget(s.w).opacity;
+        Some(([x, top, width, bottom - top], opacity))
+    }
+
     /// (the port's own) A Waves run's counter in modeLabel and its clock in the clock's label, each frame; the clock's
     /// digits even, so the centred clock does not shake as its hundredths change.
     pub fn waves(&mut self, counter: &str, clock: &str) {

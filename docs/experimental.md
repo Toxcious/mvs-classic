@@ -133,13 +133,17 @@ two) plays every match with the wheel at its default settings: 20 second windows
 Chaos rate, every mutator in the pool, no two at once (`mvs-app` `online/tables.rs` `with_mode_rules`; each game
 builds the rule itself, as it builds a queue match's tables).
 
-- The pool (`mvs-mutators`, each with its tier): Mild (sky blue): Giant, Miniature, Low Gravity, Air Show,
-  Shields Up, Moon Jump, Heavyweight, Vampire, Black Hole, Revenge; Wild (violet): Big Head, Unlimited Jumps, Ability Frenzy, Heavy
-  Hitters, Double Damage, Ice Charge, Freeze Touch, Random Items, Grow, Featherweight, Dodge Frenzy, Projectile
-  Party, Rising Lava, Ghosts, Ice Rink, Wind, Blackout, Overload, Combo Breaker, Pickpocket; Chaos (hot orange):
-  Seventh Heaven, Sudden Death (Instant Kill), Shrinking Arena (Final Point
-  Shrink), Bomb Rain, and the events Damage Swap, Shuffle, Fresh Start, Underdog, Hot Potato, Body Swap. The reel and the card show a mutator in its tier's colour. Not on the wheel: Silly (a
-  whole-match rule).
+- The wheel has 47 picks (`mvs-mutators`). The reel and the card show each pick in its tier's colour.
+  Silly remains a whole-match rule.
+  - **Mild** (sky blue) includes Giant, Miniature, Low Gravity, Air Show, Shields Up, Moon Jump, Heavyweight,
+    Vampire, Black Hole and Revenge.
+  - **Wild** (violet) includes Big Head, Unlimited Jumps, Ability Frenzy, Heavy Hitters, Double Damage,
+    Ice Charge, Freeze Touch, Random Items, Grow, Featherweight, Dodge Frenzy, Projectile Party, Rising Lava,
+    Ghosts, Ice Rink, Wind, Flood, Storm Flood, Blackout, Overload, Combo Breaker, Pickpocket, Showoff and
+    Trick Shot.
+  - **Chaos** (hot orange) includes Sudden Death (Instant Kill), Shrinking Arena (Final Point Shrink),
+    Bomb Rain, Damage Swap, Shuffle, Fresh Start, Underdog, Hot Potato, Body Swap, Seventh Heaven,
+    Pressure Cooker, High Roller and *Buy Now, Pay Later*.
 - On the wheel, two of the build's mutators end with their window: Sudden Death's 200 damage is taken back off a
   fighter alive at the end (a hit taken in the window stays), and Shrinking Arena plays Final Point Shrink's
   shrink over half the window whenever it comes, then puts the blast box back whole at the end. Shrinking Arena
@@ -193,6 +197,21 @@ builds the rule itself, as it builds a queue match's tables).
     waits two seconds between steals. Other sources of invulnerability do not count.
   - Seventh Heaven shares seven pips under the wheel. Every seventh direct hit adds 40 damage and triples
     the launch. Projectiles and damage over time leave the count alone.
+- Five more rules run only on the wheel (`mvs-sim` `world/wheel_risk.rs`). They work on any stage. Progress
+  stays with the fighter during Body Swap and resets on respawn. Damage must get past grey health to count.
+  - **Showoff** starts a five-second cooldown when you taunt. Avoid enemy damage for a second to heal 35
+    and double the knockback of your next attack. Starting that attack spends the boost even if you miss.
+    Getting hurt during the pose costs 25 extra damage and cancels the reward.
+  - **Pressure Cooker** gives each fighter a five-second fuse. Deal damage to an opponent to reset it.
+    If it runs out, take 40 damage and fly straight up. The fuse starts again. A hit at the deadline counts.
+  - **High Roller** rolls a separate die for each live fighter every five seconds. A 1, 2 or 3 deals 40, 20
+    or 10 damage respectively. A 4 heals 20, a 5 heals 40 and a 6 heals 50 and grants 30 grey health.
+  - **Buy Now, Pay Later** heals up to 60 when the window opens. You owe only what you healed. Each point
+    of damage dealt to an opponent pays off one point. At the next change, take twice the unpaid balance.
+    A ring-out, a Lab reset or the end of the match clears the debt without collecting it.
+  - **Trick Shot** rewards landing a grounded normal, an aerial normal and a special in any order. The
+    move's type at the start counts even if you land before it hits. Complete the set to heal 30 and blast
+    opponents within 350 units for 35 damage. The set then clears so you can earn the reward again.
 - The wheel's events (`mvs-sim` `world/wheel_events.rs`, the wheel's only) act at a window's start, some also at
   its end: Damage Swap (the live player with the most damage and the one with the least trade it), Shuffle (every
   live player moved to another's place, its motion stopped), Fresh Start (every damage halved), Underdog (the
@@ -234,8 +253,16 @@ builds the rule itself, as it builds a queue match's tables).
   the bottom. The wheel turns one notch per name. The hub counts down to the change. Halfway through the
   warning the pointer stops on the first pick's colour and a line under each name explains the effect.
   The ink flares behind the wheel for 26 ticks on landing. The hint stays until the next spin.
-  Add a hint in `hud/custom_text.rs` (`wheel_hint`) for every new key.
+  Add a short hint without numbers in `hud/custom_text.rs` (`wheel_hint`) for every new key.
   The bar shows the time to the next change, including after an instant event like Shuffle.
+- Personal progress sits below a top portrait or above a bottom portrait. The strips follow the scoreboard
+  position in the interface settings. Seventh Heaven keeps its shared count by the wheel.
+  - Overload shows charge. Combo Breaker tracks recent damage, protection and cooldown. Revenge names the
+    target while you can hit back. Pickpocket shows the cooldown after a steal.
+  - Hot Potato's fuse follows the holder. Freeze Touch counts hits and Shields Up shows refill progress.
+    Underdog briefly highlights the chosen portrait.
+  - Showoff signals when the boost is ready. Pressure Cooker shows the fuse. High Roller briefly shows
+    the roll. *Buy Now, Pay Later* shows the amount due. Trick Shot marks the moves you have landed.
 - The motion follows the match ticks. Only the sound cues keep a history, so a rollback across the landing
   doesn't ring the bell again. The wheel loads its own UI effects for the spin, the clicks, the bell with
   the first pick's tier sound, and activation. A single-entry pool skips the spin and goes straight to the bell.

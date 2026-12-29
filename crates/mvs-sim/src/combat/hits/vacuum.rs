@@ -52,6 +52,17 @@ pub(super) fn combo_decay_frames(pre: &ComboDecayPreOut, hitstun: Real) -> Decay
     DecayFrames { dmg: pre.dmg, hitstun_frames: fh::timer_count(sec), hitstun_sec: sec }
 }
 
+/// Showoff and Seventh Heaven scale the new launch before it competes with one held through hitpause.
+/// A full vacuum replaces the velocity, so scale its endpoint too.
+pub(super) fn boost_launch(vx: &mut Real, vy: &mut Real, vac: &mut Option<VacuumKnockbackOut>, factor: Real) {
+    *vx *= factor;
+    *vy *= factor;
+    if let Some(v) = vac {
+        v.vx *= factor;
+        v.vy *= factor;
+    }
+}
+
 /// Calculate Knock Back, both paths: per axis the new launch only replaces a pending KnockbackLaunchVelocity (a hit
 /// inside the victim's hitpause) when its magnitude is larger.
 pub(super) fn keep_pending_launch(w: &World, vic: FighterId, vx: Real, vy: Real) -> (Real, Real) {

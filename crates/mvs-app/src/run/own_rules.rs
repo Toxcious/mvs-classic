@@ -6,6 +6,7 @@ use super::*;
 /// Leave the splash at the hit. Interpolate the fighter separately so the shield and healing travel with them.
 pub(super) fn wheel_pulses(w: &World, alpha: f32, pulses: &mut Vec<mvs_render::wheel_fx::Pulse>) {
     let Some(wheel) = &w.wheel else { return };
+    use mvs_sim::world::wheel_combat::{OVERLOAD, TRICK};
     for c in &wheel.combat.cues {
         let slot = usize::try_from(c.slot).expect("a player slot");
         let f = w.fighter(w.players[slot]);
@@ -17,7 +18,7 @@ pub(super) fn wheel_pulses(w: &World, alpha: f32, pulses: &mut Vec<mvs_render::w
         let y = b.prev_y + (b.y - b.prev_y) * alpha;
         let age = (mvs_sim::real(w.flow.tick - c.tick) + alpha - 1.0).max(0.0);
         pulses.push(mvs_render::wheel_fx::Pulse {
-            kind: c.kind,
+            kind: if c.kind == TRICK { OVERLOAD } else { c.kind },
             origin: [-c.x, c.y],
             fighter: [-x, y],
             age: age * mvs_sim::consts::DT,

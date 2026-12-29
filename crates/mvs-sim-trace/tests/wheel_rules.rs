@@ -10,7 +10,7 @@ use mvs_sim::{Event, InputState, Real, World};
 use mvs_sim_trace::harness::{self, Harness};
 
 /// The wheel's own rules and the pool's joins, in `mvs_mutators::ALL`'s order.
-const POOL: [&str; 20] = [
+const POOL: [&str; 25] = [
     "Mutator_GrowWithDamage",
     "Mutator_InstantKill",
     "Mutator_ShrinkBlastBoxLastPoint",
@@ -31,6 +31,11 @@ const POOL: [&str; 20] = [
     "Chaos_ComboBreaker",
     "Chaos_Pickpocket",
     "Chaos_SeventhHeaven",
+    "Chaos_Showoff",
+    "Chaos_PressureCooker",
+    "Chaos_HighRoller",
+    "Chaos_BuyNowPayLater",
+    "Chaos_TrickShot",
 ];
 
 fn at(key: &str) -> usize {
@@ -328,10 +333,18 @@ fn blackout_lifts_over_its_windows_last_ticks() {
 
 /// A light punch with fixed horizontal knockback so both launches can be compared at different damage.
 fn wheel_punch(w: &mut World, att: FighterId, vic: FighterId) {
+    let id = w.flow.tick;
+    punch_with_id(w, att, vic, (id, mvs_sim::names::Name::NONE));
+}
+
+fn last_move(w: &World, f: FighterId) -> (i32, mvs_sim::names::Name) {
+    let pawn = w.fighter(f);
+    (pawn.decay.attack_count, pawn.montages.montage.as_ref().expect("a played attack").montage.name)
+}
+
+fn punch_with_id(w: &mut World, att: FighterId, vic: FighterId, (id, name): (i32, mvs_sim::names::Name)) {
     use mvs_sim::combat::{DataEnum, HitPacket, hits};
     use mvs_sim::fighter::moves::V2;
-    use mvs_sim::names::Name;
-    let id = w.flow.tick;
     let p = HitPacket {
         attack_id: Some(id),
         attack_decay_type: Some(DataEnum::Value(5)),
@@ -340,7 +353,7 @@ fn wheel_punch(w: &mut World, att: FighterId, vic: FighterId) {
         knock_back_scaling: Some(0.0),
         ..HitPacket::default()
     };
-    hits::apply_hit(w, att, vic, &p, 0.0, id, Name::NONE, V2::default(), true, None);
+    hits::apply_hit(w, att, vic, &p, 0.0, id, name, V2::default(), true, None);
 }
 
 #[test]
@@ -492,18 +505,21 @@ fn combo_breaker_counts_only_the_last_two_seconds_and_rearms_after_five() {
     assert_eq!(h.w.fighter(b).invuln.invuln_count, 1, "only the other protection survives");
 }
 
+fn pair(w: &mut World, first: &str, second: &str) {
+    let wheel = w.wheel.as_mut().expect("a wheel");
+    wheel.next = i32::try_from(at(first)).unwrap();
+    wheel.also_next = i32::try_from(at(second)).unwrap();
+    wheel.change_at = w.flow.tick;
+    mvs_sim::world::wheel::wheel_latent(w);
+}
+
 #[test]
 fn two_at_once_neither_blast_triggers_the_other() {
     use mvs_sim::combat::hit::apply_direct_damage;
-    use mvs_sim::world::wheel::wheel_latent;
 
     let Some(mut h) = landed() else { return };
     let (a, b) = (h.fighter(0), h.fighter(1));
-    let wheel = h.w.wheel.as_mut().expect("a wheel");
-    wheel.next = i32::try_from(at("Chaos_Overload")).unwrap();
-    wheel.also_next = i32::try_from(at("Chaos_ComboBreaker")).unwrap();
-    wheel.change_at = h.w.flow.tick;
-    wheel_latent(&mut h.w);
+    pair(&mut h.w, "Chaos_Overload", "Chaos_ComboBreaker");
     h.w.fighter_mut(a).body.x = -100.0;
     h.w.fighter_mut(b).body.x = 100.0;
     apply_direct_damage(&mut h.w, a, 15.0, Some(b));
@@ -526,4 +542,176 @@ fn two_at_once_neither_blast_triggers_the_other() {
     idle(&mut h, 2);
     assert_eq!((damage(&h.w, a), damage(&h.w, b)), (40.0, 78.0));
     assert!(mvs_sim::fighter::invulnerable(&h.w, b));
+}
+
+fn risk(w: &World, slot: usize) -> &mvs_sim::world::wheel_risk::Player {
+    &w.wheel.as_ref().unwrap().risk.players[slot]
+}
+
+#[test]
+fn showoff_pays_at_one_second_or_punishes_the_first_hit_and_buffs_only_one_attack() {
+    use mvs_sim::combat::hit::apply_direct_damage;
+    use mvs_sim::fighter::control::{bf_taunt, free_action};
+    use mvs_sim::input::Btn;
+
+    let Some(mut h) = landed() else { return };
+    let (a, b) = (h.fighter(0), h.fighter(1));
+    change_to(&mut h.w, Some(at("Chaos_Showoff")));
+    h.w.fighter_mut(a).stats.damage = 50.0;
+    for (slot, f) in [a, b].into_iter().enumerate() {
+        bf_taunt(&mut h.w, f, 0);
+        assert_eq!(risk(&h.w, slot).moves.show_ready, h.w.flow.tick + 300);
+    }
+    idle(&mut h, 59);
+    assert_eq!(damage(&h.w, a), 50.0);
+    apply_direct_damage(&mut h.w, b, 5.0, Some(a));
+    apply_direct_damage(&mut h.w, b, 5.0, Some(a));
+    h.step_recorded();
+    assert_eq!((damage(&h.w, a), damage(&h.w, b)), (15.0, 35.0));
+    assert!(risk(&h.w, 0).moves.doubled);
+    assert!(!risk(&h.w, 1).moves.doubled);
+
+    // The same attack after a miss has ordinary knockback.
+    let mut missed = h.w.clone();
+    assert!(free_action(&mut missed, a, Btn::Special));
+    assert!(!risk(&missed, 0).moves.doubled);
+    let speed = |w: &mut World| {
+        assert!(free_action(w, a, Btn::Attack));
+        let attack = last_move(w, a);
+        punch_with_id(w, a, b, attack);
+        w.fighter(b).hit.launch.as_ref().expect("a launch").vx.abs()
+    };
+    let plain = speed(&mut missed);
+    assert!(plain > 0.0);
+    assert!((speed(&mut h.w) / plain - 2.0).abs() < 0.001);
+    assert_eq!(damage(&h.w, b), 40.0, "double the launch only");
+}
+
+#[test]
+fn trick_shot_counts_each_kind_once_by_the_move_that_started_it() {
+    use mvs_sim::fighter::{control::free_action, set_grounded};
+    use mvs_sim::input::Btn;
+
+    let Some(mut h) = landed() else { return };
+    let (a, b) = (h.fighter(0), h.fighter(1));
+    change_to(&mut h.w, Some(at("Chaos_TrickShot")));
+    h.w.fighter_mut(a).stats.damage = 50.0;
+    h.w.fighter_mut(a).body.x = -100.0;
+    h.w.fighter_mut(b).body.x = 100.0;
+    set_grounded(&mut h.w, a, false);
+    assert!(free_action(&mut h.w, a, Btn::Attack));
+    // Keep each real move name. A single placeholder name would trigger combo resistance on the third move.
+    let air = last_move(&h.w, a);
+    set_grounded(&mut h.w, a, true);
+    assert!(free_action(&mut h.w, a, Btn::Special));
+    let special = last_move(&h.w, a);
+    assert_eq!(risk(&h.w, 0).moves.tricks, 0, "starting a move is not a hit");
+    punch_with_id(&mut h.w, a, b, special);
+    punch_with_id(&mut h.w, a, b, special);
+    assert_eq!(risk(&h.w, 0).moves.tricks, 4, "one multi-hit special");
+    punch_with_id(&mut h.w, a, b, air);
+    assert_eq!(risk(&h.w, 0).moves.tricks, 6, "the aerial connected after landing");
+    assert!(free_action(&mut h.w, a, Btn::Attack));
+    let ground = last_move(&h.w, a);
+    punch_with_id(&mut h.w, a, b, ground);
+    h.step_recorded();
+    assert_eq!((damage(&h.w, a), damage(&h.w, b)), (20.0, 55.0));
+    assert_eq!(risk(&h.w, 0).moves.tricks, 0);
+    assert!(h.w.fighter(b).hit.launch.as_ref().is_some_and(|l| l.vx > 0.0));
+}
+
+#[test]
+fn pressure_cooker_resets_only_the_dealers_fuse_and_its_blast_cannot_pay_a_debt() {
+    use mvs_sim::combat::hit::apply_direct_damage;
+
+    let Some(mut h) = landed() else { return };
+    let (a, b) = (h.fighter(0), h.fighter(1));
+    h.w.fighter_mut(a).stats.damage = 17.0;
+    h.w.fighter_mut(b).stats.damage = 70.0;
+    pair(&mut h.w, "Chaos_PressureCooker", "Chaos_BuyNowPayLater");
+    assert_eq!((damage(&h.w, a), damage(&h.w, b)), (0.0, 10.0));
+    idle(&mut h, 299);
+    apply_direct_damage(&mut h.w, b, 10.0, Some(a));
+    assert_eq!((damage(&h.w, a), damage(&h.w, b)), (0.0, 20.0));
+    h.step_recorded();
+    assert_eq!((damage(&h.w, a), damage(&h.w, b)), (0.0, 60.0));
+    assert!(h.w.fighter(b).hit.launch.as_ref().is_some_and(|l| l.vy > 0.0));
+    assert_eq!(risk(&h.w, 0).timed.fuse_at, h.w.flow.tick + 299);
+    assert_eq!(risk(&h.w, 1).timed.fuse_at, h.w.flow.tick + 300);
+    change_to(&mut h.w, None);
+    assert_eq!((damage(&h.w, a), damage(&h.w, b)), (14.0, 180.0));
+}
+
+#[test]
+fn buy_now_pay_later_takes_a_last_payment_but_never_bills_a_new_life_or_a_lab_reset() {
+    use mvs_sim::combat::hit::apply_direct_damage;
+    use mvs_sim::world::{flow::respawn, wheel::wheel_reset};
+
+    let Some(mut h) = landed() else { return };
+    let (a, b) = (h.fighter(0), h.fighter(1));
+    let loan = Some(at("Chaos_BuyNowPayLater"));
+    h.w.fighter_mut(a).stats.damage = 17.0;
+    change_to(&mut h.w, loan);
+    assert_eq!(risk(&h.w, 1).timed.borrowed, 0.0);
+    let saved = h.record();
+    wheel_reset(&mut h.w);
+    change_to(&mut h.w, None);
+    assert_eq!(damage(&h.w, a), 0.0);
+    let load = mvs_sim_trace::load_frame(&mut h.w, &h.book, &saved);
+    assert!(!load.misses.iter().any(|m| m.contains("wheel")), "{:?}", load.misses);
+    assert_eq!(risk(&h.w, 0).timed.debt, 17.0);
+    let mut respawned = h.w.clone();
+    respawn(&mut respawned, a);
+    change_to(&mut respawned, None);
+    assert_eq!(damage(&respawned, a), 0.0);
+    apply_direct_damage(&mut h.w, b, 20.0, Some(a));
+    change_to(&mut h.w, None);
+    assert_eq!((damage(&h.w, a), damage(&h.w, b)), (0.0, 20.0));
+}
+
+#[test]
+fn high_roller_rolls_independently_on_the_same_tick_and_repeats_after_rollback() {
+    use mvs_sim::state::hash_of;
+
+    let Some(mut h) = landed() else { return };
+    let (a, b) = (h.fighter(0), h.fighter(1));
+    // Seeking to before the rule starts must preserve this match's dice.
+    let before = h.record();
+    let mut straight = h.w.clone();
+    change_to(&mut straight, Some(at("Chaos_HighRoller")));
+    change_to(&mut h.w, Some(at("Chaos_PressureCooker")));
+    let load = mvs_sim_trace::load_frame(&mut h.w, &h.book, &before);
+    assert!(!load.misses.iter().any(|m| m.contains("wheel")), "{:?}", load.misses);
+    change_to(&mut h.w, Some(at("Chaos_HighRoller")));
+    assert_eq!(hash_of(&h.w.wheel), hash_of(&straight.wheel));
+    idle(&mut h, 299);
+    assert_eq!((risk(&h.w, 0).timed.face, risk(&h.w, 1).timed.face), (0, 0));
+    let mut seen = [false; 6];
+    let mut different = false;
+    for _ in 0..32 {
+        for f in [a, b] {
+            h.w.fighter_mut(f).stats.damage = 60.0;
+            h.w.fighter_mut(f).stats.temp_health.clear();
+        }
+        let mut replay = h.w.clone();
+        h.step_recorded();
+        replay.step(&[InputState::default(); 2]);
+        assert_eq!(hash_of(&h.w), hash_of(&replay));
+        different |= risk(&h.w, 0).timed.face != risk(&h.w, 1).timed.face;
+        for (slot, f) in [a, b].into_iter().enumerate() {
+            let roll = &risk(&h.w, slot).timed;
+            assert_eq!(roll.roll_at, h.w.flow.tick + 300);
+            assert!((1..=6).contains(&roll.face));
+            let i = usize::try_from(roll.face - 1).unwrap();
+            seen[i] = true;
+            let grey = h.w.fighter(f).stats.temp_health.iter().map(|p| p.amount).sum::<Real>();
+            assert_eq!(damage(&h.w, f), [100.0, 80.0, 70.0, 40.0, 20.0, 10.0][i]);
+            assert_eq!(grey, if roll.face == 6 { 30.0 } else { 0.0 });
+        }
+        if different && seen == [true; 6] {
+            return;
+        }
+        idle(&mut h, 299);
+    }
+    panic!("expected all faces and independent rolls in the seeded match, got {seen:?}, different {different}");
 }
