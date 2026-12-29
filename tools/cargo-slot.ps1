@@ -112,11 +112,14 @@ function Get-BuildProfile {
     return @{ Name = $profile; Key = $key }
 }
 
-function Open-BuildLock($key) {
-    # Only the queue ticket combines profiles. Take both ordinary locks or keep neither.
-    $keys = if ($key -match '^(.*)_trace\+release$') {
+function Get-BuildKeys($key) {
+    if ($key -match '^(.*)_trace\+release$') {
         "$($Matches[1])_trace", "$($Matches[1])_release"
     } else { $key }
+}
+
+function Open-BuildLock($keys) {
+    # Only the queue ticket combines profiles. Take both ordinary locks or keep neither.
     $locks = @()
     try {
         foreach ($k in $keys) {
@@ -155,6 +158,7 @@ try {
 
 $build = Get-BuildProfile
 $profileKey = $build.Key
+$profileKeys = @(Get-BuildKeys $profileKey)
 $mode = if ($profileKey) { "profile $($build.Name)" } else { 'no profile lock' }
 $profileLock = $null
 # The line: a ticket file per waiting run, named by its place (the user's own builds first, then the time it came) and
@@ -166,36 +170,36 @@ if ($profileKey) { $name += "-$profileKey" }
 $ticket = New-Object System.IO.FileStream((Join-Path $line $name), [System.IO.FileMode]::CreateNew,
     [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 1, [System.IO.FileOptions]::DeleteOnClose)
 
-function Test-First {
-    foreach ($other in [System.IO.Directory]::GetFiles($line)) {
-        if ([string]::CompareOrdinal([System.IO.Path]::GetFileName($other), $name) -ge 0) { continue }
-        # A ticket that can be deleted is no one's (the PC went down); a held one cannot.
-        try { [System.IO.File]::Delete($other) } catch {
-            # Skip a queued build only while its executable is in use. Older tickets without a key keep priority.
-            $key = ([IO.Path]::GetFileName($other) -split '-', 4)[3]
-            if (-not $key -or $key -eq $profileKey) { return $false }
-            $probe = Open-BuildLock $key
-            if ($probe) { $probe.Dispose(); return $false }
-        }
-    }
-    return $true
-}
-
-# Two queued commands for the same target/profile cannot compile together.
-# Only leave a slot free if another ticket can use it. A replay releases its
-# profile early, so it can also overlap the next build in that profile.
-function Test-OtherReady {
-    foreach ($other in [IO.Directory]::GetFiles($line)) {
+# Before admission check tickets ahead of us. Before taking a second slot look for any other
+# build that could use it. Both scans use the same foreground-first order and ignore stale tickets.
+function Test-QueuedBuild([switch]$Ahead) {
+    $files = [IO.Directory]::GetFiles($line)
+    [Array]::Sort($files, [StringComparer]::Ordinal)
+    $reserved = @{}
+    foreach ($other in $files) {
         $leaf = [IO.Path]::GetFileName($other)
+        if ($Ahead -and [string]::CompareOrdinal($leaf, $name) -ge 0) { break }
         if ($leaf -eq $name) { continue }
+        # A ticket that can be deleted is no one's (the PC went down). A waiter holds its file open.
+        try { [IO.File]::Delete($other); continue } catch {}
         $key = ($leaf -split '-', 4)[3]
         if (-not $key) { return $true }
-        if ($key -eq $profileKey) {
-            if ($replay) { return $true }
-            continue
+        $keys = @(Get-BuildKeys $key)
+        # A shared profile always gives the earlier ticket priority, even if it is busy at this
+        # instant. A replay releases its profile after linking, so leave a slot for a follower too.
+        if ($Ahead -or $replay) {
+            foreach ($k in $keys) {
+                if ($k -in $profileKeys) { return $true }
+            }
         }
-        $probe = Open-BuildLock $key
+        if ($reserved[$key] -or $key -eq $profileKey) { continue }
+        $probe = Open-BuildLock $keys
         if ($probe) { $probe.Dispose(); return $true }
+        # Alternating trace and release builds could keep a request for both waiting forever.
+        # Reserve its turn in this scan only. Unrelated targets still pass it and its followers.
+        if ($keys.Count -gt 1) {
+            foreach ($k in $keys) { $reserved[$k] = $true }
+        }
     }
     return $false
 }
@@ -203,6 +207,8 @@ function Test-OtherReady {
 $held = @()
 $queued = $timer.ElapsedMilliseconds
 $waited = $false
+$waitMs = @{ ticket = 0L; profile = 0L; slots = 0L }
+$heartbeat = 30000
 $mask = [long]0
 $taken = 0
 $treeJob = $null
@@ -224,12 +230,17 @@ try {
         }
     }
     while (-not $held.Count) {
-        $ready = Test-First
+        # Charge each unsuccessful poll and its sleep to the first gate that blocked this run.
+        $poll = $timer.ElapsedMilliseconds
+        $reason = 'ticket'
+        $ready = -not (Test-QueuedBuild -Ahead)
         if ($ready -and $profileKey) {
-            $profileLock = Open-BuildLock $profileKey
+            $reason = 'profile'
+            $profileLock = Open-BuildLock $profileKeys
             $ready = $null -ne $profileLock
         }
         if ($ready) {
+            $reason = 'slots'
             for ($i = 0; $i -lt $slots; $i++) {
                 try {
                     $held += [IO.File]::Open((Join-Path $dir "slot$i.lock"), 'OpenOrCreate', 'ReadWrite', 'None')
@@ -245,7 +256,7 @@ try {
                     $mask = $mask -bor $bits[$n]
                     $taken++
                 }
-                if ($taken -eq $jobs -or (Test-OtherReady)) { break }
+                if ($taken -eq $jobs -or (Test-QueuedBuild)) { break }
             }
         }
         if (-not $held.Count) {
@@ -254,7 +265,13 @@ try {
                 [Console]::Error.WriteLine("cargo-slot: waiting for a slot and a free build profile ($profileKey)")
                 $waited = $true
             }
+            $elapsed = $timer.ElapsedMilliseconds - $queued
+            if ($elapsed -ge $heartbeat) {
+                [Console]::Error.WriteLine("cargo-slot: still waiting after $elapsed ms ($reason)")
+                $heartbeat = $elapsed + 30000
+            }
             Start-Sleep -Milliseconds 200
+            $waitMs[$reason] += $timer.ElapsedMilliseconds - $poll
         }
     }
 } catch {
@@ -272,6 +289,9 @@ try {
     $ready = $timer.ElapsedMilliseconds
     $queue = $ready - $queued
     [Console]::Error.WriteLine("cargo-slot: $mode, $jobs jobs, $($held.Count)/$slots slots, ready after $ready ms (queue $queue ms)")
+    $overhead = $queue - $waitMs.ticket - $waitMs.profile - $waitMs.slots
+    [Console]::Error.WriteLine(('cargo-slot: queue breakdown: ticket {0} ms, profile {1} ms, slots {2} ms, overhead {3} ms' -f
+        $waitMs.ticket, $waitMs.profile, $waitMs.slots, $overhead))
     $timer.Restart()
     $env:CARGO_BUILD_JOBS = "$jobs"
     $env:RUST_TEST_THREADS = "$jobs"
