@@ -263,6 +263,8 @@ pub struct OnlineView {
     pub players: Vec<OnlinePlayer>,
     /// The online list (this player left out), and why it is empty when it could not be asked (None: it was).
     pub listed: Vec<OnlinePlayer>,
+    /// Our own matchmaking activity, absent from the relay's list even when listed.
+    pub own_activity: Option<(PresenceStatus, Vec<QueueMode>)>,
     pub listed_why: Option<BrowseNote>,
     pub session: Option<SessionView>,
     pub party: Option<PartyView>,

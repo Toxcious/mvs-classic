@@ -740,6 +740,10 @@ impl OnlineHub {
             name_refused: self.name_refused,
             players: self.players(),
             listed: self.listed.clone(),
+            own_activity: {
+                let modes = self.queue_modes();
+                (!modes.is_empty()).then(|| (self.status(), modes))
+            },
             listed_why: self.listed_why.clone(),
             session,
             party: self.party.clone(),
@@ -1404,7 +1408,7 @@ impl OnlineHub {
         if self.status() != PresenceStatus::Queue {
             return Vec::new();
         }
-        self.queue.as_ref().filter(|q| q.searching).map(|q| q.modes.clone()).unwrap_or_default()
+        self.queue.as_ref().filter(|q| q.waiting()).map(|q| q.modes.clone()).unwrap_or_default()
     }
 
     fn set_icon(&mut self, icon: String) {
@@ -3195,10 +3199,13 @@ mod tests {
         let pick = mvs_ui::menu::online::NetPick { character: "shaggy".into(), skin: String::new() };
         h.run(OnlineCmd::PreMatch(PreMatchCmd::LocalLocked(pick)), &|_| None, 20.0);
         h.run(OnlineCmd::PreMatch(PreMatchCmd::StartMatchmaking), &|_| None, 20.0);
-        h.frame(prefs(true), 30.0);
+        assert_eq!(h.frame(prefs(true), 30.0).own_activity, None, "join pending");
+        assert_eq!(last(&w), Some((Some(PresenceStatus::Queue), Vec::new())));
+        w.borrow_mut().events = vec![msg(&ServerMessage::QueueState { on: true, why: None, name: None })];
+        assert_eq!(h.frame(prefs(true), 35.0).own_activity, Some((PresenceStatus::Queue, modes.clone())));
         assert_eq!(last(&w), Some((Some(PresenceStatus::Queue), modes)));
-        h.queue.as_mut().expect("the queue").searching = false;
-        h.frame(prefs(true), 40.0);
+        h.run(OnlineCmd::PreMatch(PreMatchCmd::CancelMatchmaking), &|_| None, 38.0);
+        assert_eq!(h.frame(prefs(true), 40.0).own_activity, None, "cancel pending");
         assert_eq!(last(&w), Some((Some(PresenceStatus::Queue), Vec::new())), "the search over");
     }
 

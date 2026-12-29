@@ -707,24 +707,47 @@ fn the_activity_fold_sums_matchmaking_and_folds() {
     assert!(s.view.visible_in_hierarchy(l), "the fold shows in the Medium panel");
     assert!(!s.view.visible_in_hierarchy(t.find_in(l, "ActivityLine")), "open: the rows, not the line");
     let cell = |n: &str| t.widget(t.find_in(l, n)).text.clone();
-    assert_eq!(cell("labelHeader"), "Global activity");
+    assert_eq!(cell("labelHeader"), "Queue activity");
     assert_eq!(
         [cell("ActivityMode0"), cell("ActivitySearching0"), cell("ActivityMatches0")],
-        ["1v1", "1 searching", "1 match"]
+        ["1v1", "1 searching", "2 playing"]
     );
     assert_eq!(
         [cell("ActivityMode3"), cell("ActivitySearching3"), cell("ActivityMatches3")],
-        ["Chaos", "0 searching", "0 matches"]
+        ["Chaos", "0 searching", "0 playing"]
     );
     assert!(t.painted(t.find_in(l, "ActivityMatches3")).is_some(), "the rows are painted");
     s.with_cx(&mut e.run(), |cx| cx.visit::<SocialList, _>(l, |l, cx| l.set_collapsed(cx, true)));
     frames(&mut e, &mut s, 2.1, 0.2);
     let t = s.view.tree();
     let line = t.find_in(l, "ActivityLine");
-    assert_eq!(t.widget(line).text, "1 searching, 1 match");
+    assert_eq!(t.widget(line).text, "1 searching, 2 playing");
     assert!(s.view.visible_in_hierarchy(line), "folded: the line");
     assert!(!s.view.visible_in_hierarchy(t.find_in(l, "ActivitySearching1")), "folded: no rows");
+    // A confirmed local search changes the fold without a new list or another request.
+    s.view.take_online_cmds();
+    s.view.session.online.own_activity = Some((PresenceStatus::Queue, vec![QueueMode::OneVOne, QueueMode::Chaos]));
+    frames(&mut e, &mut s, 2.4, 0.1);
+    let t = s.view.tree();
+    let cell = |n: &str| t.widget(t.find_in(l, n)).text.clone();
+    assert_eq!(cell("labelHeader"), "Queue activity (incl. you)");
+    assert_eq!(cell("ActivitySearching0"), "2 searching");
+    assert_eq!(cell("ActivitySearching1"), "1 searching");
+    assert_eq!(cell("ActivitySearching3"), "1 searching");
+    assert_eq!(t.widget(line).text, "2 searching, 2 playing");
+    assert_eq!(s.view.session.online.listed.len(), 4);
+    let asks = |s: &mut MenuScreen| {
+        s.view.take_online_cmds().iter().filter(|c| **c == mvs_ui::menu::online::OnlineCmd::Who).count()
+    };
+    frames(&mut e, &mut s, 7.0, 0.1);
+    assert_eq!(asks(&mut s), 0);
+    frames(&mut e, &mut s, 7.5, 0.1);
+    assert_eq!(asks(&mut s), 1);
+    s.view.session.online.own_activity = None;
+    frames(&mut e, &mut s, 7.7, 0.1);
+    assert_eq!(s.view.tree().widget(line).text, "1 searching, 2 playing");
+    assert_eq!(asks(&mut s), 0);
     s.with_cx(&mut e.run(), |cx| cx.visit::<SocialPanel, _>(w, |p, cx| p.set_mode(cx, 0, false, true)));
-    frames(&mut e, &mut s, 2.4, 0.2);
+    frames(&mut e, &mut s, 7.9, 0.2);
     assert!(!s.view.visible_in_hierarchy(l), "the Small strip has no fold");
 }

@@ -776,6 +776,7 @@ pub const PATH_FAR: &str = "You are far from the other players: this match may l
 /// Game.locres has rich-presence lines ("Lobby", "Matchmaking", "in an online match"), but none in this form.
 pub const STATUS_MENUS: &str = "In Menus";
 pub const STATUS_LOBBY: &str = "In a Custom Game Lobby";
+pub const STATUS_GETTING_READY: &str = "Getting Ready";
 pub const STATUS_QUEUE: &str = "In Queue";
 // The queues a searching player's line names after STATUS_QUEUE ("In Queue: 1v1, FFA").
 pub const STATUS_QUEUE_1V1: &str = "1v1";
@@ -797,11 +798,11 @@ pub const STATUS_SPECTATING: &str = "Watching a Custom Game";
 /// The social panel's Activity fold (above the online list): matchmaking's players searching and matches, counted
 /// from the online list. Its header; the folded line ("1 searching, 2 matches", a zero part left out, NO_ONE when
 /// both are); each queue's row ("2v2", "1 searching", "0 matches").
-pub const ACTIVITY_HEADER: &str = "Global activity";
+pub const ACTIVITY_HEADER: &str = "Queue activity";
+pub const ACTIVITY_WITH_YOU: &str = "Queue activity (incl. you)";
 pub const ACTIVITY_SEARCHING: &str = "searching";
-pub const ACTIVITY_MATCH: &str = "match";
-pub const ACTIVITY_MATCHES: &str = "matches";
-pub const ACTIVITY_NO_ONE: &str = "No one in matchmaking";
+pub const ACTIVITY_PLAYING: &str = "playing";
+pub const ACTIVITY_NO_ONE: &str = "No activity shown";
 
 // The stage select screen (the port's own; menu/screens/stage_select). A stage's name is its MapData's display name
 // from the player's text; these are the screen's own words.

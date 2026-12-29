@@ -510,6 +510,11 @@ impl QueueSession {
         })
     }
 
+    /// The host has accepted the join and the player still wants the search.
+    pub(super) fn waiting(&self) -> bool {
+        self.searching && self.joined && !self.cancelling && self.found.is_none()
+    }
+
     // ---------- the screen's hooks ----------
 
     /// Sends the local pick's join.
