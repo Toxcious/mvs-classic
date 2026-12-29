@@ -92,7 +92,10 @@ impl SandboxMenu {
                     .enumerate()
                     .map(|(i, &filled)| words::slot(i, filled))
                     .collect::<Vec<_>>();
-                let slot = self.pick(words::SLOT, &slots, |d| &mut d.slot);
+                let slot = self.training.checkpoint.min(slots.len() - 1);
+                self.cycle(Row::Pick(words::SLOT.into(), slots[slot].clone()), slot, slots, |i| {
+                    Train::SelectCheckpoint(i).into()
+                });
                 self.check(words::ON_KO, self.training.on_ko, Train::OnKo(!self.training.on_ko));
                 let save = (words::SAVE, Train::Save(slot).into());
                 if self.training.checkpoints[slot] {

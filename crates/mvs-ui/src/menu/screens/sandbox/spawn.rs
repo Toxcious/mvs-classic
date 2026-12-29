@@ -95,14 +95,22 @@ impl SandboxMenu {
             SpawnKind::Bot(key) => key.clone(),
             _ => String::new(),
         };
-        self.placement_limit = match kind {
+        let limit = match kind {
             0 => {
                 let batch = Spawn { count: sim::BATCH_LIMIT, ..self.spawn.clone() };
-                sim::crowd::preview(w, &batch).len()
+                sim::crowd::placement_count(w, &batch).map_err(|why| match why {
+                    sim::crowd::SpawnBlock::NoTarget => words::drill::NO_TARGET,
+                    sim::crowd::SpawnBlock::Full => words::NO_SLOTS,
+                    sim::crowd::SpawnBlock::Expert => words::EXPERT_FULL,
+                    sim::crowd::SpawnBlock::Retired => words::RESET_BOTS,
+                    sim::crowd::SpawnBlock::Invalid(message) => message,
+                })
             }
-            1 => sim::shots::ITEM_LIMIT.saturating_sub(w.actors.items.len()),
-            _ => sim::shots::SHOT_LIMIT.saturating_sub(w.actors.projectiles.len()).min(sim::BATCH_LIMIT),
+            _ if sim::targets(w, self.spawn.owner).is_empty() => Err(words::drill::NO_TARGET),
+            1 => Ok(sim::shots::ITEM_LIMIT.saturating_sub(w.actors.items.len())),
+            _ => Ok(sim::shots::SHOT_LIMIT.saturating_sub(w.actors.projectiles.len()).min(sim::BATCH_LIMIT)),
         };
+        self.placement_limit = limit.unwrap_or_default();
         let mut place = if auto {
             self.local(words::PERIOD, Scale::Interval, |d| &mut d.period);
             self.local(words::QUOTA, Scale::Integer(0., 9999.), |d| &mut d.quota);
@@ -139,12 +147,8 @@ impl SandboxMenu {
             }
         }
 
-        if bot
-            && self.placement_limit == 0
-            && self.spawn.behavior == Behavior::Expert
-            && self.extras + w.players.len() < sim::MAX_TARGETS
-        {
-            place.1 = Edit::App(Action::SpawnBlocked(Some(words::EXPERT_FULL)));
+        if let Err(message) = limit {
+            place.1 = Edit::App(Action::SpawnBlocked(Some(message)));
         }
         self.buttons([place], true);
         self.heading(sections::CLEANUP);

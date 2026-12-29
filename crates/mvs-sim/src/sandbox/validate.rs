@@ -82,6 +82,13 @@ pub fn validate(cmd: &Command) -> Result<(), String> {
             target(*t) && key(&p.key) && (p.remove || (1..=crate::combat::perks::PERK_COPIES).contains(&p.copies))
         }
         Mutator(k, _) | Spin(k) => key(k),
+        UnderdogDraw(t, k) => matches!(t, Target::One(_)) && target(*t) && key(k),
+        WheelDamage { target: t, loan, .. } => {
+            matches!(t, Target::One(_))
+                && target(*t)
+                && loan
+                    .is_none_or(|[borrowed, debt]| (0.0..=60.0).contains(&borrowed) && (0.0..=borrowed).contains(&debt))
+        }
         Remove(t) | Restore(t) | Behavior(t, _) | Turn(t) | ToSpawn(t) => target(*t),
         Clear { .. } | Reset => true,
     };

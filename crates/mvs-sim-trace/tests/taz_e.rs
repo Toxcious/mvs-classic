@@ -10,6 +10,7 @@ use mvs_sim::chars::taz::state::taz_of;
 use mvs_sim::combat::elem::{ElemExt, spawn_actor_buff};
 use mvs_sim::fighter::anim::montages::start_montage;
 use mvs_sim::input::NO_INPUT;
+use mvs_sim::sandbox::{self, Behavior, Side, Spawn, crowd};
 use mvs_sim::setup::{MatchPlayer, MatchSetup};
 use mvs_sim_trace::harness;
 
@@ -50,6 +51,26 @@ fn taz_eats_the_shot() {
     assert_eq!((h.w.fighter(t).body.x, h.w.fighter(t).body.facing_dir), (-800.0, 1.0));
     let a = ActorRef::Projectile(id);
     let cls = h.w.lit("Buff_C015HitProjectile_C");
+    // An extra Taz has a pawn and a controller but no seat in the Lab lineup.
+    // Spawn clear of the sandwich. The default point overlaps it before the bite begins.
+    let mut lab = sandbox::fork(&h.w);
+    sandbox::enable(&mut lab);
+    let bot =
+        Spawn { side: Side::Ally, position: Some([700.0, 300.0]), behavior: Behavior::Idle, ..Default::default() };
+    crowd::spawn(&mut lab, &bot).unwrap();
+    let extra = crowd::extras(&lab)[0];
+    assert!(!lab.actors.projectiles.get(id).unwrap().dead);
+    spawn_actor_buff(&mut lab, a, cls, 0, 0.0, true, Some(extra)).unwrap();
+    // The sandwich starts 350 units to the left of the extra pawn facing the player.
+    assert_eq!(lab.actors.projectiles.get(id).unwrap().x, 350.0);
+    assert_eq!(taz_of(&lab, extra).unwrap().projectiles_being_eaten, 1.0);
+    for _ in 0..12 {
+        lab.step(&NONE);
+    }
+    assert!(lab.actors.projectiles.get(id).is_none());
+    assert_eq!(taz_of(&lab, extra).unwrap().projectiles_being_eaten, 0.0);
+    assert_eq!(taz_of(&lab, t).unwrap().projectiles_being_eaten, 0.0);
+
     spawn_actor_buff(&mut h.w, a, cls, 0, 0.0, true, Some(t)).expect("the buff");
 
     let ext = |h: &harness::Harness| -> HitProjExt {

@@ -3,8 +3,7 @@
 
 use std::sync::Arc;
 
-use super::Command;
-use crate::World;
+use super::{Command, Target};
 use crate::combat::buffs;
 use crate::events::Event;
 use crate::fighter::FighterId;
@@ -13,6 +12,7 @@ use crate::setup::Wheel;
 use crate::world::own_rules::Rule;
 use crate::world::wheel_events::WheelEvent;
 use crate::world::{bind, items, mutators, wheel};
+use crate::{Real, World};
 
 pub use mvs_mutators::keys;
 
@@ -22,6 +22,8 @@ pub struct State {
     manual: bool,
     off: u64,
     pub(crate) stopped: bool,
+    /// A saved draw's recipient, only while applying that draw on the new Lab fork.
+    pub(crate) underdog: Option<FighterId>,
     pub(crate) held: Vec<&'static str>,
     /// Silly's fighter class and how many world mutators preceded its own.
     silly: Option<(Name, usize)>,
@@ -183,6 +185,72 @@ pub fn pinned(w: &World, key: &str) -> bool {
         || w.sandbox.as_ref().is_some_and(|s| s.mutators.stopped && current(w, key))
 }
 
+/// Sudden Death adds damage after a delay. A reloaded buff must still refund
+/// that damage at the end of its window, without adding it again on the way in.
+pub(super) fn restore_damage(
+    w: &mut World,
+    f: FighterId,
+    sudden_death: bool,
+    loan: Option<[Real; 2]>,
+) -> Result<(), String> {
+    if let Some([borrowed, debt]) = loan {
+        if !wheel::window_has(w, Rule::BuyNowPayLater.key()) {
+            return Err("No active loan".into());
+        }
+        let player = w
+            .players
+            .iter()
+            .position(|&id| id == f)
+            .and_then(|i| w.wheel.as_mut()?.risk.players.get_mut(i))
+            .ok_or("No loan for this fighter")?;
+        player.timed.borrowed = borrowed;
+        player.timed.debt = debt;
+    }
+    if sudden_death {
+        for buff in &mut w.fighter_mut(f).buffs.buffs {
+            if let buffs::BuffExt::InstantKill(delay) = &mut buff.ext {
+                delay.left = 0;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The saved damage includes settled bonuses and any healing that still has to be repaid.
+fn damage_commands(w: &World, out: &mut Vec<Command>) {
+    // A pin can coexist with the Lab's original wheel. Its inherited draw
+    // has no matching setup command and may not be active on the next load.
+    let s = state(w);
+    let saved = |key| s.held.contains(&key) || (s.manual && current(w, key));
+    let loan = saved(Rule::BuyNowPayLater.key());
+    let sudden =
+        saved("Mutator_InstantKill") || s.silly.is_some_and(|(cls, _)| w.names.str(cls) == "Mutator_InstantKill_C");
+    for (i, f) in super::fighters(w).into_iter().enumerate() {
+        let sudden_death = sudden && wheel::sudden_death_landed(w, f);
+        let loan = w
+            .wheel
+            .as_ref()
+            .filter(|_| loan)
+            .and_then(|st| st.risk.players.get(i))
+            .map(|p| [p.timed.borrowed, p.timed.debt]);
+        if sudden_death || loan.is_some() {
+            out.push(Command::WheelDamage { target: Target::One(i), sudden_death, loan });
+        }
+    }
+}
+
+pub(super) fn underdog_draw(w: &mut World, target: Target, key: &str) -> Result<(), String> {
+    let Target::One(i) = target else { return Err("Invalid Underdog slot".into()) };
+    let Some(&fighter) = w.players.get(i) else { return Err("Missing Underdog fighter".into()) };
+    if !key.split('#').any(|k| k == WheelEvent::Underdog.key()) {
+        return Err("Expected an Underdog draw".into());
+    }
+    state_mut(w).underdog = Some(fighter);
+    let result = spin(w, key);
+    state_mut(w).underdog = None;
+    result
+}
+
 /// Save the player's changes by key. The next Lab may have a different wheel pool,
 /// and inherited settings belong to that Lab rather than the preset.
 pub fn commands(w: &World) -> Vec<Command> {
@@ -199,13 +267,35 @@ pub fn commands(w: &World) -> Vec<Command> {
         })
         .collect();
     if !s.manual {
+        if !out.is_empty() {
+            damage_commands(w, &mut out);
+        }
         return out;
     }
     out.push(Command::Wheel(options(w)));
     let (Some(st), Some(setup)) = (&w.wheel, &w.setup.wheel) else { return out };
     let key = |slot| setup.pool.get(usize::try_from(slot).ok()?);
+    let recipient = usize::try_from(st.underdog).ok().map(Target::One);
+    let draw = |result| match recipient {
+        Some(target) => Command::UnderdogDraw(target, result),
+        None => Command::Spin(result),
+    };
     if s.stopped {
-        out.push(key(st.current).map_or_else(|| Command::Spin("off".into()), |k| Command::Mutator(k.clone(), true)));
+        match (key(st.current), key(st.also)) {
+            (Some(first), Some(second)) => {
+                // Pinning the event freezes the whole pair, even when the event came second.
+                out.push(draw(format!("{first}#{second}")));
+                let event = if WheelEvent::of_key(first).is_some() { first } else { second };
+                out.push(Command::Mutator(event.clone(), true));
+            }
+            (Some(only), _) => {
+                if recipient.is_some() {
+                    out.push(draw(only.clone()));
+                }
+                out.push(Command::Mutator(only.clone(), true));
+            }
+            _ => out.push(Command::Spin("off".into())),
+        }
     } else {
         for (prefix, slot, also) in [("", st.current, st.also), ("next:", st.next, st.also_next)] {
             if let Some(first) = key(slot) {
@@ -214,10 +304,11 @@ pub fn commands(w: &World) -> Vec<Command> {
                     result.push('#');
                     result.push_str(second);
                 }
-                out.push(Command::Spin(result));
+                out.push(if prefix.is_empty() { draw(result) } else { Command::Spin(result) });
             }
         }
     }
+    damage_commands(w, &mut out);
     out
 }
 

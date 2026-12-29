@@ -30,7 +30,7 @@ pub(super) fn cue(w: &World, slot: usize, key: &str) -> Option<Cue> {
         _ => {}
     }
 
-    let (start, length) = wheel::window_of(w, key)?;
+    // Pinned combat rules are active even when the first timed window has never started.
     let state = w.wheel.as_ref()?;
     let owner = i32::try_from(slot).ok()?;
     let now = w.flow.tick;
@@ -76,11 +76,15 @@ pub(super) fn cue(w: &World, slot: usize, key: &str) -> Option<Cue> {
             }
         }
         "Chaos_HotPotato" if state.potato == owner => {
+            let (_, length) = wheel::window_of(w, key)?;
             let left = state.change_at - now;
             let tone = if left <= 60 { Tone::Red } else { Tone::Gold };
             Some(Cue::Label(tone, PORTRAIT_HOT, real(left) / real(length)))
         }
-        "Chaos_Underdog" if state.underdog == owner && now - start < 76 => Some(Cue::Text(Tone::Gold, PORTRAIT_BUFFED)),
+        "Chaos_Underdog" if state.underdog == owner => {
+            let (start, _) = wheel::window_of(w, key)?;
+            (now - start < 76).then_some(Cue::Text(Tone::Gold, PORTRAIT_BUFFED))
+        }
         _ => None,
     }
 }

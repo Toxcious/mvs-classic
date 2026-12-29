@@ -11,7 +11,8 @@ use mvs_anim::montage::{PROXY_ATTACK, PROXY_BRANCH_ATTACK};
 #[derive(Clone, Copy, Debug)]
 struct Override {
     scale: Real,
-    lock: bool,
+    // Buff changes are relative. A held slot still has the multiplier from the start of its lock.
+    locked_at: Option<Real>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -20,8 +21,36 @@ pub struct State {
 }
 
 pub fn clear(w: &mut World, f: FighterId) {
-    if let Some(s) = &mut w.sandbox {
-        s.combat.abilities.retain(|(owner, _), _| *owner != f);
+    let Some(s) = &mut w.sandbox else { return };
+    let mut held = Vec::new();
+    s.combat.abilities.retain(|&(owner, slot), o| {
+        if owner == f
+            && let Some(mult) = o.locked_at
+        {
+            held.push((slot, mult));
+        }
+        owner != f
+    });
+    for (slot, mult) in held {
+        resume(w, f, slot, mult);
+    }
+}
+
+fn resume(w: &mut World, f: FighterId, slot: i32, previous: Real) {
+    let Some(me) = w.fighters.get(f) else { return };
+    let mult = me.abilities.cooldown_multiplier;
+    if mult != previous
+        && let Some(row) = control::ability_row(w, f, slot)
+    {
+        control::handle_ability_cooldown_update(
+            w,
+            f,
+            slot,
+            mult / previous,
+            true,
+            row.static_ability_cooldown,
+            row.static_ammo_cooldown,
+        );
     }
 }
 
@@ -39,7 +68,7 @@ pub fn saved(w: &World, f: FighterId, target: Target) -> Vec<Command> {
                 return None;
             }
             let slot = usize::try_from(key).ok()?;
-            Some(Command::Ability { target, slot, scale: o.scale, seconds: None, lock: o.lock })
+            Some(Command::Ability { target, slot, scale: o.scale, seconds: None, lock: o.locked_at.is_some() })
         })
         .collect()
 }
@@ -100,15 +129,31 @@ pub fn ability(
         return Err("Invalid cooldown".into());
     }
     let inherited = settings(w, f).cooldown;
+    let previous = slot_override(w, f, key).and_then(|o| o.locked_at);
+    let locked_at = lock.then(|| previous.unwrap_or(w.fighter(f).abilities.cooldown_multiplier));
     if let Some(s) = &mut w.sandbox {
         if scale == inherited && !lock {
             s.combat.abilities.shift_remove(&(f, key));
         } else {
-            s.combat.abilities.insert((f, key), Override { scale, lock });
+            s.combat.abilities.insert((f, key), Override { scale, locked_at });
         }
     }
+    if !lock && let Some(mult) = previous {
+        resume(w, f, key, mult);
+    }
     if let Some(sec) = seconds {
-        control::edit_timer(w, f, key, sec);
+        // Match the row above. After the move is ready only the refill clock is shown.
+        let state = &w.fighter(f).abilities.abilities[slot];
+        if !state.cooldown && state.ammo_cooldown {
+            control::set_ammo_cooldown(w, f, key, sec);
+            if sec == 0.0 {
+                control::ammo_cooldown_complete(w, f, key);
+            } else {
+                control::ability_ui(w, f, key, false, false);
+            }
+        } else {
+            control::edit_timer(w, f, key, sec);
+        }
     }
     Ok(())
 }
@@ -130,8 +175,8 @@ pub fn refill(w: &mut World, f: FighterId, slot: Option<usize>, empty: bool) -> 
     Ok(())
 }
 
-pub(crate) fn locked(w: &World, f: FighterId, k: i32) -> bool {
-    slot_override(w, f, k).is_some_and(|s| s.lock)
+pub fn locked(w: &World, f: FighterId, k: i32) -> bool {
+    slot_override(w, f, k).is_some_and(|s| s.locked_at.is_some())
 }
 
 pub(crate) fn cooldown_scale(w: &World, f: FighterId, k: i32) -> Real {
@@ -319,6 +364,58 @@ mod tests {
     use crate::input::{Btn, Dir};
     use crate::sandbox::{self, Setting};
     use crate::setup::{MatchPlayer, MatchSetup};
+
+    #[test]
+    fn locking_during_ability_frenzy_and_editing_the_reload_keep_the_other_timer_intact() {
+        let path = mvs_store::dev_store_dir();
+        let Ok(store) = mvs_store::Store::open(&path) else {
+            eprintln!("skip: no store at {}", path.display());
+            return;
+        };
+        let cast = ["stripe", "batman"];
+        let data = mvs_data::GameData::load(&store, &cast, "trainingroomsmall").unwrap();
+        let players =
+            cast.into_iter().map(|key| MatchPlayer { character: Some(key.into()), ..Default::default() }).collect();
+        let mut w = crate::World::new(data.into(), 7, &MatchSetup { players, ..Default::default() }).unwrap();
+        sandbox::enable(&mut w);
+        let (stripe, batman) = (w.players[0], w.players[1]);
+
+        // A second lock edit must keep the original multiplier. Restore and Unlock both resume a slot.
+        for restore in [false, true] {
+            control::set_ability_cooldown_on_authority(&mut w, batman, 0, 10.0, 4.0, false);
+            let frames = w.fighter(batman).abilities.abilities[0].cd_frames;
+            ability(&mut w, batman, 0, 1.0, None, true).unwrap();
+            control::apply_ability_buffs(&mut w, batman, 0.1);
+            ability(&mut w, batman, 0, 0.5, None, true).unwrap();
+            control::tick_abilities(&mut w, batman);
+            assert_eq!(w.fighter(batman).abilities.abilities[0].cd_frames, frames);
+            if restore {
+                sandbox::apply(&mut w, &Command::Restore(Target::One(1))).unwrap();
+            } else {
+                ability(&mut w, batman, 0, 1.0, None, false).unwrap();
+            }
+            assert_eq!(w.fighter(batman).abilities.abilities[0].active_cd, 1.0);
+            control::apply_ability_buffs(&mut w, batman, 1.0);
+            assert_eq!(w.fighter(batman).abilities.abilities[0].active_cd, 10.0);
+        }
+
+        // Stripe has three saws. The move is ready again long before the next saw returns.
+        control::use_ability(&mut w, stripe, 0);
+        let reload = w.fighter(stripe).abilities.abilities[0].ammo_frames;
+        ability(&mut w, stripe, 0, 1.0, Some(0.0), false).unwrap();
+        assert_eq!(w.fighter(stripe).abilities.abilities[0].ammo_frames, reload);
+        assert!(reload > 0.0);
+        ability(&mut w, stripe, 0, 1.0, Some(1.0), true).unwrap();
+        control::tick_abilities(&mut w, stripe);
+        assert!(control::has_ability_resources(&w, stripe, 0));
+        let saws = &w.fighter(stripe).abilities.abilities[0];
+        assert_eq!(saws.ammo, 2.0);
+        assert_eq!(saws.ammo_frames, control::cooldown_frames(&w, stripe, 1.0));
+        ability(&mut w, stripe, 0, 1.0, Some(0.0), true).unwrap();
+        let saws = &w.fighter(stripe).abilities.abilities[0];
+        assert_eq!(saws.ammo, 3.0);
+        assert!(!saws.cooldown && !saws.ammo_cooldown);
+    }
 
     #[test]
     fn cancelled_air_move_on_the_floor_closes_hits_and_keeps_cooldown_edits_local() {

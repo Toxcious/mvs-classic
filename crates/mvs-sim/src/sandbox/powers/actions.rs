@@ -1,5 +1,5 @@
 //! Apply a power through the owning character's equipment, buff, actor or ability code.
-use super::super::{Effect, combat::refill, effects::effect, fighters};
+use super::super::{Effect, apply_to, combat::refill, effects::effect, fighters};
 use crate::actors::{
     ActorRef, WorldActorState,
     world_actor::{actor_cls, actor_dead},
@@ -347,7 +347,11 @@ fn send_meeseeks(w: &mut World, f: FighterId) -> Result<(), String> {
 }
 
 fn affect_enemies(w: &mut World, f: FighterId, key: &str) -> Result<(), String> {
-    let mut applied = false;
+    let mut enemies = fighters(w);
+    enemies.retain(|&other| w.fighter(other).team.team != w.fighter(f).team.team && w.fighter(other).life.dead == 0.0);
+    if enemies.is_empty() {
+        return Err("No enemy in play".into());
+    }
     let status = Effect {
         key: key.to_owned(),
         stacks: if key == "ice" { 14 } else { 15 },
@@ -355,14 +359,5 @@ fn affect_enemies(w: &mut World, f: FighterId, key: &str) -> Result<(), String> 
         permanent: false,
         remove: false,
     };
-    for other in fighters(w) {
-        if w.fighter(other).team.team != w.fighter(f).team.team && w.fighter(other).life.dead == 0.0 {
-            effect(w, other, &status)?;
-            applied = true;
-        }
-    }
-    if !applied {
-        return Err("No enemy in play".into());
-    }
-    Ok(())
+    apply_to(w, &enemies, |w, other| effect(w, other, &status))
 }

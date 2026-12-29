@@ -850,6 +850,9 @@ impl Hud {
         let mut names = PlayerNumbers::new(text);
         if lp {
             names.players = setup.players.iter().enumerate().map(|(i, p)| names.named(i, &p.username)).collect();
+        } else if setup.mode == 4 {
+            // Lab guests use their panel numbers, while bot names and the host's label stay as supplied.
+            names.players = (0..n).map(|i| names.named(i, "")).collect();
         }
         let players: Vec<BrokerPlayer> = setup
             .players
@@ -1103,7 +1106,7 @@ impl Hud {
     /// A lobby can send P1 and P3 to match slots 0 and 1. Update both HUDs once the app seats
     /// the controllers, including when a loader prepared the widgets before the match opened.
     pub fn set_local_controllers(&mut self, seats: &[(usize, usize)]) {
-        if !self.setup.local_play {
+        if self.names.players.is_empty() {
             return;
         }
         for &(slot, controller) in seats {
@@ -1111,10 +1114,14 @@ impl Hud {
                 continue;
             }
             let Some(p) = self.setup.players.get(slot).filter(|p| !p.bot) else { continue };
-            let name = self.names.named(controller, &p.username);
             let player = &mut self.players[slot];
-            player.username.clone_from(&name.username);
-            self.names.players[slot] = name;
+            self.names.players[slot] = if self.setup.local_play {
+                let name = self.names.named(controller, &p.username);
+                player.username.clone_from(&name.username);
+                name
+            } else {
+                self.names.named(controller, "")
+            };
             self.huds[slot].rebind(player, &self.ui, self.setup.mode == 5, &self.names);
             self.scoreboard.rebind(slot, player, &self.names);
         }
@@ -1422,11 +1429,14 @@ impl Hud {
                 let timed = a.cooldown && a.cd_frames > 0.0 && (a.active_cd > 0.0 || w.sandbox.is_some());
                 let refilling = a.ammo_cooldown && a.ammo_frames > 0.0 && (a.ammo_max > 0.0 || w.sandbox.is_some());
                 if (timed || refilling)
-                    && h.missing_cooldown(i)
                     && let Ok(n) = i32::try_from(i)
-                    && !ops.iter().any(|(slot, _)| *slot == n)
                 {
-                    ops.push((n, HudAbilityOp::Op(ability_ui_update(w, a, true, false))));
+                    let enter = h.missing_cooldown(i) && !ops.iter().any(|(slot, _)| *slot == n);
+                    // The HUD clock advances while Lab Tools holds a timer. Keep both displays at its
+                    // actual remaining time without replaying the enter animation.
+                    if enter || (w.sandbox.is_some() && mvs_sim::sandbox::combat::locked(w, fid, n)) {
+                        ops.push((n, HudAbilityOp::Op(ability_ui_update(w, a, enter, false))));
+                    }
                 }
             }
             for (slot_n, op) in ops {
@@ -2016,15 +2026,12 @@ impl Hud {
     }
 
     /// Whether this machine shows an item label call: kind 0 create, 1 show / hide, 2 exit.
-    /// The Lab is standalone: every pawn's calls but a show, the local player's show; Local Play the same with each
-    /// human's show; a custom game is joined on a dedicated server: the local fighter's SetItemUiVisibility alone
+    /// In the Lab and Local Play every pawn can create or exit a label, but only humans show or hide it.
+    /// A custom game is joined on a dedicated server: the local fighter's SetItemUiVisibility alone
     /// (it makes the label too, action 10).
     fn item_ui_for(&self, fighter: Option<i32>, kind: u8, action: u8) -> bool {
         let Some(f) = fighter else { return true };
-        let me = i32::try_from(self.setup.me).unwrap_or(-1);
-        if self.setup.mode == 4 {
-            kind != 1 || f == me
-        } else if self.setup.local_play {
+        if self.setup.mode == 4 || self.setup.local_play {
             kind != 1 || self.player(f).is_some_and(|i| !self.players[i].is_bot)
         } else {
             // (a Waves run: as a custom game, the player's pawn by its slot)

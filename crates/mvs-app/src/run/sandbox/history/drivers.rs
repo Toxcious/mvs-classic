@@ -8,7 +8,7 @@ use mvs_sim::{
     rng::Rng,
     sandbox::{self, Behavior, Command, Target, crowd},
     setup::InputPrefs,
-    world::wheel_events::{controlled, input_slot},
+    world::wheel_events::input_slot,
 };
 
 /// Extra fighters can reuse a pawn without changing the generation of its arena id.
@@ -260,10 +260,11 @@ impl Drill {
         let mut reactions = Vec::new();
         if active {
             let mut guest = false;
+            let pilot = sandbox::me(w);
             for fighter in sandbox::targets(w, target) {
                 if sandbox::guest_controlled(w, fighter) {
                     guest = true;
-                } else if fighter != self.pilot.fighter {
+                } else if Some(fighter) != pilot {
                     reactions.push(Reaction { driver: Driver::new(w, fighter), stick: None, free: 0 });
                 }
             }
@@ -313,6 +314,16 @@ impl Drill {
 
     pub fn stop_slot(&mut self, w: &mut World, slot: usize) {
         self.stop_if(w, |p| p.track == slot);
+    }
+
+    pub fn prepare_recording(&mut self, w: &mut World, slot: usize) -> Result<(), String> {
+        let pilot = sandbox::me(w).ok_or(super::words::ONE_TARGET)?;
+        if sandbox::guest_controlled(w, pilot) {
+            return Err(super::words::GUEST.into());
+        }
+        self.stop_slot(w, slot);
+        self.possess(w, pilot);
+        Ok(())
     }
 
     pub fn possess(&mut self, w: &mut World, who: FighterId) {
@@ -379,8 +390,7 @@ impl Drill {
         self.check(w);
         let Some(user) = inputs.first().copied() else { return };
         let explicit = w.sandbox.as_ref().is_some_and(|s| s.controlled.is_some());
-        // Until possession, player one follows the ordinary Body Swap mapping.
-        let pilot = if explicit { self.pilot.fighter } else { controlled(w, 0) };
+        let pilot = sandbox::me(w).expect("a Lab host");
         if explicit {
             inputs[0] = NO_INPUT;
         }

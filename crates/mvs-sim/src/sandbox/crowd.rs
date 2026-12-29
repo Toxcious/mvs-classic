@@ -375,10 +375,29 @@ pub fn behavior(w: &mut World, f: FighterId, behavior: Behavior) -> Result<(), S
     Ok(())
 }
 
-fn validate(w: &World, r: &Spawn) -> Result<(FighterId, usize), String> {
-    let c = &w.sandbox.as_ref().ok_or("Lab Tools are off")?.crowd;
+#[derive(Debug, thiserror::Error)]
+pub enum SpawnBlock {
+    #[error("{0}")]
+    Invalid(&'static str),
+    #[error("Select a fighter to spawn from")]
+    NoTarget,
+    #[error("All {MAX_TARGETS} fighter slots are in use")]
+    Full,
+    #[error("One spawned Expert at a time")]
+    Expert,
+    #[error("Reset Lab Tools to free retired bots")]
+    Retired,
+}
+
+/// Let the editor explain a blocked placement without constructing a whole preview.
+pub fn placement_count(w: &World, r: &Spawn) -> Result<usize, SpawnBlock> {
+    validate(w, r).map(|(_, count)| count)
+}
+
+fn validate(w: &World, r: &Spawn) -> Result<(FighterId, usize), SpawnBlock> {
+    let c = &w.sandbox.as_ref().ok_or(SpawnBlock::Invalid("Lab Tools are off"))?.crowd;
     if w.players.is_empty() || w.setup.rules.is_some() || w.mode.is_some() {
-        return Err("Open the offline Lab to add bots".into());
+        return Err(SpawnBlock::Invalid("Open the offline Lab to add bots"));
     }
     if !(1..=BATCH_LIMIT).contains(&r.count)
         || r.replacements > 9999
@@ -389,22 +408,22 @@ fn validate(w: &World, r: &Spawn) -> Result<(FighterId, usize), String> {
         || r.position.is_some_and(|p| p.iter().any(|v| !v.is_finite() || v.abs() > 100_000.0))
         || matches!(r.side, Side::Team(t) if !super::valid_team(t))
     {
-        return Err("Invalid bot settings".into());
+        return Err(SpawnBlock::Invalid("Invalid bot settings"));
     }
-    let owner = super::targets(w, r.owner).first().copied().ok_or("Select a fighter to spawn from")?;
+    let owner = super::targets(w, r.owner).first().copied().ok_or(SpawnBlock::NoTarget)?;
     let mut count = r.count.min(MAX_TARGETS.saturating_sub(w.players.len() + c.bots.len()));
     if count == 0 {
-        return Err(format!("All {MAX_TARGETS} fighter slots are in use"));
+        return Err(SpawnBlock::Full);
     }
     if r.behavior == Behavior::Expert {
         count = count.min(c.expert_slots());
         if count == 0 {
-            return Err("One spawned Expert at a time".into());
+            return Err(SpawnBlock::Expert);
         }
     }
     count = count.min(MAX_LIFETIMES.saturating_sub(c.ids.len()));
     if count == 0 {
-        return Err("Reset Lab Tools to free retired bots".into());
+        return Err(SpawnBlock::Retired);
     }
     Ok((owner, count))
 }
@@ -491,7 +510,7 @@ fn spawn_size(w: &World, team: i32, requested: Real) -> Real {
 }
 
 pub fn spawn(w: &mut World, request: &Spawn) -> Result<(), String> {
-    let (owner, count) = validate(w, request)?;
+    let (owner, count) = validate(w, request).map_err(|why| why.to_string())?;
     let mut choices = choices(w, request, owner)?;
     prepare_boxes(w)?;
     let points = layout(w, request, owner, count);

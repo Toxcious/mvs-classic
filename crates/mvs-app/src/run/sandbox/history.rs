@@ -305,8 +305,19 @@ impl History {
         self.install(m, next);
     }
 
+    // The slot displayed in Training also controls the next automatic restore.
+    fn select_checkpoint(&mut self, slot: usize) -> Result<(), String> {
+        let checkpoint = self.saves.get(slot).ok_or(words::NO_CHECKPOINT)?;
+        self.selected = slot;
+        if checkpoint.is_none() {
+            self.drill.opts.on_ko = false;
+        }
+        Ok(())
+    }
+
     pub(super) fn training(&self) -> Training {
         let mut ui = self.drill.opts.clone();
+        ui.checkpoint = self.selected;
         ui.checkpoints = std::array::from_fn(|i| self.saves[i].is_some());
         ui.tracks = std::array::from_fn(|i| self.drill.bank[i].len());
         ui.playing = self.drill.active();
@@ -363,6 +374,10 @@ impl History {
 
     pub(super) fn train(&mut self, m: &mut MatchLoop, cmd: &Train) -> Result<String, String> {
         let out = match *cmd {
+            Train::SelectCheckpoint(slot) => {
+                self.select_checkpoint(slot)?;
+                ""
+            }
             Train::Save(slot) => {
                 if slot >= self.saves.len() {
                     return Err(words::NO_CHECKPOINT.into());
@@ -393,13 +408,8 @@ impl History {
                 if slot >= MAX_TRACKS {
                     return Err(words::NO_TRACK.into());
                 }
-                let pilot = self.drill.pilot.fighter;
-                if sandbox::guest_controlled(&m.world, pilot) {
-                    return Err(words::GUEST.into());
-                }
+                self.drill.prepare_recording(&mut m.world, slot)?;
                 self.finish_recording();
-                self.drill.stop_slot(&mut m.world, slot);
-                self.drill.possess(&mut m.world, pilot);
                 self.recording = Some(Recording { slot, start: None, frames: Vec::new() });
                 words::ON_INPUT
             }

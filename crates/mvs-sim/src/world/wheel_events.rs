@@ -206,7 +206,9 @@ fn underdog(w: &mut World) {
         let s = &w.fighter(f).stats;
         (s.ring_outs, -s.damage)
     };
-    let Some(&f) = live.iter().reduce(|a, b| if key(*b) < key(*a) { b } else { a }) else { return };
+    // A Lab setup may have changed damage since the original draw.
+    let saved = w.sandbox.as_ref().and_then(|s| s.mutators.underdog).filter(|f| live.contains(f));
+    let Some(f) = saved.or_else(|| live.into_iter().reduce(|a, b| if key(b) < key(a) { b } else { a })) else { return };
     let s = slot(w, f);
     w.wheel.as_mut().expect("the wheel's state").underdog = s;
     for cls in underdog_classes(w).into_iter().flatten() {

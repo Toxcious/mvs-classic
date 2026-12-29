@@ -95,6 +95,22 @@ fn lab_world(second_is_bot: bool) -> Option<(World, [(String, String); 2])> {
 }
 
 #[test]
+fn the_checkpoint_picker_sends_its_selection_before_save_or_load() {
+    let Some((w, roster)) = lab_world(true) else { return };
+    let mut menu = SandboxMenu { open: true, ..Default::default() };
+    menu.set_page(5, 0);
+    menu.training.checkpoints = [true, true, false, false];
+    menu.training.checkpoint = 1;
+    menu.refresh(&w, &roster);
+    menu.input(Input::Down);
+    assert_eq!(menu.input(Input::Left), Some(Action::Train(Train::SelectCheckpoint(0))));
+    menu.training.checkpoint = 0;
+    menu.refresh(&w, &roster);
+    menu.input(Input::Down);
+    assert_eq!(menu.input(Input::Accept), Some(Action::Train(Train::OnKo(true))));
+}
+
+#[test]
 fn guest_keeps_input_while_the_editor_can_still_adjust_damage() {
     let Some((w, roster)) = lab_world(false) else { return };
     let mut menu = SandboxMenu { open: true, target: Target::One(1), ..Default::default() };
@@ -158,6 +174,32 @@ fn removing_a_mixed_bot_group_counts_only_extra_bots() {
     assert_eq!(sim::targets(&w, menu.target), [original]);
     assert!(menu.remove_bot(&w).is_none());
     assert!(words::feedback::success(&w, &remove).is_none());
+}
+
+#[test]
+fn missing_spawn_source_and_an_empty_team_have_distinct_controls() {
+    let Some((mut w, roster)) = lab_world(true) else { return };
+    let mut menu = SandboxMenu { open: true, target: Target::Allies, ..Default::default() };
+    menu.draft.bot = roster.len();
+    menu.set_page(0, 0);
+    menu.refresh(&w, &roster);
+    menu.focus = menu.rows.iter().position(|row| matches!(row, Row::Buttons(_, true))).unwrap();
+    assert_eq!(menu.input(Input::Accept), Some(Action::SpawnBlocked(Some(words::drill::NO_TARGET))));
+
+    let bot = sim::Spawn { side: sim::Side::Team(3), ..Default::default() };
+    sim::apply(&mut w, &Command::Spawn(bot)).unwrap();
+    menu.set_page(1, 0);
+    menu.target = Target::Team(3);
+    menu.refresh(&w, &roster);
+    sim::apply(&mut w, &Command::Remove(menu.target)).unwrap();
+    menu.refresh(&w, &roster);
+    menu.input(Input::Accept);
+    let selected = menu.dropdown.unwrap().cursor;
+    for _ in 0..selected {
+        menu.input(Input::Up);
+    }
+    menu.input(Input::Accept);
+    assert_eq!(menu.target, Target::Me);
 }
 
 #[test]

@@ -55,6 +55,44 @@ fn arcade_stage_lines() {
     assert_eq!(c.t.widget(sc).vis, crate::slate::Vis::Hidden);
 }
 
+#[test]
+fn the_lab_holds_the_cooldown_ring_until_the_slot_resumes() {
+    use mvs_sim::fighter::control;
+    use mvs_sim::sandbox::{self, combat};
+    use mvs_sim::setup::{MatchPlayer, MatchSetup};
+
+    let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
+        eprintln!("skip: no store at {}", mvs_store::dev_store_dir().display());
+        return;
+    };
+    let player = |c: &str| MatchPlayer { character: Some(c.to_owned()), ..MatchPlayer::default() };
+    let ms = MatchSetup { players: vec![player("batman"), player("shaggy")], ..MatchSetup::default() };
+    let Some(mut h) = mvs_sim_trace::harness::fresh(&ms, 1) else { return };
+    sandbox::enable(&mut h.w);
+    let b = Bundle::load(&store, "hud").unwrap();
+    let text = GameText::load(&store).unwrap();
+    let mut hud = Hud::new(&b, &text, &h.w, &setup(1, &[0, 1], &[false, true])).unwrap();
+    let f = h.fighter(0);
+    control::set_ability_cooldown_on_authority(&mut h.w, f, 0, 10.0, 5.0, false);
+    combat::ability(&mut h.w, f, 0, 1.0, None, true).unwrap();
+    let mut ring = |w: &World, now: f64| {
+        hud.observe(w, &[], now, now);
+        hud.huds[0].tick(&hud.res, now, now, false);
+        let t = &hud.huds[0].t;
+        let slot = t.find_in(t.find("UI_IGv3_Cooldowns"), "UI_IGv3_Cooldown0");
+        let timer = t.widget(t.find_in(slot, "timer")).mid.as_ref().unwrap();
+        timer.scalars.iter().find(|(k, _)| k == "Percentage").unwrap().1
+    };
+    let start = ring(&h.w, 1.0);
+    assert!((0.4..0.6).contains(&start));
+    assert_eq!(ring(&h.w, 3.0), start);
+    combat::ability(&mut h.w, f, 0, 1.0, None, false).unwrap();
+    for _ in 0..60 {
+        control::tick_abilities(&mut h.w, f);
+    }
+    assert!(ring(&h.w, 4.0) > start);
+}
+
 /// Rick's and Velma's input label texts from the player's Game.locres (needs the dev store: skipped without it).
 #[test]
 fn char_label_texts() {
@@ -365,6 +403,37 @@ fn a_body_swap_shows_each_fighter_under_its_driver() {
     mvs_sim::world::wheel::change_to(&mut h.w, None);
     hud.observe(&h.w, &[], 3.0, 3.0);
     assert_eq!((name(&hud, 0), name(&hud, 1)), ("Alpha".to_owned(), "Bravo".to_owned()), "back");
+}
+
+#[test]
+fn lab_guest_keeps_the_panel_number_and_can_show_pickups() {
+    use mvs_sim::setup::{MatchPlayer, MatchSetup};
+    let p = MatchPlayer { character: Some("shaggy".to_owned()), ..MatchPlayer::default() };
+    let ms = MatchSetup { players: vec![p; 2], ..MatchSetup::default() };
+    let Some(h) = mvs_sim_trace::harness::fresh(&ms, 1) else {
+        eprintln!("skip: no store for Lab guest HUD");
+        return;
+    };
+    let store = mvs_store::Store::open(mvs_store::dev_store_dir()).unwrap();
+    let bundle = Bundle::load(&store, "hud").unwrap();
+    let text = GameText::load(&store).unwrap();
+    let mut s = setup(4, &[0, 1], &[false, false]);
+    s.players[1].username = "Player 4".into();
+    let mut hud = Hud::new(&bundle, &text, &h.w, &s).unwrap();
+    hud.set_local_controllers(&[(0, 0), (1, 3)]);
+    assert_eq!(hud.players[0].username, "");
+    assert_eq!(hud.players[1].username, "Player 4");
+    assert_eq!(custom_text::portrait_target(&hud.names, 1), "HIT P4");
+    let attached = &hud.huds[1].t;
+    let marker = attached.find("UI_IGv3_PlayerMarker");
+    assert_eq!(attached.widget(attached.find_in(marker, "playerNumberLabelLarge")).text, "P4");
+    let show = Event::ItemUi { item: 1, fighter: 1, hide: false, on_ground: true, actor: false };
+    hud.observe(&h.w, std::slice::from_ref(&show), 1.0, 1.0);
+    assert!(hud.inputs.labels().any(|label| label.t.widget(label.t.root()).shown()));
+    s.players[1].bot = true;
+    let mut bot = Hud::new(&bundle, &text, &h.w, &s).unwrap();
+    bot.observe(&h.w, &[show], 1.0, 1.0);
+    assert_eq!(bot.inputs.labels().count(), 0);
 }
 
 #[test]

@@ -45,7 +45,8 @@ pub(super) struct Cues {
 
 #[derive(Default, Debug)]
 struct Slot {
-    rows: [Option<Cue>; 2],
+    // In the Lab a player can pin several meters alongside both timed picks.
+    rows: Vec<Cue>,
     freeze: Option<u8>,
     ice_until: i32,
     refilling: bool,
@@ -79,32 +80,41 @@ impl Cues {
 impl Slot {
     fn observe(&mut self, w: &World, i: usize, keys: [Option<&str>; 2]) {
         let now = w.flow.tick;
-        self.rows = [None; 2];
+        self.rows.clear();
         let s = w.wheel.as_ref();
         let p = s.and_then(|s| s.risk.players.get(i));
         // A roll and a bill can settle together as the next two picks come in. Use the actual
         // outcome so that dealing damage on the deadline never shows a false penalty.
-        let mut rows = self.rows.iter_mut();
-        let mut outcomes = [None; 2];
-        for result in s.into_iter().flat_map(|s| &s.risk.results).filter(|r| usize::try_from(r.slot).ok() == Some(i)) {
-            let (rule, cue) = if result.burst {
-                ("Chaos_PressureCooker", Cue::Text(Tone::Red, words::PORTRAIT_BOOM))
-            } else if result.face > 0 {
-                (DIE, Cue::Die(result.face, true))
-            } else if result.paid {
-                (BILL, Cue::Text(Tone::Mint, words::PORTRAIT_PAID))
-            } else {
-                (BILL, Cue::Text(Tone::Red, words::PORTRAIT_OWED))
-            };
-            // Replace the meter in its own row. A resolved die should not displace a ticking fuse.
-            if let Some(index) = keys.iter().position(|k| *k == Some(rule)) {
-                outcomes[index] = Some(cue);
-            } else if let Some(row) = rows.next() {
-                *row = Some(cue);
+        let pinned = w.setup.mutators.iter().map(String::as_str).filter(|&key| {
+            w.sandbox.is_some()
+                && key != ICE
+                && key != SHIELD
+                && !keys.contains(&Some(key))
+                && mvs_sim::world::wheel::window_has(w, key)
+        });
+        let active = keys.into_iter().flatten().chain(pinned);
+        let outcomes =
+            s.into_iter().flat_map(|s| &s.risk.results).filter(|r| usize::try_from(r.slot).ok() == Some(i)).map(
+                |result| {
+                    if result.burst {
+                        ("Chaos_PressureCooker", Cue::Text(Tone::Red, words::PORTRAIT_BOOM))
+                    } else if result.face > 0 {
+                        (DIE, Cue::Die(result.face, true))
+                    } else if result.paid {
+                        (BILL, Cue::Text(Tone::Mint, words::PORTRAIT_PAID))
+                    } else {
+                        (BILL, Cue::Text(Tone::Red, words::PORTRAIT_OWED))
+                    }
+                },
+            );
+        // Replace the meter in its own row. A resolved die should not displace a ticking fuse.
+        for (rule, cue) in outcomes.clone() {
+            if !active.clone().any(|key| key == rule) {
+                self.rows.push(cue);
             }
         }
-        for key in keys.into_iter().flatten().chain([ICE, SHIELD].into_iter().filter(|k| !keys.contains(&Some(k)))) {
-            let outcome = keys.iter().position(|k| *k == Some(key)).and_then(|n| outcomes[n]);
+        for key in active.chain([ICE, SHIELD].into_iter().filter(|k| !keys.contains(&Some(k)))) {
+            let outcome = outcomes.clone().rev().find(|&(rule, _)| key == rule).map(|(_, cue)| cue);
             let cue = match key {
                 _ if outcome.is_some() => outcome,
                 ICE => {
@@ -138,11 +148,12 @@ impl Slot {
                 }
                 _ => current::cue(w, i, key),
             };
-            if let Some(value) = cue
-                && let Some(row) = rows.next()
-            {
-                *row = Some(value);
+            if let Some(value) = cue {
+                self.rows.push(value);
             }
+        }
+        if w.sandbox.is_none() {
+            self.rows.truncate(2);
         }
     }
 }
@@ -177,5 +188,39 @@ fn risk(p: &wheel_risk::Player, key: &str, now: i32, slot: usize) -> Option<Cue>
             mask => Cue::Tricks(mask),
         }),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mvs_sim::sandbox::{enable, mutators};
+    use mvs_sim::setup::{MatchPlayer, MatchSetup};
+
+    #[test]
+    fn pinned_portrait_meters_work_without_automatic_spins() {
+        let p = MatchPlayer { character: Some("shaggy".into()), ..MatchPlayer::default() };
+        let ms = MatchSetup { players: vec![p; 2], ..MatchSetup::default() };
+        let Some(mut h) = mvs_sim_trace::harness::fresh(&ms, 1) else {
+            eprintln!("skip: no store for Lab portrait meters");
+            return;
+        };
+        let w = &mut h.w;
+        enable(w);
+        for key in ["Chaos_Overload", "Chaos_Showoff", "Chaos_TrickShot", "Chaos_PressureCooker"] {
+            mutators::set(w, key, true).unwrap();
+        }
+        let state = w.wheel.as_mut().unwrap();
+        assert_eq!(state.current, -1);
+        state.risk.players[0].moves.doubled = true;
+        let mut cues = Cues::default();
+        cues.observe(w);
+        assert!(matches!(
+            cues.slots[0].rows.as_slice(),
+            [Cue::Bar(_, _, true), Cue::Text(_, words::PORTRAIT_READY), Cue::Tricks(0), Cue::Fuse(300)]
+        ));
+        mutators::set(w, "Chaos_PressureCooker", false).unwrap();
+        cues.observe(w);
+        assert!(cues.slots[0].rows.iter().all(|c| !matches!(c, Cue::Fuse(_))));
     }
 }

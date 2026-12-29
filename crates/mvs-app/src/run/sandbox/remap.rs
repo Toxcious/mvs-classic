@@ -51,9 +51,17 @@ pub(super) fn commands(cmds: &mut Vec<Command>, old: &[usize], new: &[usize], ch
         | Refill { target: t, slot: None, .. }
         | Effect(t, _)
         | Behavior(t, _)
+        | WheelDamage { target: t, .. }
         | Damage(t, _)
         | Turn(t)
         | ToSpawn(t) => remap(t),
+        // If the original Underdog left, use the normal choice among the remaining players.
+        UnderdogDraw(t, key) => {
+            if !remap(t) {
+                *cmd = Spin(std::mem::take(key));
+            }
+            true
+        }
         Spawn(s) | Stream(s, ..) => remap(&mut s.owner),
         World(_) | Defense(_) | Wheel(_) | Build(_) | Clear { .. } | Mutator(..) | Spin(_) | Reset => true,
     });
@@ -67,7 +75,9 @@ pub(super) fn overrides(cmds: &mut Vec<Command>, old: &LabConfig, new: &LabConfi
     cmds.retain(|cmd| {
         let (t, behavior) = match cmd {
             Command::Behavior(t, _) => (*t, true),
-            Command::Damage(t, _) | Command::Set(t, Setting::LockDamage(true)) => (*t, false),
+            Command::Damage(t, _)
+            | Command::WheelDamage { target: t, .. }
+            | Command::Set(t, Setting::LockDamage(true)) => (*t, false),
             _ => return true,
         };
         let Some(slot) = base_slot(t, &slots) else { return true };
@@ -131,6 +141,17 @@ mod tests {
         commands(&mut cmds, &new, &old, &[]);
         assert_eq!(cmds, original);
         assert_eq!(target(One(usize::MAX), &old, &new), None);
+
+        let key = "Chaos_FreshStart#Chaos_Underdog";
+        let draw = |i| Command::UnderdogDraw(One(i), key.into());
+        let mut draws = vec![draw(1)];
+        commands(&mut draws, &old, &new, &[]);
+        assert_eq!(draws, [draw(2)]);
+        // Remove the new player. A draw they held must choose again while
+        // the fighter in slot 3 returns to their earlier index.
+        draws.push(draw(1));
+        commands(&mut draws, &new, &old, &[]);
+        assert_eq!(draws, [draw(1), Command::Spin(key.into())]);
     }
 
     #[test]

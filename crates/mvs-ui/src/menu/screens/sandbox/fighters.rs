@@ -14,7 +14,7 @@ pub(super) struct EffectTile {
     pub toggle: Command,
 }
 
-pub(super) fn choices(w: &World) -> Vec<Target> {
+fn choices(w: &World, current: Target) -> Vec<Target> {
     let mut list = vec![Target::Me];
     let mut teams = Vec::new();
     for (i, f) in sim::fighters(w).into_iter().enumerate() {
@@ -23,6 +23,13 @@ pub(super) fn choices(w: &World) -> Vec<Target> {
         if team >= 0 && !teams.contains(&team) {
             teams.push(team);
         }
+    }
+    // A group can become empty when the last bot leaves. Keep its selection distinct
+    // from Yourself until the host chooses a new target.
+    if let Target::Team(team) = current
+        && !teams.contains(&team)
+    {
+        teams.push(team);
     }
     teams.sort_unstable();
     list.extend([Target::Bots, Target::Allies, Target::Enemies]);
@@ -142,7 +149,7 @@ impl SandboxMenu {
     }
 
     pub(super) fn target_pick(&mut self, w: &World, roster: &[(String, String)], label: &str) {
-        let list = choices(w);
+        let list = choices(w, self.target);
         let i = list.iter().position(|t| *t == self.target).unwrap_or_default();
         self.cycle(
             Row::Pick(label.into(), target_name(w, roster, self.target)),
@@ -153,7 +160,7 @@ impl SandboxMenu {
     }
 
     fn hero(&mut self, w: &World, roster: &[(String, String)]) -> Option<FighterId> {
-        let mut list = choices(w);
+        let mut list = choices(w, self.target);
         // The current player already has a card under Yourself.
         if let Some(&me) = sim::targets(w, Target::Me).first()
             && let Some(i) = sim::fighters(w).iter().position(|&id| id == me)

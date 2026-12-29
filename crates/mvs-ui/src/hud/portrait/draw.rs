@@ -40,13 +40,13 @@ impl Cues {
         self.slots
             .iter()
             .enumerate()
-            .filter(|(_, s)| s.rows[0].is_some())
+            .filter(|(_, s)| !s.rows.is_empty())
             .filter_map(|(i, s)| {
                 let ([x, y, w, h], _) = board.portrait_strip(i)?;
                 if x + w <= span[0] || x >= span[1] {
                     return None;
                 }
-                let height = s.rows.iter().flatten().map(|c| c.height()).sum::<f64>();
+                let height = s.rows.iter().map(|c| c.height()).sum::<f64>();
                 let gap = if bottom { clock - y } else { y + h - clock };
                 Some(gap + (height + 3.0) * w / 54.0)
             })
@@ -64,7 +64,7 @@ impl Cues {
     ) {
         let (clock, label) = board.text_styles();
         for (i, slot) in self.slots.iter().enumerate() {
-            if slot.rows[0].is_none() || ghosts.get(i).copied().unwrap_or(false) {
+            if slot.rows.is_empty() || ghosts.get(i).copied().unwrap_or(false) {
                 continue;
             }
             let Some(([x, y, width, height], alpha)) = board.portrait_strip(i) else { continue };
@@ -88,7 +88,7 @@ impl Cues {
                 unit,
                 alpha,
             };
-            for &cue in slot.rows.iter().flatten() {
+            for &cue in &slot.rows {
                 let h = cue.height();
                 let delta = if bottom { -h } else { h } * unit;
                 row.y = edge + delta * 0.5;

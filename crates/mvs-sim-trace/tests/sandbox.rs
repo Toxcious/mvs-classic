@@ -179,11 +179,21 @@ fn guest_seats_keep_their_controls_through_group_edits_presets_and_body_swap() {
     let saved = sandbox::saved(&w);
     assert!(!saved.iter().any(|cmd| matches!(cmd, Command::Behavior(Target::One(1 | 3), _))));
     run(&mut w, Command::Spin("Chaos_BodySwap".into()));
+    assert_eq!(sandbox::targets(&w, Target::Me), [guest]);
+    let copy = Target::One(w.players.len());
+    run(&mut w, Command::Behavior(copy, Behavior::Copy));
+    assert_eq!(crowd::describe(&w, extra).unwrap().behavior, Behavior::Copy);
+    let mut inputs = [NO_INPUT; 4];
+    inputs[0].x = 1.0;
+    inputs[1].x = -1.0;
+    w.step(&inputs);
+    assert_eq!(crowd::input(&w, extra).unwrap().x, 1.0);
     assert!(w.players.iter().all(|&f| sandbox::guest_controlled(&w, f)));
     assert!(!sandbox::guest_controlled(&w, extra));
     run(&mut w, Command::Behavior(Target::All, Behavior::Jump));
     assert_eq!(crowd::describe(&w, extra).unwrap().behavior, Behavior::Jump);
     run(&mut w, Command::Spin("off".into()));
+    assert_eq!(sandbox::targets(&w, Target::Me), [host]);
     assert!(!sandbox::guest_controlled(&w, bot));
     assert_eq!(crowd::player_behavior(&w, bot), Some(Behavior::Idle));
     assert_eq!(crowd::player_behavior(&w, host), Some(Behavior::Idle));
@@ -244,6 +254,7 @@ fn clearing_at_capacity_retires_owners_even_when_their_shots_are_frozen() {
     }
     run(&mut w, Command::Set(Target::One(last), Setting::Speed(0.5)));
     assert_eq!(sandbox::settings(&w, ids[last]).speed, 0.5);
+    assert!(matches!(crowd::placement_count(&w, &bots(1)), Err(crowd::SpawnBlock::Full)));
     assert!(sandbox::apply(&mut w, &Command::Spawn(bots(1))).is_err());
     step(&mut w, 2);
     check_limits(&w);
@@ -579,6 +590,22 @@ fn roster(w: &mut World) {
 }
 
 #[test]
+fn ice_breath_reaches_both_sides_of_an_iceproof_enemy() {
+    let Some(mut w) = lab() else { return };
+    sandbox::enable(&mut w);
+    roster(&mut w);
+    run(&mut w, Command::Spawn(Spawn { kind: SpawnKind::Bot("superman".into()), side: Side::Ally, ..bots(1) }));
+    run(&mut w, Command::Spawn(bots(2)));
+    let proof = Effect { key: "iceproof".into(), stacks: 1, ticks: 600, permanent: false, remove: false };
+    run(&mut w, Command::Effect(Target::One(3), proof));
+    run(&mut w, Command::Power(EXTRA, 0, true));
+    let ids = sandbox::fighters(&w);
+    let iced = |i: usize| sandbox::effects::effect_state(&w, &[ids[i]], "ice").active;
+    assert!(iced(1) && !iced(3) && iced(4));
+    assert!(!w.sandbox.as_ref().unwrap().message.is_empty());
+}
+
+#[test]
 fn every_bound_fighter_can_be_spawned_and_exercise_its_powers() {
     let Some(mut w) = lab() else { return };
     sandbox::enable(&mut w);
@@ -827,6 +854,7 @@ fn sustained_mixed_load() {
         step(&mut w, 1);
         assert!(crowd::extras(&w).is_empty());
     }
+    assert!(matches!(crowd::placement_count(&w, &bots(1)), Err(crowd::SpawnBlock::Retired)));
     assert!(sandbox::apply(&mut w, &Command::Spawn(bots(1))).is_err());
     let mut reset = sandbox::fork(&parked);
     run(&mut reset, Command::Spawn(bots(1)));

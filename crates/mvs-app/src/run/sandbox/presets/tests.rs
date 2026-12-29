@@ -120,9 +120,31 @@ fn reject_invalid_scenarios_before_applying_a_single_command() {
     scenario.setup.push(Command::Spawn(Spawn { kind: SpawnKind::Bot("../file".into()), ..Default::default() }));
     assert!(scenario.validate().is_err());
     scenario = example();
+    scenario.setup.push(Command::WheelDamage { target: Target::One(0), sudden_death: false, loan: Some([10., 20.]) });
+    assert!(scenario.validate().is_err());
+    scenario = example();
     scenario.tracks[0].resize(3601, [0; 22]);
     assert!(decode(&serde_json::to_vec(&scenario).unwrap()).is_err());
     assert!(decode(&vec![0; MAX_BYTES + 1]).is_err());
+}
+
+#[test]
+fn package_display_names_are_never_used_as_paths() {
+    let mut scenario = example();
+    let id = "mod.local.example".to_owned();
+    scenario.needs.fighters[0] = id.clone();
+    scenario.needs.packages.push(crate::replay::deps::FighterRef {
+        id,
+        name: "Example: A/B".into(),
+        version: 1,
+        play: "a".repeat(64),
+        visual: "b".repeat(64),
+        revision: "c".repeat(64),
+    });
+    let bytes = serde_json::to_vec(&scenario).unwrap();
+    assert_eq!(decode(&bytes).unwrap().needs, scenario.needs);
+    scenario.needs.packages[0].name.push('\n');
+    assert!(scenario.validate().is_err());
 }
 
 #[test]
@@ -154,7 +176,7 @@ fn play_exact_and_settings_only_presets() {
     use crate::highlight::keep::Kept;
     use mvs_sim::{MatchSetup, input::NO_INPUT, setup::MatchPlayer};
     let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
-        eprintln!("No store, skipping Lab Tools example playback");
+        eprintln!("skip: no store for Lab Tools example playback");
         return;
     };
     let keys = ["shaggy", "batman"];
@@ -258,6 +280,102 @@ fn play_exact_and_settings_only_presets() {
         assert_eq!(loaded.environment, expected.environment);
         assert_eq!(hash_of(&root), initial);
     }
+
+    // Each portable setup already includes the results of the draw. Rebuilding the
+    // wheel must not halve, swap, or add damage to those numbers a second time.
+    let damage = |w: &World| w.players.iter().map(|&id| w.fighter(id).stats.damage).collect::<Vec<_>>();
+    for (key, expected) in [
+        ("Chaos_FreshStart", [50., 5.]),
+        ("Chaos_Shuffle", [100., 10.]),
+        ("Chaos_DamageSwap", [10., 100.]),
+        ("Chaos_BuyNowPayLater", [40., 0.]),
+        ("Mutator_InstantKill", [300., 210.]),
+    ] {
+        let mut current = start();
+        let edits =
+            [Command::Damage(Target::One(0), 100.), Command::Damage(Target::One(1), 10.), Command::Spin(key.into())];
+        checkpoint::apply_setup(&mut current, &edits).unwrap();
+        for _ in 0..15 {
+            current.world.step(&[NO_INPUT; 2]);
+        }
+        assert_eq!(damage(&current.world), expected, "{key}");
+        let mut scenario = Scenario { setup: setup(&current.world).unwrap(), checkpoint: None, ..example() };
+        if key == "Chaos_FreshStart" {
+            // Older slots placed damage before the effect.
+            scenario.setup.sort_by_key(|cmd| matches!(cmd, Command::Spin(_)));
+        }
+        let saved = decode(&serde_json::to_vec(&scenario).unwrap()).unwrap();
+        let mut portable = start();
+        checkpoint::apply_setup(&mut portable, &saved.setup).unwrap();
+        let mut roster = start();
+        apply_roster(&mut roster, &roster_setup(&current.world).unwrap()).unwrap();
+        for restored in [&mut portable, &mut roster] {
+            if key == "Chaos_Shuffle" {
+                let xs = |w: &World| w.players.iter().map(|&f| w.fighter(f).body.x).collect::<Vec<_>>();
+                assert_ne!(xs(&current.world), xs(&root));
+                assert_eq!(xs(&restored.world), xs(&current.world));
+            }
+            assert_eq!(damage(&restored.world), expected, "{key}");
+            for _ in 0..15 {
+                restored.world.step(&[NO_INPUT; 2]);
+            }
+            assert_eq!(damage(&restored.world), expected, "{key}");
+            if key == "Chaos_BuyNowPayLater" {
+                assert_eq!(restored.world.wheel.as_ref().unwrap().risk.players[0].timed.debt, 60.);
+            }
+        }
+    }
+
+    // Damage can change during the draw or while it's active. Keep the fighter
+    // who received Underdog even if a different player would get it now.
+    for (draw, pin) in [
+        ("Chaos_Underdog", None),
+        ("Chaos_Underdog", Some("Chaos_Underdog")),
+        ("Chaos_Underdog#Chaos_HotPotato", Some("Chaos_HotPotato")),
+        ("Chaos_FreshStart#Chaos_Underdog", None),
+        ("Chaos_Underdog#Chaos_DamageSwap", None),
+    ] {
+        let mut current = start();
+        let mut edits = vec![Command::Damage(Target::One(1), 100.), Command::Spin(draw.into())];
+        if let Some(key) = pin {
+            edits.push(Command::Mutator(key.into(), true));
+        }
+        checkpoint::apply_setup(&mut current, &edits).unwrap();
+        let scenario = Scenario { setup: setup(&current.world).unwrap(), checkpoint: None, ..example() };
+        let saved = decode(&serde_json::to_vec(&scenario).unwrap()).unwrap();
+        let mut portable = start();
+        checkpoint::apply_setup(&mut portable, &saved.setup).unwrap();
+        let mut roster = start();
+        apply_roster(&mut roster, &roster_setup(&current.world).unwrap()).unwrap();
+        for state in [&current, &portable, &roster] {
+            assert_eq!(state.world.wheel.as_ref().unwrap().underdog, 1);
+            assert_eq!(damage(&state.world), damage(&current.world));
+            for key in draw.split('#') {
+                assert_eq!(sandbox::mutators::pinned(&state.world, key), pin.is_some());
+            }
+        }
+    }
+
+    // An inherited wheel keeps drawing after entering the editor. Its current
+    // bill cannot follow an unrelated pin back to a root with no loan.
+    let loan = "Chaos_BuyNowPayLater";
+    let inherited = MatchSetup { wheel: Some(mvs_sim::setup::Wheel::of(vec![loan.into()])), ..config.clone() };
+    let mut origin = World::new(root.data.clone(), 5, &inherited).unwrap();
+    for _ in 0..90 {
+        origin.events.clear();
+        origin.step(&[NO_INPUT; 2]);
+    }
+    sandbox::enable(&mut origin);
+    let mut current = sandbox::fork(&origin);
+    sandbox::apply(&mut current, &Command::Mutator("Mutator_Giant".into(), true)).unwrap();
+    sandbox::apply(&mut current, &Command::Damage(Target::One(0), 75.)).unwrap();
+    mvs_sim::world::wheel::change_to(&mut current, Some(0));
+    assert_eq!(current.wheel.as_ref().unwrap().risk.players[0].timed.debt, 60.);
+    let mut portable = Kept { tick: 0, world: origin, bots: vec![None; 2] };
+    checkpoint::apply_setup(&mut portable, &setup(&current).unwrap()).unwrap();
+    assert!(sandbox::mutators::pinned(&portable.world, "Mutator_Giant"));
+    assert!(!sandbox::mutators::active(&portable.world, loan));
+    assert_eq!(damage(&portable.world), damage(&current));
 
     // A regular Lab slot can join ahead of two extra bots. A target chosen before
     // the join must still point at that same bot, never at the new Lab player.

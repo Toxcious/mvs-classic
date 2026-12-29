@@ -213,6 +213,34 @@ pub(super) fn apply_roster(state: &mut crate::highlight::keep::Kept, cmds: &[Com
     checkpoint::apply_setup(state, cmds)
 }
 
+/// Restore only the values an opening effect would change again. Other draws
+/// need the original order. Underdog, for example, reads damage to pick a fighter.
+/// A queued draw has yet to run. Never reorder exact input history.
+fn restore_order(setup: &mut [Command]) {
+    let mut damage = false;
+    let mut position = false;
+    let mut end = 0;
+    for (i, cmd) in setup.iter().enumerate() {
+        let keys = match cmd {
+            Command::Spin(keys) if !keys.starts_with("next:") => keys,
+            Command::UnderdogDraw(_, keys) => keys,
+            Command::Mutator(key, true) => key,
+            _ => continue,
+        };
+        for key in keys.split('#') {
+            match key {
+                "Chaos_DamageSwap" | "Chaos_FreshStart" | "Chaos_BuyNowPayLater" => damage = true,
+                "Chaos_Shuffle" => position = true,
+                _ => continue,
+            }
+            end = i + 1;
+        }
+    }
+    setup[..end].sort_by_key(|cmd| {
+        (damage && matches!(cmd, Command::Damage(..))) || (position && matches!(cmd, Command::Launch { .. }))
+    });
+}
+
 /// A portable setup never refers to a slot before creating it. Replay commands are stored separately.
 fn setup(w: &World) -> Result<Vec<Command>, String> {
     let s = w.sandbox.as_ref().ok_or(words::INVALID)?;
@@ -244,6 +272,7 @@ fn setup(w: &World) -> Result<Vec<Command>, String> {
         setup.extend(sandbox::effects::saved(w, id, target));
     }
     setup.extend(sandbox::mutators::commands(w));
+    restore_order(&mut setup);
     setup.extend(sandbox::stream::saved_stream(w));
     // Validate the entire room against the final positions and sizes of all fighters on load.
     // The entry fork has no blocks, so a clear uses the same representation as an older preset.

@@ -243,6 +243,8 @@ pub enum Command {
     Perk(Target, Perk),
     Mutator(String, bool),
     Spin(String),
+    UnderdogDraw(Target, String),
+    WheelDamage { target: Target, sudden_death: bool, loan: Option<[Real; 2]> },
     Behavior(Target, Behavior),
     Damage(Target, Real),
     Turn(Target),

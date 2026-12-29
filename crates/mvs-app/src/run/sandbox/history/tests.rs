@@ -123,6 +123,35 @@ fn checkpoint_a_partner_drill_and_release_the_extra() {
 }
 
 #[test]
+fn body_swap_keeps_recording_on_the_pilot_and_reactions_on_the_bot() {
+    let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
+        eprintln!("skip: no local store for Lab Tools Body Swap");
+        return;
+    };
+    let players = [false, true].map(|bot| MatchPlayer { character: Some("shaggy".into()), bot, ..Default::default() });
+    let data = mvs_data::GameData::load(&store, &["shaggy"], "trainingroomsmall").unwrap();
+    let mut w = World::new(Arc::new(data), 5, &MatchSetup { players: players.into(), ..Default::default() }).unwrap();
+    sandbox::enable(&mut w);
+    let mut drill = Drill::new(&w);
+    let (bot, pilot) = (w.players[0], w.players[1]);
+    sandbox::apply(&mut w, &Command::Spin("Chaos_BodySwap".into())).unwrap();
+    assert_eq!(sandbox::targets(&w, Target::Me), [pilot]);
+    assert_eq!(sandbox::targets(&w, Target::Bots), [bot]);
+    let opts = Training { random_di: true, ..Default::default() };
+    assert!(drill.react(&w, Target::Me, opts.clone()).is_err());
+    drill.react(&w, Target::Bots, opts).unwrap();
+    drill.prepare_recording(&mut w, 0).unwrap();
+    assert_eq!(drill.pilot.fighter, pilot);
+    assert_eq!(sandbox::targets(&w, Target::Bots), [bot]);
+    w.fighter_mut(bot).hit.hitstun = 2.;
+    let jump = InputState { jump: true, ..NO_INPUT };
+    let mut input = [jump, NO_INPUT];
+    drill.route(&mut w, &mut input);
+    assert_eq!(input[0], jump);
+    assert!(input[1].x != 0. || input[1].y != 0.);
+}
+
+#[test]
 fn drills_keep_guest_inputs_and_body_swap_releases_their_new_fighter() {
     use mvs_sim::world::wheel::WheelState;
 
@@ -223,7 +252,17 @@ fn roster_change(lab: &World, saved: Box<Checkpoint>, next: &World) {
         reload_on_ko: false,
     };
     let mut old = history(saved);
+    old.saves[0] = Some(old.initial.fork());
     old.saves[1] = Some(old.initial.fork());
+    old.select_checkpoint(1).unwrap();
+    old.drill.opts.on_ko = true;
+    old.select_checkpoint(0).unwrap();
+    assert_eq!(old.training().checkpoint, 0);
+    assert!(old.training().on_ko);
+    old.select_checkpoint(2).unwrap();
+    assert!(!old.training().on_ko);
+    assert_eq!(old.training().checkpoint, 2);
+    assert!(old.select_checkpoint(4).is_err());
     let jump = InputState { jump: true, ..NO_INPUT };
     let mut recording = Recording { slot: 5, start: None, frames: Vec::new() };
     recording.capture(NO_INPUT, || panic!("idle ticks must not copy the world"));

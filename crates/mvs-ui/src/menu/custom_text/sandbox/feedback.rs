@@ -127,6 +127,8 @@ pub fn success(w: &World, command: &Command) -> Option<String> {
         | Power(_, _, false)
         | Defense(_)
         | Wheel(_)
+        | UnderdogDraw(..)
+        | WheelDamage { .. }
         | Build(_) => {
             return None;
         }

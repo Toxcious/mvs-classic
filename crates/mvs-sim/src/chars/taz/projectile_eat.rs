@@ -16,7 +16,7 @@ use crate::combat::elem::{ElemExt, actor_inst_def, elem_buff_mut, set_destroy_bl
 use crate::combat::reflect::can_be_reflected;
 use crate::consts::DELTA_SECONDS;
 use crate::fighter::FighterId;
-use crate::fighter::common::data_of;
+use crate::fighter::common::{data_of, peers};
 use crate::fighter::control::update_ability_ammo;
 use crate::math::max;
 use crate::name;
@@ -210,7 +210,7 @@ fn set_scale(w: &mut World, a: ActorRef, s: Real) {
 /// The Instigator (`w.fighters.find(o => o.id === x.inst)`).
 fn inst_of(w: &World, x: &HitProjExt) -> Option<FighterId> {
     let id = x.inst?;
-    w.players.iter().copied().find(|&o| w.fighter(o).id == id)
+    peers(w).iter().copied().find(|&o| w.fighter(o).id == id)
 }
 
 /// ShrinkDownProjectileTimeline Update (@1851-2370): the owner's scale VLerp(StartingScale, 0, Alpha); its location

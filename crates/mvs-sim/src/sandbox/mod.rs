@@ -107,12 +107,14 @@ pub fn guest_controlled(w: &World, f: FighterId) -> bool {
         .is_some_and(|slot| guest_slot(w, slot) || guest_slot(w, crate::world::wheel_events::input_slot(w, slot)))
 }
 
-fn me(w: &World) -> Option<FighterId> {
+/// The body the host currently steers, including possession and Body Swap.
+pub fn me(w: &World) -> Option<FighterId> {
     w.sandbox
         .as_ref()
         .and_then(|s| s.controlled)
         .filter(|&f| w.fighters.contains(f))
-        .or_else(|| w.players.first().copied())
+        // Explicit possession takes precedence over the wheel's temporary input routing.
+        .or_else(|| w.players.first().map(|_| crate::world::wheel_events::controlled(w, 0)))
 }
 
 fn selected(w: &World, f: FighterId, t: Target) -> bool {
@@ -123,7 +125,13 @@ fn selected(w: &World, f: FighterId, t: Target) -> bool {
         Target::Me => f == player,
         Target::One(i) => fighters(w).get(i) == Some(&f),
         Target::Bots => {
-            f != player && !guest(w, f) && (w.fighter(f).controls.bot_controlled || !w.players.contains(&f))
+            // The bot thinks for its current body. Possession can temporarily clear
+            // bot_controlled on the fighter originally assigned to that device.
+            f != player
+                && w.players.iter().position(|&id| id == f).is_none_or(|slot| {
+                    let driver = crate::world::wheel_events::input_slot(w, slot);
+                    !guest_slot(w, slot) && w.setup.players.get(driver).is_some_and(|p| p.bot)
+                })
         }
         Target::Allies => f != player && w.fighter(f).team.team == w.fighter(player).team.team,
         Target::Enemies => w.fighter(f).team.team != w.fighter(player).team.team,
@@ -372,6 +380,10 @@ pub fn apply(w: &mut World, cmd: &Command) -> Result<(), String> {
         Perk(t, r) => each(w, *t, |w, f| effects::perk(w, f, r)),
         Mutator(key, on) => mutators::set(w, key, *on),
         Spin(key) => mutators::spin(w, key),
+        UnderdogDraw(target, key) => mutators::underdog_draw(w, *target, key),
+        WheelDamage { target, sudden_death, loan } => {
+            each(w, *target, |w, f| mutators::restore_damage(w, f, *sudden_death, *loan))
+        }
         Reset => Err("Reset needs a saved Lab".into()),
     }
 }

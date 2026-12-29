@@ -152,7 +152,7 @@ fn check_command(cmd: &Command) -> Result<(), String> {
         },
         Command::Effect(_, effect) => id(&effect.key),
         Command::Perk(_, perk) => id(&perk.key),
-        Command::Mutator(s, _) => id(s),
+        Command::Mutator(s, _) | Command::UnderdogDraw(_, s) => id(s),
         Command::Spin(s) => id(s.strip_prefix("next:").unwrap_or(s)),
         // A reset starts a new journal. A file cannot reset the host.
         Command::Reset => false,
@@ -180,7 +180,8 @@ impl Scenario {
             || !(1..=MAX_PLAYERS).contains(&needs.fighters.len())
             || needs.fighters.iter().any(|s| s.is_empty() || !id(s))
             || needs.packages.len() > needs.fighters.len()
-            || needs.packages.iter().any(|package| !package.valid() || !plain(&package.name))
+            // Display names can contain punctuation. Package IDs alone identify files.
+            || needs.packages.iter().any(|package| !package.valid())
             || self.setup.len() > MAX_SETUP
             || self.tracks.len() > MAX_TRACKS
             || self.tracks.iter().any(|track| track.len() > MAX_TRACK_LEN)
@@ -230,8 +231,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Scenario, String> {
     if bytes.len() > MAX_BYTES {
         return Err(words::LARGE.into());
     }
-    let file: Scenario = serde_json::from_slice(bytes).or_else(|_| migrate(bytes)).map_err(|_| words::INVALID)?;
+    let mut file: Scenario = serde_json::from_slice(bytes).or_else(|_| migrate(bytes)).map_err(|_| words::INVALID)?;
     file.validate()?;
+    super::restore_order(&mut file.setup);
     Ok(file)
 }
 

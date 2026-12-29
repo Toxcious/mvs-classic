@@ -157,6 +157,7 @@ pub const CHANGE_POINT: &str = "Replace auto-spawn";
 pub const STOP_AUTO: &str = "Stop auto-spawn";
 pub const ADD: &str = "Add";
 pub const NO_SLOTS: &str = "You reached the spawn limit.";
+pub const RESET_BOTS: &str = "Reset Lab Tools to add more bots.";
 pub const EXPERT_FULL: &str = "You can add only one Expert bot at a time.";
 pub fn stream(spawn: &Spawn, fighter: Option<&str>, period: u32, quota: usize) -> [String; 4] {
     let count = if quota == 0 { spawn.count } else { spawn.count.min(quota) };

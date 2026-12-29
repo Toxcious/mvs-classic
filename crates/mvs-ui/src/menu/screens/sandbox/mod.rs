@@ -52,6 +52,7 @@ pub enum Input {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Train {
+    SelectCheckpoint(usize),
     Save(usize),
     Load(usize),
     Possess(Target),
@@ -74,6 +75,7 @@ pub enum Train {
 
 #[derive(Clone, Debug, Default)]
 pub struct Training {
+    pub checkpoint: usize,
     pub checkpoints: [bool; 4],
     pub tracks: [usize; 8],
     pub cursor: usize,
@@ -213,7 +215,6 @@ struct Draft {
     copies: f32,
     mutator: usize,
     show_pool: bool,
-    slot: usize,
     track: usize,
     ai: usize,
     featured: usize,
