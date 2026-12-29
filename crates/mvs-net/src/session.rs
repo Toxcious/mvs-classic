@@ -29,7 +29,7 @@ use mvs_protocol::match_wire::{
 };
 use mvs_sim::ai::bt::BtBot;
 use mvs_sim::events::EndPhase;
-use mvs_sim::input::{NO_INPUT, canon_input, held};
+use mvs_sim::input::{AttackBtn, NO_INPUT, Order, canon_input, held};
 use mvs_sim::math::dbl::{round, to_uint32};
 use mvs_sim::snapshot::SnapshotRing;
 use mvs_sim::{Event, InputState, World};
@@ -1455,22 +1455,33 @@ pub fn carry_frame(unsent: Option<Unsent>, device: &InputState, before: &InputSt
 
 /// The device input of the frames that sent no tick (`unsent`) folded into the next frame's (`next`), the one that
 /// goes out: `next` with the presses `unsent` saw on top, so a tap made while the session waited is pressed on the
-/// next tick sent instead of lost. A button `unsent` held that `before` (the input sent last) did not is held on
-/// that tick, its release, if any, a tick later. The one-tick parts (the forced press with its direction, a release,
-/// a neutral evade, a taunt) are `next`'s, or `unsent`'s where `next` has none; the key order is `unsent`'s presses,
-/// then `next`'s. An earlier release can end a charge before a fresh press. The sticks and every other part
-/// are `next`'s.
+/// next tick sent instead of lost. An explicit attack press counts even if the last tick had the button
+/// down. A held level alone counts only when that tick had it up. Sticks always use the latest read.
 pub fn carry_unsent(unsent: &InputState, next: &InputState, before: &InputState) -> InputState {
     let pressed = |u: bool, b: bool, n: bool| n || (u && !b);
     let mut i = *next;
-    i.carry_edges(unsent);
-    i.attack = pressed(unsent.attack, before.attack, next.attack);
-    i.special = pressed(unsent.special, before.special, next.special);
+    // The wire has one entry per button. Keep its last position, since the last press wins
+    // the fighter's combo window. carry_edges still needs the old release before a fresh press.
+    let mut prior = *unsent;
+    if let (Some(old), Some(new)) = (unsent.order, next.order) {
+        let mut kept = Order { repressed: old.repressed, ..Order::default() };
+        for b in old.iter().filter(|&b| !new.iter().any(|k| k == b)) {
+            kept.btns[usize::from(kept.len)] = Some(b);
+            kept.len += 1;
+        }
+        prior.order = Some(kept);
+    }
+    i.carry_edges(&prior);
+    i.attack = pressed(unsent.attack, before.attack, next.attack) || unsent.attack_press(AttackBtn::Attack);
+    i.special = pressed(unsent.special, before.special, next.special) || unsent.attack_press(AttackBtn::Special);
     i.jump = pressed(unsent.jump, before.jump, next.jump);
     i.dodge = pressed(unsent.dodge, before.dodge, next.dodge);
     i.item = pressed(unsent.item, before.item, next.item);
     i.taunt_held = pressed(unsent.taunt_held, before.taunt_held, next.taunt_held);
-    if next.force_dir.is_none() && next.force_press.is_none() {
+    if next.force_dir.is_none()
+        && next.force_press.is_none()
+        && !unsent.force_press.is_some_and(|b| next.attack_press(b))
+    {
         (i.force_dir, i.force_press, i.force) = (unsent.force_dir, unsent.force_press, unsent.force);
     }
     i.neutral_evade = next.neutral_evade || unsent.neutral_evade;

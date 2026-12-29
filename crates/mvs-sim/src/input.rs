@@ -133,7 +133,7 @@ impl InputState {
 
     /// An attack action pressed this tick, even if a different binding held the same button.
     /// The one forced direction can belong to a simultaneous press of the other button.
-    pub(crate) fn attack_press(&self, attack: AttackBtn) -> bool {
+    pub fn attack_press(&self, attack: AttackBtn) -> bool {
         let (down, button) = match attack {
             AttackBtn::Attack => (self.attack, Btn::Attack),
             AttackBtn::Special => (self.special, Btn::Special),

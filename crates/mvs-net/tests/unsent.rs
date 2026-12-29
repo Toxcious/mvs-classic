@@ -2,6 +2,7 @@
 //! frame the delay came down) folded into the next one sent, so a tap made while the session waited is still pressed,
 //! for at most CARRY_FRAMES frames.
 
+use mvs_net::codec::{decode, encode};
 use mvs_net::session::{CARRY_FRAMES, carry_frame, carry_unsent};
 use mvs_sim::input::{AttackBtn, Btn, InputState, NO_INPUT, Order};
 
@@ -69,7 +70,7 @@ fn the_next_frames_own_presses_come_after_the_carried_ones() {
     };
     let i = carry_unsent(&unsent, &next, &NO_INPUT);
     assert!(i.jump && i.attack && i.special);
-    assert_eq!(i.order, Some(order(&[Btn::Jump, Btn::Special, Btn::Attack])));
+    assert_eq!(i.order, Some(order(&[Btn::Jump, Btn::Attack, Btn::Special])));
     assert_eq!((i.force_press, i.force_dir), (Some(AttackBtn::Attack), Some(0)), "the next frame's forced press");
     let i = carry_unsent(&unsent, &NO_INPUT, &NO_INPUT);
     assert_eq!(
@@ -77,6 +78,35 @@ fn the_next_frames_own_presses_come_after_the_carried_ones() {
         (Some(AttackBtn::Special), Some(1), true),
         "else the carried one"
     );
+}
+
+#[test]
+fn the_last_tap_during_a_stall_selects_the_follow_up_on_the_wire() {
+    // Shaggy's jab branches to Charge on Special last, or jab two on Attack last.
+    let attack = InputState { attack: true, order: Some(order(&[Btn::Attack])), ..NO_INPUT };
+    let (_, first) = carry_frame(None, &special_tap(), &NO_INPUT);
+    let (_, second) = carry_frame(Some(first), &attack, &NO_INPUT);
+    let (sent, _) = carry_frame(Some(second), &special_tap(), &NO_INPUT);
+    let input = decode(&encode(&sent));
+    assert!(input.attack && input.special);
+    assert_eq!(input.order, Some(order(&[Btn::Attack, Btn::Special])));
+    assert_eq!(input.force_release, Some(AttackBtn::Special));
+}
+
+#[test]
+fn a_new_tap_survives_the_wait_even_if_the_last_tick_had_the_button_down() {
+    for (family, button) in [(AttackBtn::Attack, Btn::Attack), (AttackBtn::Special, Btn::Special)] {
+        let before =
+            InputState { attack: family == AttackBtn::Attack, special: family == AttackBtn::Special, ..NO_INPUT };
+        let up = InputState { force_release: Some(family), ..NO_INPUT };
+        let press = InputState { order: Some(order(&[button])), ..before };
+        let (_, released) = carry_frame(None, &up, &before);
+        let (_, pressed) = carry_frame(Some(released), &press, &before);
+        let (_, tapped) = carry_frame(Some(pressed), &up, &before);
+        let (sent, _) = carry_frame(Some(tapped), &NO_INPUT, &before);
+        assert_eq!(decode(&encode(&sent)), InputState { force_release: Some(family), ..press });
+        assert_eq!(carry_unsent(&before, &NO_INPUT, &sent), NO_INPUT);
+    }
 }
 
 #[test]
@@ -153,4 +183,9 @@ fn an_ordinary_press_keeps_the_earlier_directional_press() {
     assert_eq!(i.order, Some(presses));
     assert_eq!((i.force_press, i.force_dir, i.force), (Some(AttackBtn::Attack), Some(1), true));
     assert_eq!(i.force_release, None);
+
+    // An ordinary press replaces an earlier directional press of that same button.
+    let ordinary = InputState { attack: true, order: Some(order(&[Btn::Attack])), ..NO_INPUT };
+    let i = carry_unsent(&unsent, &ordinary, &before);
+    assert_eq!((i.force_press, i.force_dir, i.force), (None, None, false));
 }
