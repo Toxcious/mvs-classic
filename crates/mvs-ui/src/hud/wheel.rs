@@ -22,7 +22,8 @@ const COLUMN: f64 = 264.0;
 const TEXT_X: f64 = 15.0;
 const BAR_Y: f64 = 24.5;
 const BAR_H: f64 = 3.0;
-const NAME_SIZE: f64 = 20.0;
+const HUB_Y: f64 = -12.0;
+const NAME_SIZE: f64 = 24.0;
 const HINT_SIZE: f64 = 14.0;
 const WHITE: Rgba = [1.0; 4];
 const GOLD: Rgba = [1.0, 0.64, 0.055, 1.0];
@@ -51,7 +52,7 @@ pub fn land_sound(i: usize) -> &'static str {
 const CLICK_GAP: u32 = 4;
 const SPIN_SHARE: u32 = 2;
 const ROW: f64 = 25.0;
-const NAME_Y: f64 = -9.0;
+const NAME_Y: f64 = -12.0;
 const LAND_PUNCH: f64 = 0.20;
 const CHANGE_PUNCH: f64 = 0.14;
 const PUNCH_TICKS: f64 = 15.0;
@@ -254,7 +255,7 @@ pub fn reel(next: usize, left: u32, warn: u32, pool: &[usize]) -> Reel {
     }
 }
 
-/// Geometry shared by the brush, the wheel and the text. The time bar drains from its right end.
+/// Geometry shared by the wheel and the text. The time bar drains from its right end.
 #[derive(Clone, Copy)]
 struct Plate {
     icon: f64,
@@ -265,9 +266,9 @@ struct Plate {
 impl Plate {
     fn new(double: bool) -> Self {
         if double {
-            Self { icon: -287.0, bar: 528.0, half: 320.0 }
+            Self { icon: -290.0, bar: 528.0, half: 320.0 }
         } else {
-            Self { icon: -125.0, bar: 230.0, half: 160.0 }
+            Self { icon: -128.0, bar: 230.0, half: 160.0 }
         }
     }
 }
@@ -354,30 +355,33 @@ impl WheelCard {
         x.v_align = VAlign::Center;
         x.transform.pivot = [0.0, 0.5];
         t.add(root, fill);
-        let mut text = |name: &str, like: &Widget, size: f64| {
+        let mut text = |name: &str, like: &Widget, size: f64, outline: f64| {
             let w = t.create_plain(b, "TextBlock", name);
             let x = t.widget_mut(w);
             x.typeface.clone_from(&like.typeface);
             x.font_size = size;
-            x.outline = if size == NAME_SIZE { 1.4 } else { 1.0 };
-            x.outline_color = name_like.outline_color;
+            x.outline = outline;
+            x.outline_color = badge::INK;
+            x.shadow_offset = [0.0, 1.5];
+            x.shadow_color = [0.0, 0.0, 0.0, 0.65];
+            x.outline_shadows = true;
             x.color = WHITE;
             x.h_align = HAlign::Center;
             x.v_align = VAlign::Center;
             t.add(root, w);
             w
         };
-        let label = text("WheelLabel", label_like, 10.5);
-        let count = text("WheelCount", name_like, 14.0);
+        let label = text("WheelLabel", label_like, 11.5, 2.0);
+        let count = text("WheelCount", name_like, 17.0, 1.0);
         let first = Pick {
-            above: text("WheelAbove", name_like, NAME_SIZE),
-            name: text("WheelName", name_like, NAME_SIZE),
-            hint: text("WheelHint", label_like, HINT_SIZE),
+            above: text("WheelAbove", label_like, NAME_SIZE, 2.8),
+            name: text("WheelName", label_like, NAME_SIZE, 2.8),
+            hint: text("WheelHint", label_like, HINT_SIZE, 2.0),
         };
         let also = Pick {
-            above: text("WheelAlsoAbove", name_like, NAME_SIZE),
-            name: text("WheelAlso", name_like, NAME_SIZE),
-            hint: text("WheelAlsoHint", label_like, HINT_SIZE),
+            above: text("WheelAlsoAbove", label_like, NAME_SIZE, 2.8),
+            name: text("WheelAlso", label_like, NAME_SIZE, 2.8),
+            hint: text("WheelAlsoHint", label_like, HINT_SIZE, 2.0),
         };
         t.widget_mut(root).vis = Vis::Collapsed;
         let names = names.iter().map(|s| s.to_uppercase()).collect();
@@ -471,7 +475,7 @@ impl WheelCard {
         set(self.also.name, also);
         set(self.also.hint, if line.reel.is_some() { "" } else { second });
 
-        // Use the clock's painted scale, including the player's HUD setting. The brush is 320 px at 1080p.
+        // Use the clock's painted scale, including the player's HUD setting. A single pick spans 320 px at 1080p.
         let dpi = dpi * 1.46;
         let double = line.also.is_some();
         let plate = Plate::new(double);
@@ -523,7 +527,8 @@ impl WheelCard {
         let pale = |c| blend(c, WHITE, 0.68);
         let label_room = if line.label == Label::First { 60.0 } else { 46.0 };
         place(self.label, [plate.icon, 16.0], label_room, 1.0, pale(accent), 1.0);
-        place(self.count, [plate.icon, -8.0], 20.0, 1.0 + 0.20 * m.pulse, WHITE, 1.0);
+        // The clock face leaves room below the baseline. Centre the visible digits on the hub.
+        place(self.count, [plate.icon, HUB_Y + 1.5], 25.0, 1.0 + 0.20 * m.pulse, WHITE, 1.0);
 
         let first = if double { TEXT_X - COLUMN / 2.0 } else { TEXT_X };
         let room = if double { 246.0 } else { 230.0 };
@@ -535,7 +540,7 @@ impl WheelCard {
                 for (id, offset, color) in [(p.name, reel.frac, c), (p.above, reel.frac - 1.0, tier_color(above))] {
                     let d = offset.abs();
                     let y = offset * ROW + NAME_Y * settle;
-                    let alpha = (1.0 - (y.abs() - 10.0).max(0.0) / 10.0).clamp(0.0, 1.0);
+                    let alpha = (1.0 - (y.abs() - NAME_Y.abs()).max(0.0) / 10.0).clamp(0.0, 1.0);
                     place(id, [x, y], room, name_scale * (1.0 - 0.28 * d), pale(color), alpha);
                 }
             };
@@ -547,7 +552,7 @@ impl WheelCard {
             let mut pick = |p: Pick, x: f64, c| {
                 let color = blend(blend(c, WHITE, 0.72 - 0.10 * m.gold), WHITE, m.flash);
                 place(p.name, [x, NAME_Y], room, name_scale * (1.0 + m.punch), color, 1.0);
-                place(p.hint, [x, 11.0], room, 1.0, WHITE, 1.0);
+                place(p.hint, [x, 12.0], room, 1.0, WHITE, 1.0);
             };
             pick(self.first, first, tint);
             if let Some(i) = line.also {

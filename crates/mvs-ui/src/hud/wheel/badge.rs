@@ -1,4 +1,4 @@
-//! The wheel, pointer and nameplate behind the clock's text. One untextured mesh in HUD pixels.
+//! The wheel, pointer and time bar by the clock. One untextured mesh in HUD pixels.
 
 use std::f64::consts::TAU;
 use std::sync::Arc;
@@ -42,69 +42,6 @@ impl Badge {
         self.quads.push([vertex(a, top), vertex(b, top), vertex(c, bottom), vertex(d, bottom)]);
     }
 
-    /// Vertical strips share edges so the translucent wash never doubles up at the joins.
-    fn wash(&mut self, half: f64, accent: Rgba) {
-        let scale = half / 165.0;
-        let ink = |alpha| [INK[0], INK[1], INK[2], alpha];
-        // Keep the entire line on dark ink. Each point has its own interval on the end of the wash.
-        for side in [-1.0, 1.0] {
-            let along = |x| side * x * scale;
-            let at = |x, y| [along(x), y];
-            let top = if side < 0.0 { -25.0 } else { -28.0 };
-            let spine = 141.0;
-            self.quad([at(0.0, -26.0), at(0.0, 25.0), at(50.0, -26.0), at(50.0, 25.0)], ink(0.79), ink(0.79));
-            self.quad([at(50.0, -26.0), at(50.0, 25.0), at(spine, top), at(spine, 25.0)], ink(0.79), ink(0.60));
-            let tips: &[[f64; 3]] = if side < 0.0 {
-                &[
-                    [155.0, -20.0, -13.0],
-                    [151.0, -6.0, -3.0],
-                    [165.0, 5.0, 11.0],
-                    [161.0, 23.0, 20.0],
-                    [150.0, 29.0, 25.0],
-                ]
-            } else {
-                &[
-                    [151.0, -29.0, -23.0],
-                    [164.0, -26.0, -12.0],
-                    [153.0, -13.0, -4.0],
-                    [162.0, -6.0, 2.0],
-                    [152.0, 5.0, 9.0],
-                    [149.0, 17.0, 18.0],
-                    [156.0, 26.0, 25.0],
-                ]
-            };
-            let mut start = top;
-            for &[x, y, end] in tips {
-                let tip = at(x, y);
-                self.quad([at(spine, start), at(spine, end), tip, tip], ink(0.60), ink(0.60 - (x - spine) * 0.017));
-                start = end;
-            }
-            // A small halftone patch fades toward the type.
-            for col in 0..7 {
-                let fade = 1.0 - f64::from(col) / 7.0;
-                let r = 1.9 * fade;
-                let mut color = blend(accent, INK, 0.60);
-                color[3] = 0.40 * fade;
-                for row in 0..7 {
-                    let y = f64::from(row) * 4.7 - 16.0 + f64::from(col % 2) * 2.35;
-                    let x = along(125.0) - side * f64::from(col) * 4.7 - y * 0.18;
-                    self.quad([[x - r, y], [x, y - r], [x, y + r], [x + r, y]], color, color);
-                }
-            }
-        }
-        let mut slash = |points: [Point; 3], strength| {
-            let [a, b, c] = points.map(|[x, y]| [x * scale, y]);
-            let mut color = accent;
-            color[3] = strength;
-            self.quad([a, b, a, c], color, color);
-        };
-        slash([[128.0, -16.0], [161.0, -31.0], [139.0, -14.0]], 0.77);
-        slash([[139.0, -14.0], [157.0, -21.0], [137.0, -8.0]], 0.77);
-        slash([[137.0, 10.0], [160.0, 16.0], [142.0, 15.0]], 0.48);
-        slash([[-161.0, -17.0], [-138.0, -10.0], [-149.0, -7.0]], 0.65);
-        slash([[-162.0, 25.0], [-129.0, 16.0], [-148.0, 17.0]], 0.65);
-    }
-
     /// A disk with a pixel of falloff around the silhouette.
     pub(super) fn disk(&mut self, c: Point, r: f64, color: Rgba) {
         let clear = [color[0], color[1], color[2], 0.0];
@@ -138,28 +75,28 @@ impl Badge {
             _ => 0,
         };
         let shades = [accent, blend(accent, INK, 0.85), blend(accent, INK, 0.50), WHITE];
-        self.disk(c, 18.0, INK);
+        self.disk(c, 22.0, INK);
         for k in 0_u8..9 {
             let a = turn + f64::from(k) * NOTCH;
             let i = usize::from(k);
             let color = if line.reel.is_some() { WEDGES[(i + winner) % 3] } else { shades[i % 4] };
             for p in 0..5 {
-                let edge = |i| radial(c, a + (f64::from(i) / 5.0 - 0.5) * (NOTCH - 0.10), 16.3);
+                let edge = |i| radial(c, a + (f64::from(i) / 5.0 - 0.5) * (NOTCH - 0.10), 20.0);
                 self.quad([c, c, edge(p), edge(p + 1)], color, color);
             }
         }
-        self.disk(c, 11.6, HUB);
+        self.disk(c, 14.2, HUB);
         if line.count.is_none() {
-            self.star(c, 9.3, turn, accent);
+            self.star(c, 11.4, turn, accent);
         }
         let [x, y] = c;
-        let tip = [x + 9.0, y];
-        self.quad([tip, [x + 21.0, y - 6.0], tip, [x + 21.0, y + 6.0]], INK, INK);
-        let point = [x + 12.0, y];
-        self.quad([point, [x + 20.0, y - 3.6], point, [x + 20.0, y + 3.6]], WHITE, WHITE);
+        let tip = [x + 11.0, y];
+        self.quad([tip, [x + 26.0, y - 7.5], tip, [x + 26.0, y + 7.5]], INK, INK);
+        let point = [x + 15.0, y];
+        self.quad([point, [x + 24.5, y - 4.4], point, [x + 24.5, y + 4.4]], WHITE, WHITE);
     }
 
-    /// A short spray of confetti from both ends of the plate, clear of the text.
+    /// A short spray of confetti from both ends of the row, clear of the text.
     fn burst(&mut self, x: f64, t: f64, color: Rgba) {
         let q = t / BURST_TICKS;
         for i in 0..14 {
@@ -183,8 +120,7 @@ impl Badge {
 /// The origin is the centre of the card. The text, time bar and badge share the same column centres.
 pub(super) fn draw(centre: Point, dpi: f64, plate: Plate, line: CardLine, accent: Rgba) -> Arc<Vec<[MeshVertex; 4]>> {
     let mut b = Badge { centre, dpi, quads: Vec::with_capacity(400) };
-    let hub = [plate.icon, -8.0];
-    b.wash(plate.half, accent);
+    let hub = [plate.icon, super::HUB_Y];
     if let Some(t) = line.motion.burst {
         let q = t / BURST_TICKS;
         let mut flare = accent;
