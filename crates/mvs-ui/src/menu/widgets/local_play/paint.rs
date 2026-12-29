@@ -639,13 +639,20 @@ impl Frame<'_, '_> {
             "Start" => &[9],
             _ => &[],
         };
+        let owner = self.board.picker.as_ref().map_or(0, |p| p.owner);
+        let (style, swap) = if matches!(key, "Start" | "View") || self.board.picker.is_some() {
+            (crate::controllers::player_style(owner), crate::controllers::player_swapped(owner))
+        } else {
+            (crate::controllers::active_style(), crate::controllers::swapped())
+        };
+        let physical = |b: usize| crate::menu::manager::menu_button(crate::bindings::PAD_BUTTONS[b], swap);
         if pad
             && !buttons.is_empty()
-            && buttons.iter().all(|&b| self.cx.view.input_icon(crate::bindings::PAD_BUTTONS[b]).is_some())
+            && buttons.iter().all(|&b| crate::prompts::icon(&self.cx.view.bundle, style, physical(b)).is_some())
         {
             let size = h.min(w / buttons.len() as f64) * 0.83;
             for (j, &b) in buttons.iter().enumerate() {
-                let icon = self.cx.view.input_icon(crate::bindings::PAD_BUTTONS[b]).unwrap().to_owned();
+                let icon = crate::prompts::icon(&self.cx.view.bundle, style, physical(b)).unwrap().to_owned();
                 self.image(
                     [x + (w - size * buttons.len() as f64) / 2. + size * j as f64, y + (h - size) / 2., size, size],
                     Some(&icon),
@@ -666,6 +673,17 @@ impl Frame<'_, '_> {
                 }
             }
         } else {
+            let labels;
+            let key = if pad && !buttons.is_empty() {
+                labels = buttons
+                    .iter()
+                    .filter_map(|&b| crate::prompts::label(style, physical(b)))
+                    .collect::<Vec<_>>()
+                    .join(" / ");
+                labels.as_str()
+            } else {
+                key
+            };
             let width = (14. + 11. * key.len() as f64).min(w - 4.);
             let height = 30_f64.min(h - 4.);
             self.image([x + (w - width) / 2., y + (h - height) / 2., width, height], None, cap);

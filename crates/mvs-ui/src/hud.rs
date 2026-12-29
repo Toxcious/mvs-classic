@@ -1131,7 +1131,17 @@ impl Hud {
     /// InputButtonIconsTable (the menu's table and its textures are the HUD's data); `players`, each
     /// player index's input. Until it is given, every label is the keyboard form with the default keys.
     pub fn set_label_input(&mut self, menu: &Bundle, players: Vec<LabelInput>) {
-        let icons = menu.input_icons.keys().filter_map(|k| Some((k.clone(), menu.input_icon(k)?.to_owned()))).collect();
+        let icons = menu
+            .input_icons
+            .keys()
+            .map(String::as_str)
+            .chain(crate::bindings::PAD_BUTTONS.into_iter().filter(|k| !menu.input_icons.contains_key(*k)))
+            .map(|key| {
+                let paths = crate::controllers::Style::RESOLVED
+                    .map(|style| crate::prompts::icon(menu, style, key).map(str::to_owned));
+                (key.to_owned(), paths)
+            })
+            .collect();
         let names = self.res.labels.names().clone();
         self.res.labels = LabelSources::new(icons, players, names);
         self.inputs.refresh_pickups(&self.res.labels);

@@ -230,7 +230,7 @@ jobs:
           key: ${{ steps.target-cache.outputs.cache-primary-key }}
 
   # The Windows programs (mvs.exe, mvs-launcher.exe, mvs-relay.exe), built on Linux for Windows: Cargo compiles for
-  # the x86_64-pc-windows-msvc target, clang-cl compiles mvs-freetype's C, lld-link links, and xwin supplies the
+  # the x86_64-pc-windows-msvc target, clang-cl compiles SDL3 and mvs-freetype, lld-link links, and xwin supplies the
   # Windows headers and libraries Microsoft's compiler would. tools/windows-cross.sh puts those together. The builds
   # are exactly mvs-dist's for a release, at the release's version and with the update feed of this repo.
   windows:
@@ -268,14 +268,16 @@ jobs:
       - name: Install LLVM
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends clang lld llvm
+          sudo apt-get install -y -qq --no-install-recommends clang lld llvm cmake ninja-build
+          # Some LLVM tools have only a versioned name under /usr/bin.
+          dirname "$(readlink -f "$(command -v llvm-ar)")" >> "$GITHUB_PATH"
       - name: Preflight
         id: llvm
         run: |
           set -euo pipefail
           fail() { echo "::error::$*"; exit 1; }
-          for tool in clang-cl lld-link llvm-lib; do
-            command -v "$tool" > /dev/null || fail "$tool is not on PATH after installing clang, lld and llvm"
+          for tool in clang-cl lld-link llvm-lib llvm-rc llvm-mt llvm-readobj cmake ninja; do
+            command -v "$tool" > /dev/null || fail "$tool is not on PATH after installing LLVM, CMake and Ninja"
           done
           {
             echo "### Toolchain"
@@ -285,7 +287,7 @@ jobs:
             # (llvm-lib has no --version: it is llvm-ar under another name, from the same package)
             echo "llvm-lib: $(readlink -f "$(command -v llvm-lib)"), $(llvm-ar --version | grep 'LLVM version')"
           } | tee -a "$GITHUB_STEP_SUMMARY"
-          # The compiler's version, for the cache key below: it compiles mvs-freetype's C, which Cargo does not see
+          # The compiler's version, for the cache key below: it compiles SDL3 and mvs-freetype, which Cargo does not see
           # (a cache key allows no comma, and nothing but this).
           clang=$(clang-cl --version | sed -n '1s/.*clang version \([0-9][0-9A-Za-z.+~-]*\).*/\1/p')
           [ -n "$clang" ] || fail "no version in clang-cl's --version"
@@ -379,6 +381,11 @@ jobs:
             [ "$(head -c 2 "$dir/$p.exe")" = MZ ] || fail "$dir/$p.exe is not a Windows program"
           done
           for p in mvs mvs-launcher; do
+            # There is no SDL DLL in the Windows release.
+            imports=$(llvm-readobj --coff-imports "$dir/$p.exe")
+            if grep -iE 'Name: SDL3[^ ]*\.dll' <<< "$imports"; then
+              fail "$dir/$p.exe requires an external SDL3 DLL"
+            fi
             grep -a -q -F "$MVS_UPDATE_FEED" "$dir/$p.exe" || fail "$dir/$p.exe was not built with the feed $MVS_UPDATE_FEED"
           done
           sha256sum "$dir/mvs.exe" "$dir/mvs-launcher.exe" "$dir/mvs-relay.exe"

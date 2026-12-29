@@ -2,6 +2,7 @@
 //! lobby's experimental settings and the rules they turn on. English only; the beta's own text comes from the
 //! player's Game.locres. The HUD's lines are `hud::custom_text`.
 
+pub mod gamepad;
 pub mod local;
 pub mod sandbox;
 
@@ -1601,4 +1602,81 @@ pub mod inspector {
     pub const CANCEL: &str = "CANCEL";
     pub const PASS: &str = "YES";
     pub const FAIL: &str = "NO";
+}
+
+/// The controller setup wizard follows PAD_BUTTONS, then the four stick axes.
+pub const PAD_STEPS: [&str; 20] = [
+    "Press the bottom face button",
+    "Press the right face button",
+    "Press the left face button",
+    "Press the top face button",
+    "Press the left shoulder button",
+    "Press the right shoulder button",
+    "Pull the left trigger fully",
+    "Pull the right trigger fully",
+    "Press Back, Minus or the touch pad",
+    "Press Start, Plus or Options",
+    "Click the left stick",
+    "Click the right stick",
+    "Press up on the D-pad",
+    "Press down on the D-pad",
+    "Press left on the D-pad",
+    "Press right on the D-pad",
+    "Move the left stick fully right",
+    "Move the left stick fully down",
+    "Move the right stick fully right",
+    "Move the right stick fully down",
+];
+pub const PAD_MAPPING_FAILED: &str = "Couldn't save this layout";
+pub const PAD_MAPPING_SAVED: &str = "Controller layout saved";
+pub const PAD_MAPPING_RESET: &str = "Controller layout reset";
+pub const PAD_UNAVAILABLE: &str = "Controller unavailable";
+pub const PAD_NO_RUMBLE: &str = "Vibration unavailable";
+
+pub mod controller {
+    pub const SECTION: &str = "CONTROLLER SETUP";
+    pub const EMPTY: &str = "No controller connected";
+    pub const CONNECT: &str = "Connect a controller to get started";
+    pub const PREVIOUS: &str = "<";
+    pub const NEXT: &str = ">";
+    pub const TEST: &str = "Test inputs";
+    pub const RUMBLE: &str = "Test vibration";
+    pub const STOP: &str = "Stop test (Esc)";
+    pub const MAP: &str = "Map buttons";
+    pub const RESET: &str = "Reset layout";
+    pub const CONFIRM_RESET: &str = "Confirm reset";
+    pub const CONFIRM_DISABLE: &str = "Confirm disable";
+    pub const DISABLE_WARNING: &str = "Use another controller or your mouse to enable this one again";
+    pub const RESET_WARNING: &str = "This removes the custom layout for this model";
+    pub const MAP_HINT: &str = "Release each control before the next step";
+    pub const MAP_REVIEW: &str = "Save this layout for controllers of the same model?";
+    pub const REVIEW: &str = "Layout complete";
+    pub const SKIP: &str = "Skip (Space)";
+    pub const ACCEPT: &str = "Save (Enter)";
+    pub const CANCEL: &str = "Cancel (Esc)";
+    pub const NEEDS_MAP: &str = "Layout needed";
+    pub const UNMAPPED: &str = "Map this controller to use it in the game";
+    pub const LABELS: &str = "Button icons";
+    pub const SLOT: &str = "Controller slot";
+    pub const USE: &str = "Use this controller";
+    pub const SWAP: &str = "Nintendo menu buttons";
+    pub const BOTTOM: &str = "Confirm with B";
+    pub const RIGHT: &str = "Confirm with A";
+    pub const ENABLED: &str = "Enabled";
+    pub const DISABLED: &str = "Disabled";
+    pub const UNASSIGNED: &str = "Unassigned";
+    pub const ACTIVE: &str = "Testing inputs";
+    pub const INPUTS: &str = "Live inputs";
+    pub const PRESS: &str = "Press buttons and move the sticks";
+    pub const TARGET: &str = "Map the highlighted control";
+    pub const SHARED: &str = "Controllers of the same model share this layout";
+    pub const RELEASE_FIRST: &str = "Release all controls to continue";
+
+    pub fn test_exit(back: &str, start: &str) -> String {
+        format!("Hold {back} and {start} together for a second to stop")
+    }
+
+    pub fn slot(index: usize) -> String {
+        format!("Slot {}", index + 1)
+    }
 }

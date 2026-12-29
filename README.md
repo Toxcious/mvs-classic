@@ -120,6 +120,26 @@ The port also has a few features of its own. None of them change the characters 
    0.1.15 and earlier doesn't check for updates, so download the next version yourself from the
    [latest release](https://github.com/Toxcious/mvs-classic/releases/latest).
 
+## Controllers
+
+Start the game from the launcher. Xbox, PlayStation, Nintendo Switch Pro and other SDL3 gamepads can
+connect directly. Pair a Bluetooth controller in your operating system first. Up to four gamepads can
+play at once.
+
+Open **Settings > Controller Setup** and use the arrows to pick a device.
+
+- **Test inputs** shows both sticks, triggers and buttons. Press Esc to finish. **Test vibration**
+  sends a short pulse on supported controllers.
+- **Button icons** changes the prompts without changing your bindings. Use it if an adapter reports
+  the wrong controller. Nintendo layouts use B to confirm by default. Choose A under **Nintendo menu
+  buttons** to swap confirm and back in menus.
+- **Controller slot** moves a pad to another slot. If a remapper shows the same controller twice,
+  disable the extra device under **Use this controller**. Keep your mouse handy to turn it back on.
+- **Map buttons** teaches the game an unfamiliar controller layout. Release the controls first, then
+  follow each prompt. Press Space to skip a missing control, Esc to cancel or Enter to save at the end.
+  The layout applies to controllers of the same model on this platform. **Reset layout** restores the
+  original mapping. Change individual actions separately in **Controls**.
+
 ## Offline rematches
 
 After a Local Play or offline Custom Game match, Player 1 can choose **Rematch** on the results screen.

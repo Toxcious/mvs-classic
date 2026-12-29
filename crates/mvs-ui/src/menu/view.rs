@@ -638,9 +638,9 @@ impl MenuView {
         }
     }
 
-    /// DataTable InputButtonIconsTable: a gamepad key's glyph (its texture's store entry).
+    /// The active controller's glyph, when the key has imported art.
     pub fn input_icon(&self, key: &str) -> Option<&str> {
-        self.bundle.input_icon(key)
+        crate::prompts::icon(&self.bundle, crate::controllers::active_style(), key)
     }
 
     /// CentralPalette's UI column by row name.
@@ -1501,7 +1501,7 @@ impl MenuView {
     /// A key press of local player `p` (-1 none): the box with the keyboard focus takes every key, a listening
     /// row's OnPreviewKeyDown tunnels first, then the manager's key handling.
     pub fn key_down(cx: &mut Cx<'_>, key: &str, p: i32) -> bool {
-        if MenuView::edit_key(cx, key) {
+        if MenuView::edit_key(cx, super::manager::menu_button(key, crate::controllers::swapped())) {
             return true;
         }
         if let Some(c) = cx.view.listening(Some(p)) {

@@ -92,7 +92,7 @@ libc = "0.2"
 ureq = { version = "3.5", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
-# SDL3 on Linux (mvs-app: the window, input and frame pacing), linked against the system libSDL3.so.0
+# SDL3 gamepads on both platforms. Windows links statically. Linux also uses SDL for the window and audio.
 sdl3-sys = "0.7"
 # the stage editor's panels and fields (mvs-stage-editor only: the game never links it); the core crate alone, drawn
 # by the editor's own Direct3D 11 painter, without default_fonts (the editor hands it the launcher's faces)

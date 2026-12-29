@@ -1020,17 +1020,7 @@ impl Bundle {
                             || name.starts_with("portrait_mastery_")
                             || name.ends_with("_EoGMastery_Icon")
                             || name.starts_with("XB-Icon-")
-                            || name.starts_with("PS_DualSense_Icon_")
-                            || matches!(
-                                name,
-                                "PS-Icon-X"
-                                    | "PS-Icon-CIRCLE"
-                                    | "PS-Icon-SQUARE"
-                                    | "PS-Icon-LEFT-STICK"
-                                    | "PS-Icon-L1"
-                                    | "PS-Icon-R1"
-                                    | "PS_Dualsense_Icon_Touchpad"
-                            )
+                            || path.contains("/InputIcons/PlayStation/")
                             || matches!(
                                 name,
                                 "ui_icons_arrowsingle"

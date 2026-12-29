@@ -429,14 +429,11 @@ pub(super) fn show(
         let cap = panel(cx, "CanvasPanel", "StatsKey");
         place(cx, p, cap, [0., 12., 62., 36.]);
         image(cx, cap, [0., 0., 62., 36.], None, WHITE);
-        label(cx, cap, [0., 0., 62., 36.], words::DETAILS_KEY, 22., col(0x12152a));
-        if let Some(icon) = cx.view.input_icon("Gamepad_Special_Left").map(str::to_owned) {
-            cx.view.load_texture(&icon);
-            let pad = picture(cx, "StatsPad", Some(&icon), [52., 52.], WHITE);
-            place(cx, p, pad, [5., 4., 52., 52.]);
-            wd(cx, pad).vis = crate::slate::Vis::Collapsed;
-            entrance.shortcuts.push([cap, pad]);
-        }
+        let key = label(cx, cap, [0., 0., 62., 36.], words::DETAILS_KEY, 22., col(0x12152a));
+        let pad = picture(cx, "StatsPad", None, [52., 52.], WHITE);
+        place(cx, p, pad, [5., 4., 52., 52.]);
+        wd(cx, pad).vis = crate::slate::Vis::Collapsed;
+        entrance.shortcuts.push([cap, key, pad]);
         let room = panel(cx, "ScaleBox", "DetailsLabel");
         wd(cx, room).stretch_dir = StretchDir::DownOnly;
         place(cx, p, room, [78., 0., width, 60.]);

@@ -18,6 +18,22 @@
 # It says so when the tree's target/ is over 40 GB (measured at most once an hour): tools/disk.ps1 cleans it.
 $ErrorActionPreference = 'Stop'
 $limit = if ($env:MVS_CARGO_LIMIT) { [int]$env:MVS_CARGO_LIMIT } else { 0 }
+# SDL3 builds with CMake. Build Tools can bundle it even without the Visual Studio IDE or a PATH entry.
+if (-not $env:CMAKE -and -not (Get-Command cmake.exe -ErrorAction SilentlyContinue)) {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path -LiteralPath $vswhere) {
+        $bundled = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+            Microsoft.VisualStudio.Component.VC.CMake.Project -find 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+        if ($bundled) {
+            $env:CMAKE = $bundled
+            # The bundled CMake may predate another installed compiler. Use its own default VS generator.
+            if (-not $env:CMAKE_GENERATOR) {
+                $default = & $bundled --help | Select-String '^\* (Visual Studio [0-9]+ [0-9]+)\s+='
+                if ($default) { $env:CMAKE_GENERATOR = $default.Matches[0].Groups[1].Value }
+            }
+        }
+    }
+}
 $timer = [Diagnostics.Stopwatch]::StartNew()
 $process = Get-Process -Id $PID
 $cpus = [Environment]::ProcessorCount

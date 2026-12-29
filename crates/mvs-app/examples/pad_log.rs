@@ -38,6 +38,10 @@ fn moved(a: Option<PadState>, b: Option<PadState>) -> bool {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help") {
+        println!("pad_log [seconds] [--rumble]");
+        return;
+    }
     let secs = args.iter().find_map(|a| a.parse::<f64>().ok()).unwrap_or(10.0);
     let rumble = args.iter().any(|a| a == "--rumble");
     let mut pads = Pads::default();
@@ -74,6 +78,9 @@ fn main() {
             if pads.owner[id] != owners[id] {
                 owners[id] = pads.owner[id];
                 println!("id {id}: {:?}", owners[id]);
+                if let Some(j) = pads.sdl_id(id) {
+                    println!("  {:?}, touchpad click {}", pads.detected(j), pads.touchpad(j));
+                }
             }
             if moved(last[id], pads.state[id]) {
                 last[id] = pads.state[id];

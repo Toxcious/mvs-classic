@@ -10,7 +10,9 @@
 //! Deviation: one file holds the folders, the window and the name,
 //! the GameUserSettings and the preferences.
 
+mod controllers;
 mod input;
+pub use controllers::{ControllerProfile, ControllerSettings, ControllerStyle};
 pub mod online;
 mod saved;
 pub mod stats;
@@ -46,6 +48,7 @@ pub struct Settings {
     pub ui: UiSettings,
     /// The Controls screen's input preferences and key bindings.
     pub input: InputSettings,
+    pub controllers: ControllerSettings,
     pub profile: ProfileSettings,
     /// The Collection's equipped cosmetics and each character's taunts and selected skin (HydraPreferences).
     pub hydra: HydraSettings,
@@ -422,7 +425,22 @@ impl Settings {
         let weather = saved::weather_from(root, &empty);
         // (an online.json matters only to an old one-backend form, which no settings.json of this program holds)
         let online = online::online_setting_of(root.get("online").unwrap_or(&Value::Null), &online::ONLINE_DEFAULTS);
-        Settings { launcher, window, graphics, audio, ui, input, profile, hydra, perks, local_play, weather, online }
+        let controllers = take(root, "controllers", ControllerSettings::default(), any);
+        Settings {
+            launcher,
+            window,
+            graphics,
+            audio,
+            ui,
+            input,
+            controllers,
+            profile,
+            hydra,
+            perks,
+            local_play,
+            weather,
+            online,
+        }
     }
 
     /// `<dir>/settings.json`; the defaults when it is missing or does not read.

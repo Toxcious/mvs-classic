@@ -98,7 +98,27 @@ pub enum MenuKey {
     Cancel,
 }
 
+/// The optional Nintendo layout exchanges the two menu buttons in both directions. Keep
+/// physical keys for binding capture and gameplay, and translate only at menu dispatch and display.
+pub fn menu_button(key: &str, swapped: bool) -> &str {
+    match (swapped, key) {
+        (true, "Gamepad_FaceButton_Bottom") => "Gamepad_FaceButton_Right",
+        (true, "Gamepad_FaceButton_Right") => "Gamepad_FaceButton_Bottom",
+        _ => key,
+    }
+}
+
+/// Welcome and the Gauntlet read button bits directly, before any key events.
+pub(super) fn menu_buttons(buttons: u32, player: usize) -> u32 {
+    if crate::controllers::player_swapped(player) {
+        (buttons & !3) | ((buttons & 1) << 1) | ((buttons & 2) >> 1)
+    } else {
+        buttons
+    }
+}
+
 pub fn menu_key(key: &str) -> Option<MenuKey> {
+    let key = menu_button(key, crate::controllers::swapped());
     [
         (KEYS.left, MenuKey::Left),
         (KEYS.right, MenuKey::Right),
@@ -180,10 +200,16 @@ pub fn is_ui_action(action: &str) -> bool {
 
 /// The first key of the action's list of the type (type 0 gamepad, else keyboard / mouse).
 pub fn ui_action_key(action: &str, gamepad: bool) -> Option<&'static str> {
+    ui_action_key_layout(action, gamepad, crate::controllers::swapped())
+}
+
+/// A local player's prompt follows their own layout even when another pad moved last.
+pub fn ui_action_key_layout(action: &str, gamepad: bool, swap: bool) -> Option<&'static str> {
     ui_action_list(action)?
         .iter()
         .copied()
         .find(|k| (k.starts_with("Gamepad_") || k.starts_with("GenericUSBController_")) == gamepad)
+        .map(|key| menu_button(key, swap))
 }
 
 fn valid_guid(g: &str) -> bool {
@@ -1187,6 +1213,11 @@ impl Manager {
     /// UpdateAnalogMove: a stick value no event refreshed starts to go to 0 at 0.033 s after its event and is 0
     /// at 0.066 s.
     fn update_analog_move(&mut self) {
+        if crate::controllers::capturing() {
+            self.move_x = [0.0; 4];
+            self.move_y = [0.0; 4];
+            return;
+        }
         let clamp01 = |v: f64| v.clamp(0.0, 1.0);
         for p in 0..4 {
             if self.move_x[p] != 0.0 {
@@ -1228,6 +1259,7 @@ impl Manager {
         } else if plain {
             m.input_type[p] = 1;
         }
+        let key = menu_button(key, crate::controllers::player_swapped(p));
         Manager::process_input(cx, key, p)
     }
 
@@ -2147,6 +2179,33 @@ mod tests {
         assert_eq!(ui_action_key("UISubmit4", false), None);
         assert!(is_ui_action("UISubmit4"));
         assert!(!is_ui_action("Jump"));
+    }
+
+    #[test]
+    fn nintendo_menu_swap_follows_the_pad_and_preserves_keyboard_shortcuts() {
+        use crate::controllers::{self, Style};
+        let slots = [Style::Nintendo, Style::Xbox, Style::Ps4, Style::Ps5];
+        controllers::set_styles(slots, 0, [None; 8], true);
+        controllers::bind_player(0, 0);
+        let bottom = "Gamepad_FaceButton_Bottom";
+        let right = "Gamepad_FaceButton_Right";
+        assert_eq!(ui_action_key("UISubmit", true), Some(right));
+        assert_eq!(ui_action_key("UISubmit5", true), Some(right));
+        assert_eq!(ui_action_key("UICancel", true), Some(bottom));
+        assert_eq!(ui_action_key("UISubmit", false), Some("SpaceBar"));
+        assert_eq!(ui_action_key("UICancel", false), Some("Escape"));
+        assert_eq!(menu_key(right), Some(MenuKey::Submit));
+        assert_eq!(menu_key(bottom), Some(MenuKey::Cancel));
+        controllers::bind_player(1, 1);
+        assert!(controllers::player_swapped(0));
+        assert!(!controllers::player_swapped(1));
+        assert_eq!(menu_buttons(0b101, 0), 0b110);
+        assert_eq!(menu_buttons(0b110, 0), 0b101);
+        assert_eq!(menu_buttons(0b101, 1), 0b101);
+        assert_eq!(ui_action_key("UISubmit", true), Some(bottom));
+        controllers::set_styles(slots, 0, [None; 8], false);
+        assert_eq!(menu_key(bottom), Some(MenuKey::Submit));
+        controllers::set_styles([Style::Xbox; 4], 0, [None; 8], false);
     }
 
     #[test]

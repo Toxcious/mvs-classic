@@ -1,18 +1,15 @@
-//! Input: the keyboard's
-//! and the mouse's events and the pads (XInput and the Sony pads over HID), each player's device read once a tick into the sim's canonical
-//! InputState through the default bindings of InputDefaults.
+//! Keyboard, mouse and controller input mapped through the player's bindings to the sim's InputState.
 
+pub mod controller;
 pub mod keyboards;
 pub mod keys;
-// (the build's RawInput plugin, 140b14770, is linked but idle: no device configured)
-#[cfg(windows)]
-pub mod pad;
-#[cfg(not(windows))]
-#[path = "input/pad_sdl.rs"]
+pub mod mapping;
 pub mod pad;
 #[cfg(windows)]
 pub mod sony;
 pub mod stick;
+#[cfg(test)]
+mod virtual_tests;
 
 use std::sync::Arc;
 
@@ -232,6 +229,7 @@ pub struct InputDevice {
     pub last_interaction: u8,
     /// The pad's state at this tick (`Devices::poll` sets it), None with no pad.
     pub pad: Option<PadState>,
+    pad_owner: Option<pad::Owner>,
     rs_tilted: bool,
     rsx: f64,
     rsy: f64,
@@ -260,6 +258,7 @@ impl InputDevice {
             is_game_pad_key: false,
             last_interaction: if matches!(kind, DeviceKind::Kbm | DeviceKind::Keyboard(_)) { 1 } else { 0 },
             pad: None,
+            pad_owner: None,
             rs_tilted: false,
             rsx: 0.0,
             rsy: 0.0,
@@ -414,6 +413,9 @@ impl InputDevice {
             self.pad_down = 0;
             self.lsx = 0.0;
             self.lsy = 0.0;
+            self.rsx = 0.;
+            self.rsy = 0.;
+            self.rs_tilted = false;
             self.stick_up = false;
             for d in DirKey::ALL {
                 if self.pad_buttons.has(Action::Dir(d)) {
@@ -672,6 +674,9 @@ pub struct Devices {
     /// Per player slot: its device (None: no human there).
     slots: Vec<Option<InputDevice>>,
     pads: Pads,
+    profiles: controller::Profiles,
+    /// Last owners published to the devices. Setup can reassign slots between hardware polls.
+    pad_owners: [Option<pad::Owner>; pad::SLOTS],
     /// The keyboards' keys down, by keyboard (the window's numbering; a repeat is a key already down on its
     /// keyboard).
     keys_down: Vec<(usize, &'static str)>,
@@ -735,6 +740,8 @@ impl Devices {
         let (main, main_used) = (self.main, self.main_used);
         *self = Devices {
             pads,
+            profiles: std::mem::take(&mut self.profiles),
+            pad_owners: self.pad_owners,
             pointer,
             stick_at,
             touches,
@@ -785,9 +792,6 @@ impl Devices {
             // Only the host used the menu. Keep the guests' inputs, including any held attacks.
             // The next poll supplies the filtered sample. Keep no delayed stick jump or tilt.
             d.pad = None;
-            d.rs_tilted = false;
-            d.rsx = 0.;
-            d.rsy = 0.;
             d.stick_up_prev = false;
             d.up_jump = UpToJump::default();
             d.resume();
@@ -965,9 +969,23 @@ impl Devices {
                 self.pads.state = [None; pad::SLOTS];
                 self.pads.state[0] = p;
             }
-            None => self.pads.poll(),
+            None => {
+                self.pads.poll();
+                self.profiles.apply(&mut self.pads);
+                for (id, owner) in self.pads.owner.into_iter().enumerate() {
+                    if owner != self.pad_owners[id] {
+                        self.pad_owners[id] = owner;
+                        self.pads_down[id] = (0, 0);
+                        if self.main == Some(id) {
+                            self.main_used = None;
+                            self.sandbox_pad = None;
+                        }
+                    }
+                }
+            }
         }
         self.give_pads();
+        controller::update_styles(self);
     }
 
     /// A scripted run's pads from now on: controller id 0 holds `pad` (None: no pad), the hardware is not read.
@@ -1145,11 +1163,21 @@ impl Devices {
             }
         }
         for d in self.slots.iter_mut().flatten() {
-            d.pad = match d.kind {
-                DeviceKind::Kbm | DeviceKind::Keyboard(_) => None,
-                DeviceKind::KbmPad0 | DeviceKind::MainPad => main,
-                DeviceKind::Pad(k) => self.pads.state.get(k).copied().flatten(),
+            let (slot, state) = match d.kind {
+                DeviceKind::Kbm | DeviceKind::Keyboard(_) => (None, None),
+                DeviceKind::KbmPad0 | DeviceKind::MainPad => (self.main, main),
+                DeviceKind::Pad(k) => (Some(k), self.pads.state.get(k).copied().flatten()),
             };
+            let owner = slot.and_then(|i| self.pads.owner.get(i).copied().flatten());
+            if d.pad_owner != owner {
+                // A waiting pad can take a vacated slot in this very poll, with no neutral tick.
+                // Keep pad_prev for the old releases, but determine the new stick direction afresh.
+                d.rs_tilted = false;
+                d.pad_down = 0;
+                d.stick_up_prev = false;
+                d.pad_owner = owner;
+            }
+            d.pad = state;
         }
         for k in 0..pad::SLOTS {
             let p = self.pads.state[k];
@@ -1751,6 +1779,20 @@ mod tests {
         d.mouse("LeftMouseButton", true);
         let i = d.device(0).unwrap().read();
         assert!(i.attack && i.force_release.is_none());
+    }
+
+    #[test]
+    fn unplugging_clears_the_right_stick_and_a_new_pad_can_tilt_at_once() {
+        let mut d = devices();
+        let dev = d.device(0).unwrap();
+        dev.pad = Some(PadState { rx: 1., ..PadState::default() });
+        assert_eq!(dev.read().force_dir, Some(2));
+        dev.pad = None;
+        let release = dev.read();
+        assert_eq!(release.force_release, Some(AttackBtn::Attack));
+        assert_eq!(release.rsx.unwrap_or_default(), 0.);
+        dev.pad = Some(PadState { rx: -1., ..PadState::default() });
+        assert_eq!(dev.read().force_dir, Some(3));
     }
 
     #[test]

@@ -20,7 +20,7 @@ use super::MenuExit;
 use super::controller::{Cx, MenuRun};
 use super::input::{MenuInput, MenuPad, PadEvent, PadPoller};
 use super::local_play_match::{InputSource, local_player_of, set_last_menu_device};
-use super::manager::{Manager, TransitionParams};
+use super::manager::{Manager, TransitionParams, menu_button};
 use super::tape::MenuFrame;
 use super::view::{MenuView, NO_WIDGET};
 use crate::element::ElementList;
@@ -160,6 +160,11 @@ impl MenuScreen {
     fn take_input(&mut self, run: &mut MenuRun<'_>, input: &[MenuInput], pads: &mut Vec<(usize, usize, MenuPad)>) {
         for ev in input {
             match *ev {
+                MenuInput::Key { key, .. } | MenuInput::Analog { key, .. }
+                    if crate::controllers::capturing() && crate::bindings::is_gamepad_key(key) =>
+                {
+                    continue;
+                }
                 MenuInput::Key { key, down: true, repeat, player, .. } => {
                     if let Some(i) = ctrl_index(key) {
                         self.ctrl[i] = true;
@@ -254,6 +259,7 @@ impl MenuScreen {
             match e {
                 PadEvent::Press { key, player, pad, .. } => {
                     set_last_menu_device(InputSource::Pad(pad));
+                    crate::controllers::bind_player(player, pad);
                     if self.pointer_only {
                         Manager::key_seen(&mut cx, key, player as i32);
                     } else {
@@ -343,7 +349,8 @@ impl MenuScreen {
                 if let PadEvent::Press { key, player, pad, button: true } = event {
                     set_last_menu_device(InputSource::Pad(pad));
                     self.view.local_pad = true;
-                    self.view.local_input[player].press(key);
+                    crate::controllers::bind_player(player, pad);
+                    self.view.local_input[player].press(menu_button(key, crate::controllers::player_swapped(player)));
                 }
             });
             self.local_keys.order_joins(&mut self.view);

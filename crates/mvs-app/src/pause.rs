@@ -218,7 +218,10 @@ impl MatchPause {
             let c = &mut self.ctrls[n];
             let (was, id) = (c.start_down, c.id);
             c.start_down = down;
-            if down && !was {
+            // The test panel reads Start like any other button. Keep its edge consumed on exit.
+            if mvs_ui::controllers::suppress_navigation() {
+                c.holding = false;
+            } else if down && !was {
                 // (the game mode's type: a versus match holds; a tutorial pauses at once, @328 HoldToPauseComplete)
                 if instant {
                     complete = Some(n);
@@ -370,6 +373,7 @@ pub fn lobby_input(sh: &mut Shell, input: Vec<MenuInput>, joined: Option<[bool; 
         let Some(player) = devices::local_player_of(InputSource::Pad(i), first) else { continue };
         // (the pad's Y is up positive, the menus' down)
         let state = MenuPad { axes: [p.lx, -p.ly, p.rx, -p.ry], buttons: u32::from(p.buttons) };
+        mvs_ui::controllers::seat(player, i);
         out.push(MenuInput::Pad { pad: i, player, state });
     }
     out
@@ -907,6 +911,19 @@ mod tests {
         assert_eq!(p.hold_timer, 0.0);
         // (60 steps of 1/60 s: the sum reaches 1.0 on the 60th or 61st)
         assert!((60..=61).contains(&frames));
+    }
+
+    #[test]
+    fn testing_start_never_begins_a_pause_hold_even_across_panel_exit() {
+        use mvs_ui::controllers::{Panel, publish};
+        let mut p = MatchPause::new(&setup(false), 0, None);
+        p.can_pause = true;
+        publish(Panel { testing: true, ..Default::default() });
+        assert_eq!(p.controllers_frame(1.0, &[true]).1, None);
+        publish(Panel::default());
+        assert_eq!(p.controllers_frame(1.0, &[true]).1, None);
+        p.controllers_frame(0.1, &[false]);
+        assert_eq!(p.controllers_frame(1.0, &[true]).1, Some(0));
     }
 
     #[test]

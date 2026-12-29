@@ -12,7 +12,8 @@ pub(super) const ART: f64 = 711.;
 #[derive(Default, Debug)]
 pub(crate) struct Entrance {
     pub(in super::super) pad_hint: bool,
-    pub(super) shortcuts: Vec<[WidgetId; 2]>,
+    pub(super) shortcuts: Vec<[WidgetId; 3]>,
+    hint_style: Option<(bool, crate::controllers::Style)>,
     banners: Vec<(WidgetId, bool)>,
     rises: Vec<(WidgetId, [f64; 2], bool)>,
     reveals: Vec<(WidgetId, f64)>,
@@ -37,10 +38,26 @@ impl Entrance {
     pub(crate) fn advance(&mut self, screen: &mut MenuScreen, dt: f64) -> bool {
         // The foreground arrives on ShowFighter, on the same tick the montage starts.
         let pad = self.pad_hint;
-        for &[key, button] in &self.shortcuts {
-            let tree = screen.view.tree_mut();
-            tree.widget_mut(key).vis = if pad { Vis::Collapsed } else { Vis::HitTestInvisible };
-            tree.widget_mut(button).vis = if pad { Vis::HitTestInvisible } else { Vis::Collapsed };
+        let style = crate::controllers::active_style();
+        if self.hint_style != Some((pad, style)) {
+            self.hint_style = Some((pad, style));
+            let icon = screen.view.input_icon("Gamepad_Special_Left").map(str::to_owned);
+            if let Some(path) = &icon {
+                screen.view.load_texture(path);
+            }
+            let art = pad && icon.is_some();
+            for &[cap, key, button] in &self.shortcuts {
+                let tree = screen.view.tree_mut();
+                let name = if pad {
+                    crate::prompts::label(style, "Gamepad_Special_Left").unwrap_or_default()
+                } else {
+                    words::DETAILS_KEY
+                };
+                tree.widget_mut(key).text = name.to_owned();
+                tree.widget_mut(cap).vis = if art { Vis::Collapsed } else { Vis::HitTestInvisible };
+                tree.widget_mut(button).tex = icon.clone();
+                tree.widget_mut(button).vis = if art { Vis::HitTestInvisible } else { Vis::Collapsed };
+            }
         }
         if self.reveals.is_empty() {
             return false;

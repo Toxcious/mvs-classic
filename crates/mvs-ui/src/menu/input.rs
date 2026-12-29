@@ -79,6 +79,9 @@ struct PadPoll {
     repeat: HashMap<&'static str, f64>,
     /// The axes as last sent (lx, ly, rx, ry).
     sent: [f64; 4],
+    /// Keep a test press or deflection out of navigation until that control returns to rest.
+    captured_buttons: u32,
+    captured_axes: [bool; 4],
 }
 
 /// A view's pads, polled once a frame: the buttons and the left stick's directions as key
@@ -104,6 +107,7 @@ impl PadPoller {
         now: f64,
         out: &mut dyn FnMut(PadEvent),
     ) {
+        let capture = crate::controllers::suppress_navigation();
         for (i, p) in self.polls.iter_mut().enumerate() {
             if let Some(p) = p
                 && (first || !pads.iter().any(|(d, _, _)| *d == i))
@@ -116,7 +120,26 @@ impl PadPoller {
                 self.polls.resize_with(index + 1, || None);
             }
             let st = self.polls[index].get_or_insert_with(PadPoll::default);
-            poll_pad(pad, index, player, st, first, dt, now, out);
+            let mut pad = *pad;
+            if capture {
+                st.held.clear();
+                st.repeat.clear();
+                st.sent = [0.0; 4];
+                st.captured_buttons = pad.buttons;
+                st.captured_axes.fill(true);
+            }
+            st.captured_buttons &= pad.buttons;
+            pad.buttons &= !st.captured_buttons;
+            for (i, axis) in pad.axes.iter_mut().enumerate() {
+                let dead = if i < 2 { LEFT_STICK_DEAD_ZONE } else { super::manager::SCROLL_DEAD_ZONE };
+                st.captured_axes[i] &= axis.abs() > dead;
+                if st.captured_axes[i] {
+                    *axis = 0.0;
+                }
+            }
+            if !capture {
+                poll_pad(&pad, index, player, st, first, dt, now, out);
+            }
         }
     }
 }
@@ -361,6 +384,23 @@ mod tests {
         let up = run(&mut p, MenuPad::default(), false, 0.2);
         assert!(up.contains(&PadEvent::Release { key: "Gamepad_FaceButton_Bottom", player: 0 }));
         assert_eq!(presses(&run(&mut p, a, false, 0.3)), ["Gamepad_FaceButton_Bottom"]);
+    }
+
+    #[test]
+    fn controller_test_holds_buttons_and_sticks_until_each_is_released() {
+        use crate::controllers::{Panel, publish};
+        let mut p = PadPoller::new();
+        let held = MenuPad { buttons: 1, axes: [0.7, 0.0, 0.0, 0.2] };
+        publish(Panel { testing: true, ..Default::default() });
+        assert!(run(&mut p, held, false, 0.0).is_empty());
+        publish(Panel::default());
+        let next = run(&mut p, MenuPad { buttons: 3, ..held }, false, 0.1);
+        assert_eq!(presses(&next), ["Gamepad_FaceButton_Right"]);
+        assert!(!next.iter().any(|e| matches!(e, PadEvent::Analog { .. })));
+        run(&mut p, MenuPad::default(), false, 0.2);
+        let released = run(&mut p, held, false, 0.3);
+        assert!(presses(&released).contains(&"Gamepad_FaceButton_Bottom"));
+        assert!(released.iter().any(|e| matches!(e, PadEvent::Analog { .. })));
     }
 
     #[test]

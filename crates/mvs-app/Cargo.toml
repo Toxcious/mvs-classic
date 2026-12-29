@@ -90,6 +90,7 @@ png.workspace = true
 sha2.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+sdl3-sys = { workspace = true, features = ["build-from-source-static"] }
 windows = { workspace = true, features = [
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_HumanInterfaceDevice",

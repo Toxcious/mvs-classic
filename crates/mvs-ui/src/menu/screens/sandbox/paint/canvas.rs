@@ -136,30 +136,7 @@ impl<'a> Canvas<'a> {
     }
 
     pub fn picture(&self, name: &str) -> Option<&str> {
-        let name = if self.sony {
-            match name {
-                "XB-Icon-A" => "PS-Icon-X",
-                "XB-Icon-LB" => "PS-Icon-L1",
-                "XB-Icon-RB" => "PS-Icon-R1",
-                "XB-Icon-B" => "PS-Icon-CIRCLE",
-                "XB-Icon-X" => "PS-Icon-SQUARE",
-                "XB-Icon-Y" => "PS-Icon-TRIANGLE",
-                "XB-Icon-LT" => "PS-Icon-L2",
-                "XB-Icon-RT" => "PS-Icon-R2",
-                "XB-Icon-LEFT-STICK-BUTTON" => "PS-Icon-L3",
-                "XB-Icon-RIGHT-STICK-BUTTON" => "PS-Icon-R3",
-                "XB-Icon-LEFT-STICK" => "PS-Icon-LEFT-STICK",
-                "XB-Icon-DPAD-UP" => "PS_DualSense_Icon_DPad_Up",
-                "XB-Icon-DPAD-DOWN" => "PS_DualSense_Icon_DPad_Down",
-                "XB-Icon-DPAD-LEFT" => "PS_DualSense_Icon_DPad_Left",
-                "XB-Icon-DPAD-RIGHT" => "PS_DualSense_Icon_DPad_Right",
-                "XB-Icon-VIEW" => "PS_Dualsense_Icon_Touchpad",
-                "XB-Icon-MENU" => "PS_DualSense_Icon_Options",
-                _ => name,
-            }
-        } else {
-            name
-        };
+        let name = crate::prompts::picture(crate::prompts::preview_style(self.sony), name)?;
         self.bundle
             .textures
             .get(name)

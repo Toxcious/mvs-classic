@@ -142,8 +142,8 @@ pub struct StageSelect {
     motion: Option<Motion>,
     /// Moving cards under a stationary pointer must not change the preview.
     last_pointer: Option<[f64; 2]>,
-    /// The device whose glyphs show (true: a pad).
-    pad: Option<bool>,
+    /// Keyboard, or a pad with its own face layout and menu convention.
+    pad: Option<(bool, crate::controllers::Style, bool)>,
     /// The backdrop asked for.
     asked: Option<Backdrop>,
     /// The card and layout the name block shows.
@@ -718,17 +718,12 @@ impl StageSelect {
     fn frame(&mut self, cx: &mut Cx<'_>) {
         let now = cx.now();
         let pad = cx.view.manager.last_interaction_type[0] == 0;
+        let layout = (pad, crate::controllers::active_style(), crate::controllers::swapped());
         if let Some(ui) = &self.ui
-            && self.pad != Some(pad)
+            && self.pad != Some(layout)
         {
-            self.pad = Some(pad);
-            let glyphs = ui.glyphs.clone();
-            for g in &glyphs {
-                if let Some(icon) = cx.view.input_icon(g.pad_key).map(str::to_string) {
-                    cx.view.load_texture(&icon);
-                }
-            }
-            tree::show_glyphs(cx, &glyphs, pad);
+            self.pad = Some(layout);
+            tree::show_glyphs(cx, &ui.glyphs, pad);
         }
         // (asked at once: the program's switch waits for the focus to rest before it loads)
         if self.spec.backdrop {

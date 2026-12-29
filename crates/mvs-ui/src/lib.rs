@@ -7,6 +7,7 @@
 pub mod bindings;
 pub mod bundle;
 pub mod canvas;
+pub mod controllers;
 pub mod element;
 pub mod hud;
 pub mod key_names;
@@ -14,6 +15,7 @@ pub mod key_names;
 pub mod lab_body;
 pub mod launcher;
 pub mod menu;
+pub mod prompts;
 pub mod results;
 mod shaders;
 pub mod slate;

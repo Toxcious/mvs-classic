@@ -373,6 +373,20 @@ struct Controls {
 }
 
 impl Controls {
+    fn modal(bindings: Bindings) -> Option<Controls> {
+        let mut e = env()?;
+        e.bindings = bindings;
+        let mut s = e.screen();
+        s.with_cx(&mut e.run(), MenuView::enable_cursor);
+        let panel = s.with_cx(&mut e.run(), |cx| {
+            let w = Manager::show_modal(cx, "UI_PreferencesRework", "settings", "isolated", "").unwrap();
+            cx.view.tree().find_in(w, "UI_PreferencesPanelRework")
+        });
+        let mut c = Controls { e, s, panel, t: 0. };
+        c.frames(45, &[], None);
+        Some(c)
+    }
+
     fn new() -> Option<Controls> {
         let mut e = env()?;
         e.bindings = Bindings::new(&input_defaults());
@@ -462,6 +476,17 @@ fn only_the_player_rebinding_can_bind_a_button_or_cancel_with_the_stick() {
     c.frames(1, &[owner(stick)], None);
     assert!(c.s.view.manager.handle_input, "P3 can still cancel with their own stick");
     assert_eq!(c.e.bindings.action_mapping("Attack", 2).collect::<Vec<_>>(), ["Gamepad_FaceButton_Top"]);
+
+    // The guest edits their own layout even when the host moved last.
+    use mvs_ui::controllers::{Style, set_styles};
+    let mut players = [None; 8];
+    players[0] = Some(0);
+    players[2] = Some(1);
+    set_styles([Style::Ps4, Style::Nintendo, Style::Xbox, Style::Xbox], 0, players, true);
+    c.frames(2, &[], None);
+    let primary = c.shown(attack, "UI_InputLabel_GP1", "buttonIcon").and_then(|w| w.tex.as_deref());
+    assert!(primary.is_some_and(|t| t.ends_with("XB-Icon-X")), "guest's north button: {primary:?}");
+    set_styles([Style::Xbox; 4], 0, [None; 8], false);
 }
 
 #[test]
@@ -494,6 +519,60 @@ fn a_rebound_pad_slot_shows_its_new_button_and_the_settings_keep_it() {
     // the slot shows the new button, and the row listens no more
     assert_eq!(icon(&c).as_deref(), c.s.view.input_icon("Gamepad_FaceButton_Top"));
     assert!(c.s.view.manager.handle_input);
+}
+
+#[test]
+fn a_controller_change_refreshes_both_bindings_without_changing_the_action() {
+    use mvs_ui::controllers::{Style, set_styles};
+    let mut defaults = input_defaults();
+    for (action, i) in
+        [("Special", 3), ("Evade", 1), ("Neutral Attack", 5), ("Neutral Special", 4), ("Neutral Evade", 6)]
+    {
+        defaults.rows["Default-P0"].insert(action.into(), vec![mvs_ui::bindings::PAD_BUTTONS[i].into()]);
+    }
+    let Some(mut c) = Controls::modal(Bindings::new(&defaults)) else { return };
+    let attack = c.row("Attack");
+    for style in Style::RESOLVED {
+        set_styles([style; 4], 0, [None; 8], false);
+        for (i, key) in mvs_ui::bindings::PAD_BUTTONS.into_iter().enumerate() {
+            let text_cap = matches!((style, i), (Style::Nintendo, 4..=9) | (Style::Ps4Back | Style::Ps5Back, 8));
+            assert_eq!(c.s.view.input_icon(key).is_none(), text_cap, "{style:?}: {key}");
+            assert!(mvs_ui::prompts::label(style, key).is_some());
+        }
+    }
+    for (style, shot) in [(Style::Ps4, "ps4.png"), (Style::Nintendo, "switch.png")] {
+        set_styles([style; 4], 0, [None; 8], true);
+        c.frames(20, &[MenuInput::MouseMove { x: 1148., y: 815. }], None);
+        setup_picture(&mut c, shot);
+    }
+    c.listen(attack, 1);
+    c.frames(3, &[], Some(MenuPad { buttons: 1 << 7, ..MenuPad::default() }));
+    c.frames(10, &[], Some(MenuPad::default()));
+    let icon = |c: &Controls, label| c.shown(attack, label, "buttonIcon").and_then(|w| w.tex.clone());
+    let saved = c.e.prefs.input.bindings.clone();
+    for (style, name) in
+        [(Style::Ps4, "PS-Icon-SQUARE"), (Style::Nintendo, "XB-Icon-Y"), (Style::Ps5, "PS-Icon-SQUARE")]
+    {
+        set_styles([style; 4], 0, [None; 8], true);
+        c.frames(2, &[], None);
+        let primary = icon(&c, "UI_InputLabel_GP1").expect("visible first glyph");
+        assert!(primary.ends_with(name), "{style:?}: {primary}");
+        let other = "UI_InputLabel_GP2";
+        if style == Style::Nintendo {
+            assert!(icon(&c, other).is_none());
+            let trigger = c.shown(attack, other, "keyLabel").expect("trigger text");
+            assert_eq!(trigger.text, "ZR");
+            assert!(trigger.color[1] < 0.1, "dark ink on the teal keycap");
+            assert!(c.shown(attack, other, "keyboardContainer").is_some());
+            c.frames(4, &[MenuInput::MouseMove { x: 1150., y: 815. }], None);
+            setup_picture(&mut c, "switch-remapped.png");
+        } else {
+            assert!(icon(&c, other).unwrap().ends_with("PS-Icon-R2"));
+            assert!(c.shown(attack, other, "keyboardContainer").is_none());
+        }
+        assert_eq!(c.e.prefs.input.bindings, saved);
+    }
+    set_styles([Style::Xbox; 4], 0, [None; 8], false);
 }
 
 #[test]
@@ -855,4 +934,292 @@ fn the_last_colour_row_opens_whole() {
     let bar = p.at("BrightnessBar", 0);
     // (the page's box ends at 1046 of 1080)
     assert!(bar[1] < 900.0 * 1046.0 / 1080.0, "{bar:?}");
+}
+
+/// The real settings modal, the setup page's hit boxes and the keyboard while the app owns a pad.
+#[test]
+fn controller_setup_selects_devices_and_keeps_capture_in_the_panel() {
+    use mvs_ui::controllers::{self, Command, Device as Pad, Model, Panel, Style, Wizard};
+    let Some(mut c) = Controls::modal(Bindings::default()) else { return };
+    let bar = c.s.view.tree().find_in(c.panel, "mainMenuSectionBar");
+    c.s.with_cx(&mut c.e.run(), |cx| {
+        cx.visit::<SectionBar, _>(bar, |b, cx| {
+            assert!(b.button_by_id("controller_setup").is_some());
+            b.button_clicked(cx, "controller_setup", true);
+        });
+    });
+    c.frames(20, &[], None);
+    assert_eq!(controllers::commands(), [Command::Show(true)]);
+    let first = Pad {
+        id: 4,
+        name: "Switch Pro Controller".into(),
+        model: Model::SwitchPro,
+        detected: Style::Nintendo,
+        mapped: true,
+        enabled: true,
+        slot: Some(0),
+        buttons: 1 | 1 << 7,
+        axes: [-0.7, 0.3, 0., 0., 0., 0.8],
+        ..Default::default()
+    };
+    let second = Pad {
+        id: 9,
+        name: "Wireless Controller".into(),
+        model: Model::Ps4,
+        detected: Style::Ps4,
+        slot: Some(1),
+        ..first.clone()
+    };
+    let mut state = Panel { devices: vec![first, second], ..Default::default() };
+    controllers::publish(state.clone());
+    c.frames(20, &[], None);
+    c.frames(4, &[MenuInput::MouseMove { x: 1150., y: 815. }], None);
+    setup_models(&mut c, &state);
+    let click = |c: &mut Controls, name: &str| {
+        let [x, y] = centre_of(&c.s, name, "UI_Interactor/hitbox", 0).unwrap_or_else(|| panic!("no hitbox for {name}"));
+        assert!((0.0..1600.).contains(&x) && (0.0..900.).contains(&y), "{name} at {x},{y}");
+        c.frames(2, &[MenuInput::MouseMove { x: x - 3., y }], None);
+        c.frames(3, &[MenuInput::MouseMove { x, y }], None);
+        c.frames(2, &[MenuInput::MouseButton { button: 0, down: true }], None);
+        c.frames(16, &[MenuInput::MouseButton { button: 0, down: false }], None);
+    };
+    let key = |c: &mut Controls, key| {
+        for down in [true, false] {
+            c.frames(3, &[MenuInput::Key { key, down, repeat: false, player: 0, keyboard: 0 }], None);
+        }
+    };
+    click(&mut c, "PadNext");
+    state.devices.reverse();
+    controllers::publish(state.clone());
+    c.frames(3, &[], None);
+    // A short value makes left alignment obvious. Hover the forward target while disabled.
+    state.devices[0].enabled = false;
+    controllers::publish(state.clone());
+    let [x, y] = centre_of(&c.s, "PadEnable", "UI_Interactor/hitbox", 0).unwrap();
+    c.frames(12, &[MenuInput::MouseMove { x, y }], None);
+    setup_picture(&mut c, "hover.png");
+    for row in ["PadIcons", "PadSlot", "PadEnable", "PadSwap"] {
+        let tree = c.s.view.tree();
+        let rows = tree.widget(tree.find_in(c.panel, "PadRows"));
+        let centre = |w| {
+            let p = tree.painted(w).unwrap();
+            p.transform[4] + p.transform[0] * p.size[0] * 0.5
+        };
+        let name = format!("{row}Arrow");
+        let mut arrows = rows.children.iter().copied().filter(|&w| tree.widget(w).name == name).map(centre);
+        let (left, right) = (arrows.next().unwrap(), arrows.next().unwrap());
+        let value = centre(tree.find_in(tree.find_in(c.panel, row), "label"));
+        assert!((value - (left + right) * 0.5).abs() < 1., "{row} value at {value}, arrows at {left} and {right}");
+    }
+    state.devices[0].enabled = true;
+    controllers::publish(state.clone());
+    c.frames(4, &[], None);
+    for (name, command) in [("PadReset", Command::Reset(9)), ("PadEnable", Command::Enabled(9, false))] {
+        click(&mut c, name);
+        assert!(controllers::commands().is_empty(), "first click asks for confirmation");
+        click(&mut c, name);
+        assert_eq!(controllers::commands(), [command]);
+    }
+    let [x, y] = centre_of(&c.s, "PadIcons", "UI_Interactor/hitbox", 0).unwrap();
+    c.frames(4, &[MenuInput::MouseMove { x, y }], Some(MenuPad::default()));
+    c.frames(3, &[], Some(MenuPad { buttons: 1, ..Default::default() }));
+    c.frames(16, &[], Some(MenuPad::default()));
+    assert_eq!(controllers::commands(), [Command::Style(9, Style::Xbox)]);
+    click(&mut c, "PadReverseIcons");
+    click(&mut c, "PadReverseSlot");
+    assert_eq!(controllers::commands(), [Command::Style(9, Style::Nintendo), Command::Assign(9, 0)]);
+    click(&mut c, "PadIcons");
+    click(&mut c, "PadSlot");
+    click(&mut c, "PadSwap");
+    // Place the cursor over Vibration and activate it with the pad's physical bottom button.
+    let [x, y] = centre_of(&c.s, "PadRumble", "UI_Interactor/hitbox", 0).unwrap();
+    c.frames(4, &[MenuInput::MouseMove { x, y }], Some(MenuPad::default()));
+    c.frames(3, &[], Some(MenuPad { buttons: 1, ..Default::default() }));
+    c.frames(16, &[], Some(MenuPad::default()));
+    click(&mut c, "PadTest");
+    assert_eq!(
+        controllers::commands(),
+        [
+            Command::Style(9, Style::Xbox),
+            Command::Assign(9, 2),
+            Command::Swap(true),
+            Command::Rumble(9),
+            Command::Test(true)
+        ]
+    );
+    state.testing = true;
+    controllers::publish(state.clone());
+    c.frames(3, &[], None);
+    c.frames(3, &[], Some(MenuPad { buttons: 3, ..Default::default() }));
+    assert!(controllers::commands().is_empty(), "test buttons cannot submit or leave settings");
+    key(&mut c, "Escape");
+    assert_eq!(controllers::commands(), [Command::Test(false)]);
+    state.devices[0].buttons = 0x300;
+    controllers::publish(state.clone());
+    c.frames(30, &[], None);
+    assert!(controllers::commands().is_empty(), "the exit chord needs a full second");
+    c.frames(34, &[], None);
+    assert_eq!(controllers::commands(), [Command::Test(false)]);
+    state.devices[0].buttons = 0;
+    state.testing = false;
+    controllers::publish(state.clone());
+    c.frames(20, &[], None);
+    click(&mut c, "PadMap");
+    assert_eq!(controllers::commands(), [Command::Map(9)]);
+    state.wizard = Some(Wizard {
+        id: 9,
+        step: 4,
+        total: 20,
+        prompt: mvs_ui::menu::custom_text::PAD_STEPS[4].into(),
+        armed: true,
+        ready: false,
+    });
+    controllers::publish(state.clone());
+    c.frames(20, &[], None);
+    setup_picture(&mut c, "mapping.png");
+    key(&mut c, "SpaceBar");
+    assert_eq!(controllers::commands(), [Command::Skip]);
+    click(&mut c, "PadAdvance");
+    assert_eq!(controllers::commands(), [Command::Skip]);
+    state.wizard.as_mut().unwrap().ready = true;
+    controllers::publish(state);
+    c.frames(4, &[], None);
+    key(&mut c, "Enter");
+    assert_eq!(controllers::commands(), [Command::Accept]);
+    assert!(c.s.view.manager.get_modal("settings").is_some());
+    controllers::publish(Panel::default());
+    c.frames(4, &[], None);
+    c.s.with_cx(&mut c.e.run(), |cx| {
+        cx.visit::<SectionBar, _>(bar, |b, cx| b.button_clicked(cx, "audio", true));
+    });
+    assert_eq!(controllers::commands(), [Command::Show(false)]);
+}
+
+/// Exercise the diagram even when the optional GPU captures are off. Keep the same slot and
+/// instance ID so a stale cache keyed only by device cannot mask a change in hardware layout.
+fn setup_models(c: &mut Controls, initial: &mvs_ui::controllers::Panel) {
+    use mvs_ui::controllers::{self, Model, Style};
+
+    let mesh = |c: &Controls| {
+        let tree = c.s.view.tree();
+        let image = tree.widget(tree.find_in(c.panel, "PadArt"));
+        assert_eq!(image.kind, "Image");
+        let quads = image.mesh.clone().expect("controller diagram");
+        assert!(!quads.is_empty());
+        assert!(quads.iter().flatten().all(|v| v.pos.iter().all(|x| x.is_finite())));
+        quads
+    };
+    let mut previous = None;
+    for (model, style, name, filename) in [
+        (Model::SwitchPro, Style::Nintendo, "Switch Pro Controller", "setup.png"),
+        (Model::Ps4, Style::Ps4, "DualShock 4", "ps4-device.png"),
+        (Model::Ps5, Style::Ps5, "DualSense Wireless Controller", "ps5-device.png"),
+        (Model::Xbox, Style::Xbox, "Xbox Wireless Controller", "xbox.png"),
+        (Model::Xbox360, Style::Xbox, "Xbox 360 Controller", "xbox360.png"),
+        (Model::Generic, Style::Xbox, "USB Dual Analog Gamepad with Wireless Receiver", "generic.png"),
+        (Model::JoyLeft, Style::Nintendo, "Joy-Con (L)", "joy-left.png"),
+        (Model::JoyRight, Style::Nintendo, "Joy-Con (R)", "joy-right.png"),
+        (Model::JoyPair, Style::Nintendo, "Joy-Con Pair", "joy-pair.png"),
+    ] {
+        let mut panel = initial.clone();
+        let pad = &mut panel.devices[0];
+        pad.model = model;
+        pad.detected = style;
+        pad.name = name.into();
+        pad.buttons = 0;
+        pad.axes = [0.; 6];
+        panel.testing = model == Model::Ps4;
+        controllers::publish(panel.clone());
+        c.frames(4, &[], None);
+        let idle = mesh(c);
+        if matches!(model, Model::Ps4 | Model::Ps5) {
+            // The font need not contain the four PlayStation symbols. Their outlines are in PadArt.
+            let tree = c.s.view.tree();
+            let diagram = tree.widget(tree.find_in(c.panel, "PadDiagram"));
+            let faces = diagram
+                .children
+                .iter()
+                .map(|&id| tree.widget(id))
+                .filter(|fit| fit.children.iter().any(|&id| tree.widget(id).name == "PadLegend"))
+                .take(4)
+                .collect::<Vec<_>>();
+            assert_eq!(faces.len(), 4);
+            assert!(faces.iter().all(|face| face.vis == Vis::Collapsed));
+        }
+        assert!(previous.as_ref() != Some(&idle), "{model:?} kept the previous diagram");
+        panel.devices[0].buttons = match model {
+            Model::Ps4 => 1 << 8,
+            Model::JoyLeft | Model::JoyRight => 1 | (1 << 4),
+            _ => 1 | (1 << 7),
+        };
+        panel.devices[0].axes = match model {
+            Model::Ps4 => [0.; 6],
+            Model::JoyLeft => [-0.7, 0.3, 0., 0., 0., 0.],
+            Model::JoyRight => [0.7, -0.3, 0., 0., 0., 0.],
+            _ => initial.devices[0].axes,
+        };
+        if model == Model::Ps4 {
+            let mut active = panel.clone();
+            active.testing = false;
+            active.devices[0].buttons = (1 << 2) | (1 << 10) | (1 << 14);
+            active.devices[0].axes = [0., 0., 0.6, -0.5, 0., 0.];
+            controllers::publish(active.clone());
+            let [x, y] = centre_of(&c.s, "PadRumble", "UI_Interactor/hitbox", 0).unwrap();
+            c.frames(6, &[MenuInput::MouseMove { x, y }], None);
+            let held = mesh(c);
+            setup_picture(c, "dualshock.png");
+            active.devices[0].vibrating = true;
+            controllers::publish(active.clone());
+            c.frames(3, &[], None);
+            let shaking = mesh(c);
+            c.frames(1, &[], None);
+            assert!(mesh(c) != shaking, "vibration should move the pad even with steady inputs");
+            active.devices[0].vibrating = false;
+            controllers::publish(active);
+            c.frames(3, &[], None);
+            assert!(mesh(c) == held, "stopping vibration should restore the original position");
+            c.frames(4, &[MenuInput::MouseMove { x: 1150., y: 815. }], None);
+        }
+        controllers::publish(panel);
+        c.frames(4, &[], None);
+        assert!(mesh(c) != idle, "{model:?} did not reflect the live input");
+        previous = Some(idle);
+        setup_picture(c, filename);
+    }
+    controllers::publish(initial.clone());
+    c.frames(4, &[], None);
+    assert!(controllers::commands().is_empty());
+}
+
+fn setup_picture(c: &mut Controls, name: &str) {
+    use mvs_d3d::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
+    use mvs_render::gpu::{Gpu, Subresource, TexDesc, TexKind, TexViews};
+    let Some(dir) = std::env::var_os("MVS_CONTROLLER_SHOTS") else {
+        return;
+    };
+    let mut frame = ElementList::default();
+    c.t += 1. / 60.;
+    c.s.frame(&mut c.e.run(), &[], c.t, &mut frame);
+    let gpu = Gpu::new(None, false).unwrap();
+    let store = mvs_store::Store::open(mvs_store::dev_store_dir()).unwrap();
+    let assets = mvs_render::Assets::open(store, &gpu).unwrap();
+    let [w, h] = [1600, 900];
+    let black = [0u8, 0, 0, 0xff].repeat((w * h) as usize);
+    let target = gpu
+        .texture(
+            &TexDesc {
+                kind: TexKind::D2,
+                size: [w, h, 1],
+                mips: 1,
+                format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                views: TexViews { srv: true, rtv: true, ..Default::default() },
+            },
+            &[Subresource { data: &black, row_pitch: w * 4, slice_pitch: 0 }],
+        )
+        .unwrap();
+    let mut ui = mvs_ui::element::Ui::new(&gpu, &assets).unwrap();
+    ui.time = Some(c.t);
+    ui.draw(&gpu, &assets, &mut c.e.fonts, &frame, &target).unwrap();
+    let px = gpu.read_texture(&target).unwrap();
+    mvs_render::image::write_png(&std::path::Path::new(&dir).join(name), w, h, &px).unwrap();
 }

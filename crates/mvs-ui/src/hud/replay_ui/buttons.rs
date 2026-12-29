@@ -49,33 +49,25 @@ fn opacity(mut color: Rgba, a: f64) -> Rgba {
 }
 
 impl Paint<'_> {
-    fn pad_image(&self, index: usize) -> Option<String> {
-        if self.pad == Some(PadNames::PlayStation) {
-            let name = match index {
-                0 => "PS-Icon-X",
-                1 => "PS-Icon-CIRCLE",
-                2 => "PS-Icon-SQUARE",
-                3 => "PS-Icon-TRIANGLE",
-                4 => "PS-Icon-L1",
-                5 => "PS-Icon-R1",
-                6 => "PS-Icon-L2",
-                7 => "PS-Icon-R2",
-                9 => "PS_DualSense_Icon_Options",
-                10 => "PS-Icon-L3",
-                11 => "PS-Icon-R3",
-                12 => "PS_DualSense_Icon_DPad_Up",
-                13 => "PS_DualSense_Icon_DPad_Down",
-                14 => "PS_DualSense_Icon_DPad_Left",
-                15 => "PS_DualSense_Icon_DPad_Right",
-                _ => return None,
-            };
-            return Some(format!("/Game/Panda_Main/UI/Prototype/Images/InputIcons/PlayStation/{name}.{name}"));
-        }
-        self.menu.input_icon(PAD_BUTTONS[index]).map(str::to_owned)
-    }
-
     fn glyph(&mut self, index: usize, x: f64, y: f64, size: f64, uv: [f64; 4], alpha: f64) {
-        let Some(texture) = self.pad_image(index) else { return };
+        let style = crate::prompts::preview_style(self.pad == Some(PadNames::PlayStation));
+        let key = PAD_BUTTONS[index];
+        let Some(texture) = crate::prompts::icon(self.menu, style, key).map(str::to_owned) else {
+            // A split D-pad draws one cap, not two overlaid strings.
+            if uv[1] == 0.
+                && let Some(text) = crate::prompts::label(style, key)
+            {
+                let button = if uv[3] < 1. {
+                    Button::Key(crate::menu::custom_text::sandbox::build::D_PAD)
+                } else {
+                    Button::Key(text)
+                };
+                let font = (size * 0.7).min(22.);
+                let width = self.button_width(font, button);
+                self.keycap(x + (size - width) / 2., y, font, button, alpha);
+            }
+            return;
+        };
         let [l, t, r, b] = uv;
         let geometry = self.geometry(x + size * l, y + size * (t - 0.5), size * (r - l), size * (b - t));
         self.push(Element::Box(BoxEl {

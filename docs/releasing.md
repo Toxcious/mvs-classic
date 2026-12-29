@@ -15,7 +15,7 @@ which needs:
 
 - Rust through rustup on the host (`mvs-dist` runs there too), with the Windows target for the pinned compiler:
   `rustup target add x86_64-pc-windows-msvc --toolchain <the rust-toolchain.toml channel>`;
-- LLVM's `clang-cl`, `llvm-lib` and `lld-link`;
+- CMake, Ninja and LLVM's `clang-cl`, `llvm-lib`, `llvm-rc`, `llvm-mt` and `lld-link` for the Windows build including SDL3;
 - a splat of Microsoft's CRT and Windows SDK at `~/.cache/xwin/splat` (or `XWIN_SPLAT`), made with
   `xwin --accept-license splat`. Running that accepts Microsoft's license terms for those files, which is yours to
   do: the script never runs it.

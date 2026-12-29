@@ -7,7 +7,11 @@
 //! Of the Audio page the five volume rows and Restore Defaults work and show; the other rows are collapsed
 //! (AUDIO_UNUSED); Mute On Lost Focus works and shows.
 // Deviation: the ONLINE/LEGAL section is not shown (SECTIONS_UNUSED).
-// Deviation: the bar ends with the port's own CLASSIC section (the build has none): the port's own settings.
+// Deviation: Controller Setup and Classic are the port's own settings.
+
+mod setup;
+
+use setup::Setup;
 
 use std::any::Any;
 
@@ -23,7 +27,7 @@ use super::preferences_classic::{self as classic, ClassicPage};
 use super::preferences_graphics::PreferencesGraphics;
 use super::preferences_interface::PreferencesInterface;
 use super::section_bar::{SectionBar, suppress_focus};
-use crate::menu::controller::{Controller, Cx, Handler};
+use crate::menu::controller::{Controller, Cx, Handler, InputCapture};
 use crate::menu::custom_text;
 use crate::menu::manager::{DialogParams, Manager, Modal, NULL_GUID};
 use crate::menu::prefs::{self, RESET_ORDER, VOLUME_ROWS};
@@ -44,11 +48,12 @@ const AUDIO_UNUSED: [&str; 7] = [
 /// The sections of the bar the port does not show, by id.
 const SECTIONS_UNUSED: [&str; 1] = ["online"];
 /// The widget switcher's page by section id.
-const PAGES: [(&str, &str); 5] = [
+const PAGES: [(&str, &str); 6] = [
     ("graphics", "Graphics"),
     ("controls", "Controls"),
     ("audio", "PanelAudio"),
     ("interface", "PanelUIv2"),
+    (setup::ID, setup::PAGE),
     (CLASSIC, classic::PAGE),
 ];
 /// The port's own section's id; its entry on the bar is a copy of INTERFACE's.
@@ -92,6 +97,7 @@ pub struct PreferencesPanel {
     texture_settings_changed: bool,
     /// The port's own Classic page.
     classic: Option<ClassicPage>,
+    setup: Option<Setup>,
     /// The bar's buttons of the CONTROLS family by id (the bar is busy while its OnClick runs: the owner reaches
     /// them through the tree).
     family: Vec<(String, WidgetId)>,
@@ -108,6 +114,7 @@ impl PreferencesPanel {
             interface: None,
             texture_settings_changed: false,
             classic: None,
+            setup: None,
             family: Vec::new(),
         })
     }
@@ -254,6 +261,12 @@ impl PreferencesPanel {
     fn section_clicked(&mut self, cx: &mut Cx<'_>, id: &str) {
         let key = id.to_lowercase();
         let name = PAGES.iter().find(|(k, _)| *k == key).map(|(_, n)| *n);
+        if name == Some(setup::PAGE) {
+            let switcher = find(cx, "WidgetSwitcher");
+            self.setup.get_or_insert_with(|| Setup::make(cx, switcher)).open(cx);
+        } else if let Some(page) = &mut self.setup {
+            page.close();
+        }
         if let Some(n) = name {
             Self::set_active_widget(cx, n);
         }
@@ -321,6 +334,10 @@ impl PreferencesPanel {
             && let Some(p) = self.interface
         {
             cx.visit::<PreferencesInterface, _>(p, |p, cx| p.focus_first(cx));
+        } else if id == setup::ID
+            && let Some(p) = &self.setup
+        {
+            p.focus_first(cx);
         } else if id == CLASSIC
             && let Some(c) = &self.classic
         {
@@ -354,6 +371,9 @@ impl PreferencesPanel {
         if let Some(c) = &self.classic {
             list.extend(c.interactors(cx));
         }
+        if let Some(p) = &self.setup {
+            list.extend(p.interactors(cx));
+        }
         batch_set_context(cx, &list, ctx);
         if let Some(g) = self.graphics {
             cx.visit::<PreferencesGraphics, _>(g, |g, cx| g.update_context(cx, ctx));
@@ -382,6 +402,9 @@ impl PreferencesPanel {
     /// (@22357-22869) when its level was changed. (The save is the app's: it writes the settings a second after the
     /// last change and when the program ends.)
     pub fn cleanup(&mut self, cx: &mut Cx<'_>) {
+        if let Some(p) = &mut self.setup {
+            p.close();
+        }
         if let Some(g) = self.graphics {
             cx.visit::<PreferencesGraphics, _>(g, |g, _| g.preferences_changed.clear());
         }
@@ -421,6 +444,11 @@ impl Controller for PreferencesPanel {
             p[P_LABEL] = json!({ "CultureInvariantString": custom_text::CLASSIC_SECTION });
             p
         });
+        let setup_entry = params.iter().find(|p| id_of(p) == "controls").cloned().map(|mut p| {
+            p[P_ID] = json!(setup::ID);
+            p[P_LABEL] = json!({ "CultureInvariantString": custom_text::controller::SECTION });
+            p
+        });
         let shown: Vec<Value> = params
             .into_iter()
             .filter(|p| !SECTIONS_UNUSED.contains(&id_of(p).as_str()))
@@ -430,6 +458,7 @@ impl Controller for PreferencesPanel {
                 }
                 p
             })
+            .chain(setup_entry)
             .chain(classic_entry)
             .collect();
         for n in AUDIO_UNUSED {
@@ -484,7 +513,20 @@ impl Controller for PreferencesPanel {
         wd(cx, h).vis = Vis::SelfHitTestInvisible;
     }
 
+    fn as_input_capture(&mut self) -> Option<&mut dyn InputCapture> {
+        self.setup.as_mut().map(|p| p as &mut dyn InputCapture)
+    }
+
+    fn tick(&mut self, cx: &mut Cx<'_>, _dt: f64) {
+        if let Some(p) = &mut self.setup {
+            p.tick(cx);
+        }
+    }
+
     fn destruct(&mut self, cx: &mut Cx<'_>) {
+        if let Some(p) = &mut self.setup {
+            p.close();
+        }
         let sb = Self::scrollbox(cx);
         let me = cx.w;
         cx.view.manager.unregister_scrollbox(sb);
@@ -499,6 +541,11 @@ impl Controller for PreferencesPanel {
             H_BAR_CLICK => {
                 if let Some((_, sid)) = arg.downcast_ref::<(i32, String)>() {
                     self.section_clicked(cx, sid);
+                }
+            }
+            n if n >= setup::FIRST => {
+                if let Some(p) = &mut self.setup {
+                    p.clicked(n - setup::FIRST);
                 }
             }
             H_RESET => self.reset_audio(cx),

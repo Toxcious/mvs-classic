@@ -6,8 +6,9 @@ use serde_json::Value;
 use super::{find, prop, prop_bool, wd};
 use crate::bindings::is_gamepad_key;
 use crate::bundle::Rgba;
+use crate::controllers::{Style, active_style, player_style, player_swapped, swapped};
 use crate::menu::controller::{Controller, Cx};
-use crate::menu::manager::{is_ui_action, ui_action_key};
+use crate::menu::manager::{is_ui_action, ui_action_key, ui_action_key_layout};
 use crate::menu::widgets::common::{enum_index, rgba, text};
 use crate::slate::Vis;
 
@@ -150,6 +151,8 @@ pub struct InputLabel {
     /// The 'Auto Refresh' property (true unless it is false): the owner writes it.
     pub auto_refresh: bool,
     current_input_type: i32,
+    drawn_pad: Option<(Style, bool)>,
+    revision: u64,
 }
 
 impl InputLabel {
@@ -170,6 +173,8 @@ impl InputLabel {
             },
             auto_refresh: true,
             current_input_type: 0,
+            drawn_pad: None,
+            revision: 0,
         })
     }
 
@@ -186,10 +191,24 @@ impl InputLabel {
         }
     }
 
-    /// RefreshLoop / Refresh: a change of the input type redraws the label.
+    fn pad_style(&self, cx: &Cx<'_>) -> (Style, bool) {
+        let player = self.params.player_index.max(0) as usize;
+        if !is_ui_action(&self.params.action) {
+            (player_style(player), false)
+        } else if player == 0 && !cx.view.local_editor {
+            (active_style(), swapped())
+        } else {
+            (player_style(player), player_swapped(player))
+        }
+    }
+
+    /// The last input type alone cannot distinguish a pad change or a new icon preference.
     pub fn refresh(&mut self, cx: &mut Cx<'_>) {
         let t = self.resolve_type(cx);
-        if t == self.current_input_type {
+        if t == self.current_input_type
+            && self.revision == cx.bindings.revision()
+            && (t != 0 || self.drawn_pad == Some(self.pad_style(cx)))
+        {
             return;
         }
         self.current_input_type = t;
@@ -206,6 +225,9 @@ impl InputLabel {
         if !self.driven() {
             return;
         }
+        let pad = self.pad_style(cx);
+        self.drawn_pad = Some(pad);
+        self.revision = cx.bindings.revision();
         let q = self.params.clone();
         let hide_text = prop_bool(cx, "ForceHideText");
         let label = find(cx, "textLabel");
@@ -231,7 +253,7 @@ impl InputLabel {
         let ui = is_ui_action(&q.action);
         let slots = if ui {
             Slots {
-                g1: ui_action_key(&q.action, true).map(str::to_string),
+                g1: ui_action_key_layout(&q.action, true, pad.1).map(str::to_string),
                 g2: None,
                 k1: ui_action_key(&q.action, false).map(str::to_string),
                 k2: None,
@@ -266,17 +288,17 @@ impl InputLabel {
             } else {
                 slots.g1.clone()
             };
-            let tex = key
-                .filter(|k| {
-                    !(k.starts_with("GenericUSBController_Button")
-                        && k.len() == 28
-                        && matches!(k.as_bytes()[27], b'1'..=b'4'))
-                })
-                .and_then(|k| cx.view.input_icon(&k).map(str::to_string));
-            if let Some(t) = tex {
-                let i = wd(cx, icon);
-                i.tex = Some(t);
-                i.vis = Vis::SelfHitTestInvisible;
+            if let Some(k) = key.filter(|k| !k.starts_with("GenericUSBController_Button")) {
+                if let Some(t) = crate::prompts::icon(&cx.view.bundle, pad.0, &k).map(str::to_owned) {
+                    cx.view.load_texture(&t);
+                    let i = wd(cx, icon);
+                    i.tex = Some(t);
+                    i.vis = Vis::SelfHitTestInvisible;
+                } else if let Some(name) = crate::prompts::label(pad.0, &k) {
+                    let kl = find(cx, "keyLabel");
+                    wd(cx, kl).text = name.to_owned();
+                    wd(cx, bx).vis = Vis::SelfHitTestInvisible;
+                }
             }
         } else {
             // KeyboardValue
@@ -311,9 +333,13 @@ impl InputLabel {
         let modifier = find(cx, "modifierLabel");
         let bx = find(cx, "keyboardContainer");
         let k = wd(cx, key);
-        k.font_size = q.key_size;
+        let pad = self.current_input_type == 0;
+        k.font_size = if pad { q.key_size.min(q.icon_size[1] * 0.5) } else { q.key_size };
         k.letter_spacing = 0.0;
-        k.color = if dark {
+        // The binding widget's white keyboard lettering loses contrast on the teal pad caps.
+        k.color = if pad && (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) > 0.18 {
+            [0.0, 0.003922, 0.015686, 1.0]
+        } else if dark {
             q.tint
         } else if !key_text.is_null() {
             rgba(&key_text)
@@ -370,7 +396,11 @@ impl Controller for InputLabel {
     }
 
     fn tick(&mut self, cx: &mut Cx<'_>, _dt: f64) {
-        if self.driven() && self.auto_refresh {
+        if self.driven()
+            && (self.auto_refresh
+                || self.revision != cx.bindings.revision()
+                || (self.current_input_type == 0 && self.drawn_pad != Some(self.pad_style(cx))))
+        {
             self.refresh(cx);
         }
     }

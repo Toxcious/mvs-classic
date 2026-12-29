@@ -1,71 +1,33 @@
-//! The Linux pads, beside `pad.rs` (selected as `input::pad` on Linux): SDL3's gamepads read into the values
-//! `pad.rs` gives (the XInput slots, FXInputInterface's poll 14162ddf0) and `sony.rs` gives (WinDualShock), each
-//! pad's buttons and thumbs by its controller id, and the rumble's motors.
+//! SDL3 gamepads converted to FXInputInterface and WinDualShock input and motor levels.
 
+use std::ptr::NonNull;
 use std::time::{Duration, Instant};
 
+use mvs_ui::controllers::{Model, Style};
 use sdl3_sys::gamepad::*;
 use sdl3_sys::hints::{SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, SDL_SetHint};
 use sdl3_sys::init::{SDL_INIT_GAMEPAD, SDL_InitSubSystem};
 use sdl3_sys::joystick::SDL_JoystickID;
 use sdl3_sys::stdinc::SDL_free;
 
-/// XINPUT_GAMEPAD_TRIGGER_THRESHOLD: a trigger is its button past 30 / 255.
-const TRIGGER_THRESHOLD: u8 = 30;
-/// Gamepad_LeftStick_Up from XInput (14162ddf0's stick-as-button): the raw Y past 7849.
-const XINPUT_STICK_UP_RAW: i16 = 7849;
-/// The same as an axis value (the input tape's pads, read as XInput's).
-pub const XINPUT_STICK_UP: f64 = 7849.0 / 32767.0;
-pub const SLOTS: usize = 4;
+use super::{Owner, PadState, Pads, SLOTS, TRIGGER_THRESHOLD, XINPUT_STICK_UP_RAW, axis};
+
 /// SDL ends a rumble after its duration (SDL_MAX_RUMBLE_DURATION_MS, 65535 ms at most); XInput's motors run until
 /// told otherwise, so a level held this long is sent again.
 const RUMBLE_MS: u32 = 0xffff;
+const TEST_RUMBLE_MS: u32 = 220;
 const RUMBLE_AGAIN: Duration = Duration::from_secs(60);
 /// The Sony pads `sony.rs` reads (SONY_VID, Model::of): DualShock 4 (two), its wireless adapter, DualSense, DualSense
 /// Edge.
 const SONY_VID: u16 = 0x054c;
 const SONY_PIDS: [u16; 5] = [0x05c4, 0x09cc, 0x0ba0, 0x0ce6, 0x0df2];
 
-/// One pad's state at a poll: the buttons as bits by the standard mapping's index (mvs_ui::bindings::PAD_BUTTONS), the
-/// thumbs as their analog events carry them (up positive), and Gamepad_LeftStick_Up by the reader's own threshold.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct PadState {
-    pub buttons: u16,
-    pub lx: f64,
-    pub ly: f64,
-    pub rx: f64,
-    pub ry: f64,
-    pub stick_up: bool,
-}
-
-impl PadState {
-    /// A page pad's state (the standard mapping: the axes left X, Y, right X, Y, Y down positive, and the buttons
-    /// held as bits by index), as XInput would read it (an input script's pad line, the input tape's pads).
-    pub fn of_page(axes: [f64; 4], buttons: u32) -> PadState {
-        let ly = -axes[1];
-        PadState {
-            buttons: (buttons & 0xffff) as u16,
-            lx: axes[0],
-            ly,
-            rx: axes[2],
-            ry: -axes[3],
-            stick_up: ly > XINPUT_STICK_UP,
-        }
-    }
-}
-
-/// An axis's value as the analog event carries it (14171a330): raw / 32767 positive, raw / 32768 otherwise.
-pub fn axis(raw: i16) -> f64 {
-    let r = f64::from(raw);
-    if raw > 0 { r / 32767.0 } else { r / 32768.0 }
-}
-
 /// Which Windows reader's values a pad gets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Family {
-    /// `pad.rs`'s XInput reading.
+    /// FXInputInterface's reading.
     // Deviation: every pad SDL makes a gamepad (a Switch pad, a third-party PlayStation pad, a generic one) is read
-    // as XInput's; Windows reads only XInput pads and the Sony pads below.
+    // as XInput's; the build reads only XInput pads and the Sony pads below.
     XInput,
     /// `sony.rs`'s reading of the Sony pads.
     Sony,
@@ -138,22 +100,19 @@ fn stick(b: u8) -> f64 {
 }
 
 /// The pad's state as the Windows reader of its family gives it.
-fn state_of(f: Family, s: &Snapshot) -> PadState {
+fn state_of(f: Family, s: &Snapshot, touchpad: bool) -> PadState {
     let mut buttons = 0u16;
     for (bit, b) in SDL_BUTTONS {
         if s.held(b) {
             buttons |= 1 << bit;
         }
     }
-    // (Gamepad_Special_Left: XInput's Back; on a Sony pad the touch pad's click, Share / Create and PS map to no key)
-    let special_left = match f {
-        Family::XInput => SDL_GAMEPAD_BUTTON_BACK,
-        Family::Sony => SDL_GAMEPAD_BUTTON_TOUCHPAD,
-    };
+    // WinDualShock maps touchpad click, leaving Share/Create unused. Some adapters expose only Back.
+    let special_left = if touchpad { SDL_GAMEPAD_BUTTON_TOUCHPAD } else { SDL_GAMEPAD_BUTTON_BACK };
     if s.held(special_left) {
         buttons |= 1 << 8;
     }
-    // Deviation: a Sony pad's L2 / R2 are its report's own button bits on Windows; SDL gives only the analog
+    // Deviation: a Sony pad's L2 / R2 are its report's own button bits in WinDualShock; SDL gives only the analog
     // triggers, so they press past XInput's threshold as an XInput pad's do.
     if trigger_byte(s.axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER)) > TRIGGER_THRESHOLD {
         buttons |= 1 << 6;
@@ -196,13 +155,6 @@ fn motor_levels(f: Family, strong: f64, weak: f64) -> (u16, u16) {
     }
 }
 
-/// Which pad holds a controller id.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Owner {
-    /// The SDL gamepad of this joystick instance id.
-    Gamepad(u32),
-}
-
 /// A pad SDL lists at a poll.
 #[derive(Clone, Copy, Debug)]
 struct Found {
@@ -212,46 +164,215 @@ struct Found {
     state: PadState,
 }
 
-/// The pads by controller id, polled once a frame.
-#[derive(Debug, Default)]
-pub struct Pads {
-    /// Per controller id: its pad's state.
-    pub state: [Option<PadState>; SLOTS],
-    /// Per controller id: the pad that holds it.
-    pub owner: [Option<Owner>; SLOTS],
-    /// The motors last sent per controller id (low, high frequency), 0..1, and when.
-    sent: [(f64, f64); SLOTS],
-    sent_at: [Option<Instant>; SLOTS],
-    /// SDL's gamepad subsystem: None until the first poll starts it, then whether it started.
-    started: Option<bool>,
-    /// The gamepads this reader opened, by instance id, with their family.
-    open: Vec<(u32, Family)>,
+/// The SDL handle is owned until this instance leaves. Keep the handle even if SDL stops
+/// returning it from a lookup by id on disconnect.
+#[derive(Debug)]
+pub(super) struct OpenPad {
+    id: u32,
+    handle: NonNull<SDL_Gamepad>,
+    family: Family,
+    model: Model,
+    pulse: Option<Instant>,
+    style: Style,
+    touchpad: bool,
+    ignored: bool,
+    state: Option<PadState>,
+    triggers: [f32; 2],
+}
+
+impl Drop for OpenPad {
+    fn drop(&mut self) {
+        // SAFETY: this is the reference obtained by OpenPad::new, closed once before the subsystem quits.
+        unsafe { SDL_CloseGamepad(self.handle.as_ptr()) };
+    }
+}
+
+impl OpenPad {
+    fn new(id: u32) -> Option<Self> {
+        // SAFETY: an instance id listed by SDL. A disconnect can give a null pointer.
+        let handle = NonNull::new(unsafe { SDL_OpenGamepad(SDL_JoystickID(id)) })?;
+        // SAFETY: the handle was just opened.
+        let (vendor, product, kind) = unsafe {
+            let g = handle.as_ptr();
+            (SDL_GetGamepadVendor(g), SDL_GetGamepadProduct(g), SDL_GetRealGamepadType(g))
+        };
+        Some(Self {
+            id,
+            handle,
+            family: Family::of(vendor, product),
+            model: model(kind, vendor, product),
+            pulse: None,
+            style: Style::Auto,
+            touchpad: false,
+            ignored: false,
+            state: None,
+            triggers: [0.; 2],
+        })
+    }
+
+    /// Read the effective mapping on each poll. A mapping wizard can change it without a hotplug.
+    fn read(&mut self) -> Option<Found> {
+        let g = self.handle.as_ptr();
+        let mut s = Snapshot::default();
+        // SAFETY: the open gamepad belongs to self and all button and axis indices are SDL's.
+        let kind = unsafe {
+            let kind = SDL_GetGamepadType(g);
+            self.style = style(kind, SDL_GetGamepadButtonLabel(g, SDL_GAMEPAD_BUTTON_SOUTH));
+            self.touchpad =
+                matches!(self.style, Style::Ps4 | Style::Ps5) && SDL_GamepadHasButton(g, SDL_GAMEPAD_BUTTON_TOUCHPAD);
+            // Clearing the mapping on a previously unknown joystick can leave a gamepad with no bindings.
+            // Keep it available for setup without taking a seat.
+            if !(0..SDL_GAMEPAD_BUTTON_COUNT.0).any(|b| SDL_GamepadHasButton(g, SDL_GamepadButton(b)))
+                && !(0..SDL_GAMEPAD_AXIS_COUNT.0).any(|a| SDL_GamepadHasAxis(g, SDL_GamepadAxis(a)))
+            {
+                self.state = None;
+                self.triggers = [0.; 2];
+                return None;
+            }
+            for b in 0..SDL_GAMEPAD_BUTTON_COUNT.0 {
+                if SDL_GetGamepadButton(g, SDL_GamepadButton(b)) {
+                    s.buttons |= 1 << b;
+                }
+            }
+            for (a, v) in s.axes.iter_mut().enumerate() {
+                *v = SDL_GetGamepadAxis(g, SDL_GamepadAxis(a as i32));
+            }
+            kind
+        };
+        self.triggers = [SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER]
+            .map(|a| f32::from(s.axis(a).max(0)) / 32767.);
+        let state = state_of(self.family, &s, self.touchpad);
+        self.state = Some(state);
+        (!self.ignored).then_some(Found {
+            owner: Owner::Gamepad(self.id),
+            xbox: kind == SDL_GAMEPAD_TYPE_XBOX360 || kind == SDL_GAMEPAD_TYPE_XBOXONE,
+            state,
+        })
+    }
+}
+
+/// Prefer the original device type over any mapping override. Known ids cover adapters
+/// and newer revisions that older SDL runtimes can classify as standard gamepads.
+fn model(kind: SDL_GamepadType, vendor: u16, product: u16) -> Model {
+    match (vendor, product) {
+        (SONY_VID, 0x05c4 | 0x09cc | 0x0ba0) => Model::Ps4,
+        (SONY_VID, 0x0ce6 | 0x0df2) => Model::Ps5,
+        (0x057e, 0x2006) => Model::JoyLeft,
+        (0x057e, 0x2007) => Model::JoyRight,
+        (0x057e, 0x2008) => Model::JoyPair,
+        (0x057e, 0x2009) => Model::SwitchPro,
+        _ => match kind {
+            SDL_GAMEPAD_TYPE_PS4 => Model::Ps4,
+            SDL_GAMEPAD_TYPE_PS5 => Model::Ps5,
+            SDL_GAMEPAD_TYPE_XBOXONE => Model::Xbox,
+            SDL_GAMEPAD_TYPE_XBOX360 => Model::Xbox360,
+            SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO => Model::SwitchPro,
+            SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT => Model::JoyLeft,
+            SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT => Model::JoyRight,
+            SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR => Model::JoyPair,
+            _ => Model::Generic,
+        },
+    }
+}
+
+/// A type supplied by a mapping is useful for labels, never for deciding the precision of the sticks.
+fn style(kind: SDL_GamepadType, south: SDL_GamepadButtonLabel) -> Style {
+    match kind {
+        SDL_GAMEPAD_TYPE_PS5 => Style::Ps5,
+        SDL_GAMEPAD_TYPE_PS3 | SDL_GAMEPAD_TYPE_PS4 => Style::Ps4,
+        SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO
+        | SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT
+        | SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT
+        | SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR => Style::Nintendo,
+        _ if south == SDL_GAMEPAD_BUTTON_LABEL_B => Style::Nintendo,
+        _ if south == SDL_GAMEPAD_BUTTON_LABEL_CROSS => Style::Ps4,
+        _ => Style::Xbox,
+    }
 }
 
 impl Pads {
-    /// The pad `o`'s state this poll: a newly found pad takes the lowest free id (1413a1930), a gone one frees its
-    /// own (1413a0e60).
-    // (a copy of `pad.rs`'s Pads::set, `pad.rs:143`, which keys the rule by its own readers; the copy stays until
-    // the maintainer decides whether one rule shared by both platforms is a change he wants)
-    fn set(&mut self, o: Owner, s: Option<PadState>) {
-        let id = self.owner.iter().position(|x| *x == Some(o));
-        match (id, s) {
-            (Some(id), Some(s)) => self.state[id] = Some(s),
-            (Some(id), None) => {
-                self.owner[id] = None;
-                self.state[id] = None;
-            }
-            (None, Some(s)) => {
-                // (a fifth pad gets no id and is not read)
-                if let Some(id) = self.owner.iter().position(Option::is_none) {
-                    self.owner[id] = Some(o);
-                    self.state[id] = Some(s);
-                    self.sent[id] = (0.0, 0.0);
-                    self.sent_at[id] = None;
-                }
-            }
-            (None, None) => {}
+    /// SDL instance ids include ignored pads and any that are waiting for an available seat.
+    pub fn ids(&self) -> impl ExactSizeIterator<Item = u32> + '_ {
+        self.open.iter().map(|p| p.id)
+    }
+
+    pub fn sdl_id(&self, slot: usize) -> Option<u32> {
+        match self.owner.get(slot)? {
+            Some(Owner::Gamepad(id)) => Some(*id),
+            _ => None,
         }
+    }
+
+    pub fn slot(&self, id: u32) -> Option<usize> {
+        self.owner.iter().position(|o| *o == Some(Owner::Gamepad(id)))
+    }
+
+    fn opened(&self, id: u32) -> Option<&OpenPad> {
+        self.open.iter().find(|p| p.id == id)
+    }
+
+    /// Setup can identify a waiting or ignored controller without assigning it to a player first.
+    pub fn sample(&self, id: u32) -> Option<(PadState, [f32; 2])> {
+        let pad = self.opened(id)?;
+        Some((pad.state?, pad.triggers))
+    }
+
+    pub fn triggers(&self, slot: usize) -> [f32; 2] {
+        self.sdl_id(slot).and_then(|id| self.opened(id)).map_or([0.; 2], |p| p.triggers)
+    }
+
+    pub fn model(&self, id: u32) -> Model {
+        self.opened(id).map_or(Model::Generic, |pad| pad.model)
+    }
+
+    pub fn vibrating(&self, id: u32) -> bool {
+        self.opened(id)
+            .and_then(|pad| pad.pulse)
+            .is_some_and(|start| start.elapsed() < Duration::from_millis(u64::from(TEST_RUMBLE_MS)))
+    }
+
+    pub fn detected(&self, id: u32) -> Style {
+        self.opened(id).map_or(Style::Auto, |p| p.style)
+    }
+
+    pub fn touchpad(&self, id: u32) -> bool {
+        self.opened(id).is_some_and(|p| p.touchpad)
+    }
+
+    pub fn ignored(&self, id: u32) -> bool {
+        self.opened(id).is_some_and(|p| p.ignored)
+    }
+
+    /// An external remapper can leave two independent SDL devices. Ignore just the one the player
+    /// selected. Shared vendor or product ids and simultaneous inputs do not identify duplicate pads.
+    pub fn ignore(&mut self, id: u32, ignored: bool) {
+        if let Some(pad) = self.open.iter_mut().find(|p| p.id == id) {
+            pad.ignored = ignored;
+            let state = if ignored { None } else { pad.state };
+            self.set(Owner::Gamepad(id), state);
+        }
+    }
+
+    /// Swap two assigned pads. A pad waiting for a slot can replace a seated one.
+    pub fn assign(&mut self, id: u32, slot: usize) -> bool {
+        let Some(state) = self.opened(id).filter(|p| !p.ignored && slot < SLOTS).and_then(|p| p.state) else {
+            return false;
+        };
+        let old = self.slot(id);
+        if old == Some(slot) {
+            return true;
+        }
+        self.rumble(slot, 0., 0.);
+        if let Some(previous) = old {
+            self.rumble(previous, 0., 0.);
+            self.owner[previous] = self.owner[slot];
+            self.state[previous] = self.state[slot];
+            self.sent_at[previous] = None;
+        }
+        self.owner[slot] = Some(Owner::Gamepad(id));
+        self.state[slot] = Some(state);
+        self.sent_at[slot] = None;
+        true
     }
 
     /// One poll's pads into the ids: a pad no longer listed frees its id, then the listed ones are set, the Xbox-style
@@ -265,118 +386,74 @@ impl Pads {
                 self.set(o, None);
             }
         }
-        let mut order: Vec<&Found> = found.iter().collect();
-        order.sort_by_key(|f| !f.xbox);
-        for f in order {
-            self.set(f.owner, Some(f.state));
+        for xbox in [true, false] {
+            for f in found.iter().filter(|f| f.xbox == xbox) {
+                self.set(f.owner, Some(f.state));
+            }
         }
     }
 
-    /// Every pad read: the gamepads SDL lists (SDL finds pads coming and going itself, as the window's event pump
-    /// runs), each opened when first seen and closed when gone.
-    pub fn poll(&mut self) {
-        if *self.started.get_or_insert_with(start) {
-            let found = self.read();
-            self.take(&found);
-            self.rumble_again();
-        }
-    }
-
-    /// The gamepads SDL lists now, opened, with their states.
-    fn read(&mut self) -> Vec<Found> {
-        let ids = gamepads();
-        self.open.retain(|&(j, _)| {
-            let here = ids.contains(&j);
-            if !here {
-                // SAFETY: the gamepad subsystem is up; a gamepad this reader opened is closed once.
-                unsafe {
-                    let g = SDL_GetGamepadFromID(SDL_JoystickID(j));
-                    if !g.is_null() {
-                        SDL_CloseGamepad(g);
-                    }
-                }
-            }
-            here
-        });
-        let mut found = Vec::new();
-        for j in ids {
-            let id = SDL_JoystickID(j);
-            let family = match self.open.iter().find(|o| o.0 == j) {
-                Some(&(_, f)) => f,
-                None => {
-                    // SAFETY: an instance id SDL listed this poll.
-                    let (g, vendor, product) =
-                        unsafe { (SDL_OpenGamepad(id), SDL_GetGamepadVendorForID(id), SDL_GetGamepadProductForID(id)) };
-                    if g.is_null() {
-                        continue;
-                    }
-                    let f = Family::of(vendor, product);
-                    self.open.push((j, f));
-                    f
-                }
-            };
-            // SAFETY: an instance id this reader opened; SDL_GetGamepadFromID gives its gamepad or null.
-            let (g, kind) = unsafe { (SDL_GetGamepadFromID(id), SDL_GetGamepadTypeForID(id)) };
-            if g.is_null() {
-                continue;
-            }
-            let mut s = Snapshot::default();
-            // SAFETY: an open gamepad; the buttons and axes are SDL's own enumerations.
+    pub(super) fn poll_sdl(&mut self) {
+        // Windows keeps its Win32 mouse, keyboard and window. There is no SDL video loop to update
+        // gamepads or drain unused SDL input events. Linux's platform_sdl pumps the full event queue.
+        #[cfg(windows)]
+        {
+            use sdl3_sys::events::*;
+            // SAFETY: the hardware poll runs on the window thread after gamepad initialization.
             unsafe {
-                for b in 0..SDL_GAMEPAD_BUTTON_COUNT.0 {
-                    if SDL_GetGamepadButton(g, SDL_GamepadButton(b)) {
-                        s.buttons |= 1 << b;
-                    }
-                }
-                for (a, v) in s.axes.iter_mut().enumerate() {
-                    *v = SDL_GetGamepadAxis(g, SDL_GamepadAxis(a as i32));
-                }
-            }
-            found.push(Found {
-                owner: Owner::Gamepad(j),
-                xbox: kind == SDL_GAMEPAD_TYPE_XBOX360 || kind == SDL_GAMEPAD_TYPE_XBOXONE,
-                state: state_of(family, &s),
-            });
-        }
-        found
-    }
-
-    /// Controller id `id`'s pad is a Sony one.
-    pub fn is_sony(&self, id: usize) -> bool {
-        let Some(&Some(Owner::Gamepad(j))) = self.owner.get(id) else { return false };
-        self.open.iter().any(|&(k, f)| k == j && matches!(f, Family::Sony))
-    }
-
-    /// A device arrived: SDL finds new pads itself.
-    pub fn device_arrived(&mut self) {}
-
-    /// The motors of controller id `id` (the low-frequency motor `strong`, the high-frequency one `weak`, 0..1
-    /// each), sent on a change over 1e-8: XInput's XINPUT_VIBRATION (14162ddf0), WinDualShock's
-    /// ScePadVibrationParam of (int)(v * 255) per motor (1409c5c20).
-    // Unverified: SDL_RumbleGamepad on a pad is not tried on hardware (the pad it was tested with has no motors).
-    pub fn rumble(&mut self, id: usize, strong: f64, weak: f64) {
-        let (s0, w0) = self.sent[id];
-        if (strong - s0).abs() <= 1e-8 && (weak - w0).abs() <= 1e-8 {
-            return;
-        }
-        self.sent[id] = (strong, weak);
-        self.send(id);
-    }
-
-    /// Controller id `id`'s motors as last asked, to its gamepad.
-    fn send(&mut self, id: usize) {
-        let Some(Owner::Gamepad(j)) = self.owner[id] else { return };
-        let Some(&(_, f)) = self.open.iter().find(|o| o.0 == j) else { return };
-        let (strong, weak) = self.sent[id];
-        let (low, high) = motor_levels(f, strong, weak);
-        self.sent_at[id] = Some(Instant::now());
-        // SAFETY: an instance id this reader opened; SDL_GetGamepadFromID gives its gamepad or null.
-        unsafe {
-            let g = SDL_GetGamepadFromID(SDL_JoystickID(j));
-            if !g.is_null() {
-                SDL_RumbleGamepad(g, low, high, RUMBLE_MS);
+                SDL_PumpEvents();
+                SDL_FlushEvents(SDL_EVENT_JOYSTICK_AXIS_MOTION.0, SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED.0);
             }
         }
+        #[cfg(not(windows))]
+        {
+            use sdl3_sys::init::{SDL_INIT_VIDEO, SDL_WasInit};
+            // SAFETY: a headless probe has no window to pump input.
+            unsafe {
+                if SDL_WasInit(SDL_INIT_VIDEO).0 == 0 {
+                    SDL_UpdateGamepads();
+                }
+            }
+        }
+        let ids = gamepads();
+        self.open.retain(|p| ids.contains(&p.id));
+        for id in ids {
+            if self.opened(id).is_none()
+                && let Some(p) = OpenPad::new(id)
+            {
+                self.open.push(p);
+            }
+        }
+        let found: Vec<_> = self.open.iter_mut().filter_map(OpenPad::read).collect();
+        self.take(&found);
+        self.rumble_again();
+    }
+
+    pub fn mapped(&self, id: u32) -> bool {
+        self.opened(id).is_some_and(|p| p.state.is_some())
+    }
+
+    /// A short, self-terminating pulse, including on an unseated device. Do not interrupt a match effect.
+    pub fn test_rumble(&mut self, id: u32) -> bool {
+        if self.slot(id).is_some_and(|k| self.sent[k] != (0., 0.)) {
+            return false;
+        }
+        let Some(pad) = self.open.iter_mut().find(|p| p.id == id) else { return false };
+        // SAFETY: the open pad is held for this call and SDL stops its motors after the given duration.
+        let ok = unsafe { SDL_RumbleGamepad(pad.handle.as_ptr(), 0x7fff, 0x7fff, TEST_RUMBLE_MS) };
+        pad.pulse = ok.then(Instant::now);
+        ok
+    }
+
+    pub(super) fn send(&mut self, slot: usize) {
+        let Some(id) = self.sdl_id(slot) else { return };
+        let Some(pad) = self.open.iter_mut().find(|p| p.id == id) else { return };
+        pad.pulse = None;
+        let (strong, weak) = self.sent[slot];
+        let (low, high) = motor_levels(pad.family, strong, weak);
+        // SAFETY: this slot still belongs to the open gamepad.
+        unsafe { SDL_RumbleGamepad(pad.handle.as_ptr(), low, high, RUMBLE_MS) };
+        self.sent_at[slot] = Some(Instant::now());
     }
 
     /// The motors running since RUMBLE_AGAIN sent again, before SDL's duration ends them.
@@ -389,22 +466,12 @@ impl Pads {
     }
 }
 
-impl Drop for Pads {
-    fn drop(&mut self) {
-        for &(j, _) in &self.open {
-            // SAFETY: a gamepad this reader opened, closed once.
-            unsafe {
-                let g = SDL_GetGamepadFromID(SDL_JoystickID(j));
-                if !g.is_null() {
-                    SDL_CloseGamepad(g);
-                }
-            }
-        }
-    }
-}
-
 /// SDL's gamepad subsystem started (on the main thread, from the first poll); false when it would not start.
-fn start() -> bool {
+pub(super) fn start() -> bool {
+    #[cfg(windows)]
+    if std::env::var("MVS_PAD_BACKEND").as_deref() == Ok("legacy") {
+        return false;
+    }
     // (SDL drops a pad's input while no window of the program has the keyboard, SDL_joystick.c's
     // SDL_PrivateJoystickShouldIgnoreEvent; XInput, which the Windows file reads, does not, so the pads are read in the
     // background here too)
@@ -412,7 +479,17 @@ fn start() -> bool {
     // static and nul-terminated.
     unsafe {
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, c"1".as_ptr());
-        SDL_InitSubSystem(SDL_INIT_GAMEPAD)
+        // The Bluetooth PS4/PS5 basic reports carry touchpad click. Defer enhanced reports until
+        // using effects such as rumble: switching modes can disrupt other DirectInput apps until
+        // the pad is power cycled. SDL's Switch reader still uses full reports for wired pads and Joy-Cons.
+        #[cfg(windows)]
+        SDL_SetHint(sdl3_sys::hints::SDL_HINT_JOYSTICK_ENHANCED_REPORTS, c"auto".as_ptr());
+        let ready = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+        if !ready {
+            let error = std::ffi::CStr::from_ptr(sdl3_sys::error::SDL_GetError());
+            eprintln!("mvs: SDL gamepad initialization failed: {}", error.to_string_lossy());
+        }
+        ready
     }
 }
 
@@ -425,7 +502,13 @@ fn gamepads() -> Vec<u32> {
         if p.is_null() {
             return Vec::new();
         }
-        let ids = std::slice::from_raw_parts(p, n.max(0) as usize).iter().map(|j| j.0).collect();
+        let ids = std::slice::from_raw_parts(p, n.max(0) as usize).iter().map(|j| j.0);
+        #[cfg(test)]
+        let ids = ids.filter(|&j| {
+            std::env::var_os("MVS_VIRTUAL_PADS_ONLY").is_none()
+                || sdl3_sys::joystick::SDL_IsJoystickVirtual(SDL_JoystickID(j))
+        });
+        let ids = ids.collect();
         SDL_free(p.cast());
         ids
     }
@@ -516,11 +599,11 @@ mod tests {
             ry: -100.0 / 32768.0,
             stick_up: true,
         };
-        assert_eq!(state_of(Family::XInput, &s), want);
+        assert_eq!(state_of(Family::XInput, &s, false), want);
         // (7849 is not past XInput's threshold; a full trigger is pressed)
         let s = snapshot(&[], [0, !7849, 0, 0, sdl_trigger(255), 0]);
-        assert!(!state_of(Family::XInput, &s).stick_up);
-        assert_eq!(state_of(Family::XInput, &s).buttons, 1 << 6);
+        assert!(!state_of(Family::XInput, &s, false).stick_up);
+        assert_eq!(state_of(Family::XInput, &s, false).buttons, 1 << 6);
     }
 
     #[test]
@@ -533,8 +616,11 @@ mod tests {
         );
         let want =
             PadState { buttons: 1 | 1 << 8 | 1 << 9, lx: -1.0, ly: 0.5, rx: 0.9921875, ry: -0.0078125, stick_up: true };
-        assert_eq!(state_of(Family::Sony, &s), want);
-        assert!(!state_of(Family::Sony, &snapshot(&[], [0, b(64), 0, 0, 0, 0])).stick_up);
+        assert_eq!(state_of(Family::Sony, &s, true), want);
+        let back = snapshot(&[SDL_GAMEPAD_BUTTON_BACK], [0; 6]);
+        assert_eq!(state_of(Family::Sony, &back, true).buttons, 0, "Share is not a touchpad click");
+        assert_eq!(state_of(Family::Sony, &back, false).buttons, 1 << 8, "adapters without a touchpad can go back");
+        assert!(!state_of(Family::Sony, &snapshot(&[], [0, b(64), 0, 0, 0, 0]), true).stick_up);
     }
 
     #[test]

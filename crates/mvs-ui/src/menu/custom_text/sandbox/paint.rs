@@ -1,7 +1,6 @@
 //! Labels shared by Lab Tools and the in-fight controls.
 
 pub const TITLE: &str = super::LAB_TOOLS;
-pub const TOUCH: &str = "Touch pad";
 pub const PAGES: [&str; 7] = ["SPAWN", "FIGHTERS", "EFFECTS", "MATCH", "BUILD", "TRAINING", "PRESETS"];
 pub const RESET: &str = super::RESET;
 pub const PAUSED: &str = "PAUSED";
@@ -13,27 +12,9 @@ pub const BACK: &str = "BACK";
 pub const PAN: &str = "PAN";
 pub const ZOOM: &str = "ZOOM";
 
-/// Standard button order in bindings::PAD_BUTTONS. The painter selects the PlayStation art.
+/// Standard button order in bindings::PAD_BUTTONS. The painter selects the device art.
 pub fn pad_icon(index: usize) -> &'static str {
-    const ICONS: [&str; 16] = [
-        "XB-Icon-A",
-        "XB-Icon-B",
-        "XB-Icon-X",
-        "XB-Icon-Y",
-        "XB-Icon-LB",
-        "XB-Icon-RB",
-        "XB-Icon-LT",
-        "XB-Icon-RT",
-        "XB-Icon-VIEW",
-        "XB-Icon-MENU",
-        "XB-Icon-LEFT-STICK-BUTTON",
-        "XB-Icon-RIGHT-STICK-BUTTON",
-        "XB-Icon-DPAD-UP",
-        "XB-Icon-DPAD-DOWN",
-        "XB-Icon-DPAD-LEFT",
-        "XB-Icon-DPAD-RIGHT",
-    ];
-    ICONS.get(index).copied().unwrap_or("")
+    crate::prompts::XBOX.get(index).copied().unwrap_or("")
 }
 
 pub fn keycap(key: &str) -> &str {
@@ -54,27 +35,20 @@ pub fn keycap(key: &str) -> &str {
 
 /// Text fallback for an unavailable controller image. Never show a keyboard key for a pad action.
 pub fn button_name(icon: &str, sony: bool) -> &'static str {
-    let (xbox, ps) = match icon {
-        "XB-Icon-A" => ("A", "X"),
-        "XB-Icon-B" => ("B", "Circle"),
-        "XB-Icon-X" => ("X", "Square"),
-        "XB-Icon-Y" => ("Y", "Triangle"),
-        "XB-Icon-LT" => ("LT", "L2"),
-        "XB-Icon-RT" => ("RT", "R2"),
-        "XB-Icon-LEFT-STICK-BUTTON" => ("LS", "L3"),
-        "XB-Icon-RIGHT-STICK-BUTTON" => ("RS", "R3"),
-        "XB-Icon-LB" => ("LB", "L1"),
-        "XB-Icon-RB" => ("RB", "R1"),
-        "XB-Icon-LEFT-STICK" => return "Left stick",
-        "XB-Icon-DPAD-UP" => return "Up",
-        "XB-Icon-DPAD-RIGHT" => return "Right",
-        "XB-Icon-DPAD-LEFT" => return "Left",
-        "XB-Icon-DPAD-DOWN" => return "Down",
-        "XB-Icon-VIEW" => ("View", TOUCH),
-        "XB-Icon-MENU" => ("Menu", "Options"),
-        _ => return "",
-    };
-    if sony { ps } else { xbox }
+    if icon == "XB-Icon-LEFT-STICK" {
+        return "Left stick";
+    }
+    let Some(i) = crate::prompts::XBOX.iter().position(|&n| n == icon) else { return "" };
+    crate::prompts::label(crate::prompts::preview_style(sony), crate::bindings::PAD_BUTTONS[i]).unwrap_or_default()
+}
+
+pub fn zoom_keys(sony: bool) -> &'static str {
+    use crate::controllers::Style;
+    match crate::prompts::preview_style(sony) {
+        Style::Ps4 | Style::Ps5 | Style::Ps4Back | Style::Ps5Back => "L2 / R2",
+        Style::Nintendo => "ZL / ZR",
+        _ => "LT / RT",
+    }
 }
 
 pub fn track(index: usize) -> String {

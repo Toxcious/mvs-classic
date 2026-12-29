@@ -172,17 +172,7 @@ impl Canvas<'_> {
         let mut prompts = Vec::with_capacity(4);
         if menu.free {
             prompts.push((words::PAN, "Arrows", "XB-Icon-LEFT-STICK"));
-            prompts.push((
-                words::ZOOM,
-                if self.pad && menu.sony {
-                    "L2 / R2"
-                } else if self.pad {
-                    "LT / RT"
-                } else {
-                    "− / +"
-                },
-                "",
-            ));
+            prompts.push((words::ZOOM, if self.pad { words::zoom_keys(self.sony) } else { "− / +" }, ""));
         } else {
             prompts.push((words::MOVE, "Mouse", "XB-Icon-LEFT-STICK"));
             if let Some(Command::Spawn(spawn) | Command::Stream(spawn, ..)) = menu.placement_command() {

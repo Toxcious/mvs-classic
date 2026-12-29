@@ -46,6 +46,12 @@ through `MenuScreen`, `Hud`, `element::Ui` and the launcher's `Model` / `Action`
     device prompts in `hud/replay_ui.rs`.
 11. `launcher/mod.rs`: the launcher's `Model` (what to show), `Action` (what the player chose), `LauncherUi`.
 
+Controller Setup lives in `menu/widgets/preferences/setup.rs`. Its diagram uses the painted transform
+of a Slate Image to draw a mesh, like the colour picker. `controllers::Device.model` selects the physical
+shape, independently of the prompt override. For a new controller, classify it in the app's `pad_sdl.rs`,
+place the controls in `setup/diagram.rs`, then add its case profile to `diagram/art.rs`. Exercise the
+layout in `tests/settings_pages.rs` with `MVS_CONTROLLER_SHOTS` pointing to an existing preview folder.
+
 The menu folders: `menu/widgets/` holds the controllers of widget classes used across screens (the home screen,
 the settings pages, the shop, the lobby pages), `menu/widgets/controls/` the shared controls (buttons, drop menus,
 toggles, tooltips, the interactor every focusable control is), and `menu/screens/` the screens a level opens with

@@ -50,7 +50,8 @@ All under `src/`.
 - **Window and platform**: `platform.rs` / `platform_sdl.rs` (the window), `platform_common.rs` (window sizes),
   `console.rs` (output to the terminal that started the program), `rumble.rs`.
 - **Input**: `input.rs` (each player's device read into the sim's `InputState`), and `input/`: `keys`, `keyboards`,
-  `stick`, `pad` / `pad_sdl`, `sony`.
+  `stick`, `pad` / `pad_sdl`, `controller` (saved device preferences and the setup screen),
+  `mapping` (raw joystick capture), `pad_windows` / `sony` (Windows fallback).
 - **The app's states**: `app.rs`, `menus.rs`, `loading.rs`, `prepare.rs`, `results.rs`; beside them `apply.rs`
   (settings), `perf.rs` and `fps.rs` (readouts).
 - **The match loop**: `run.rs`, with `pause.rs`, `spectator.rs`, `shapes.rs` (hit shapes drawn), `weather.rs`,
@@ -160,7 +161,6 @@ See [the Lab examples](../../examples/lab-fighters/README.md#play).
 ## Windows and Linux
 Each platform-specific part is a pair of files with the same public items and signatures, one picked at build time:
 - `platform.rs` (Win32) and `platform_sdl.rs` (SDL3), both seen as `platform` (`lib.rs`, `#[path]`);
-- `input/pad.rs` (XInput, Sony pads over HID by `sony.rs`) and `input/pad_sdl.rs`, both `input::pad` (`input.rs`);
 - in `mvs-audio`, `out/wasapi.rs` and `out/sdl.rs`.
 
 `console.rs`, `launcher/setup_os.rs` and `update/http.rs` keep both platforms in one file under `#[cfg(windows)]`, as do
@@ -170,6 +170,19 @@ known from the exit's signal only, which the launcher reports.
 A change to one side of a pair is made to the other too. Check the Linux side from Windows with
 `tools/linux-build.sh cargo clippy --profile trace -p mvs-app` (podman or docker; `docs/development.md` "Build on
 Linux").
+
+### Controller checks
+
+Both platforms use SDL3 gamepads. Windows pumps SDL input without replacing the Win32 window. To compare
+against XInput and the Sony HID reader, set `$env:MVS_PAD_BACKEND = 'legacy'` in Windows PowerShell before
+launch. Remove it with `Remove-Item Env:MVS_PAD_BACKEND`. The fallback lacks SDL mapping and controller setup.
+The SDL reader uses analog triggers above 30/255 even for Sony devices, whose legacy reader uses digital bits.
+
+- `cargo test --profile trace -p mvs-app --lib input::virtual_tests::virtual_gamepads` uses an isolated SDL
+  session with synthetic controllers. Hardware, external remappers and transport behaviour need a separate check.
+- `cargo run --profile trace -p mvs-app --example pad_log -- 15` lists raw gamepad changes for 15 seconds.
+  Add `--rumble` to try the motors. Test USB and Bluetooth separately, including reconnection and sleep.
+  On Windows, Bluetooth effects may switch a PlayStation controller into enhanced mode until power cycled.
 
 ## The data folder
 `mvs_settings::data_dir`: `--data <dir>` when given; else, for a program built in the workspace's `target/`, the

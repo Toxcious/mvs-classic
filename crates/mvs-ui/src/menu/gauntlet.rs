@@ -58,12 +58,12 @@ const FOCUS: Rgba = [1.0, 1.0, 1.0, 1.0];
 const GOLD: Rgba = [1.0, 0.8, 0.25, 1.0];
 
 /// The pad's presses since its last read (None: not read yet, so a button already held is no press).
-fn pressed(pads: &mut Vec<Option<u32>>, pad: usize, state: MenuPad) -> u32 {
+fn pressed(pads: &mut Vec<Option<u32>>, pad: usize, player: usize, state: MenuPad) -> u32 {
     if pads.len() <= pad {
         pads.resize(pad + 1, None);
     }
     let held = pads[pad].replace(state.buttons);
-    held.map_or(0, |h| state.buttons & !h)
+    super::manager::menu_buttons(held.map_or(0, |h| state.buttons & !h), player)
 }
 
 fn inside(r: [f64; 4], x: f64, y: f64) -> bool {
@@ -199,8 +199,8 @@ impl Draft {
                 MenuInput::Key { key, down: true, repeat, .. } if !repeat || matches!(key, "Left" | "Right") => {
                     self.key(key, view)
                 }
-                MenuInput::Pad { pad, state, .. } => {
-                    let pressed = pressed(&mut self.pads, pad, state);
+                MenuInput::Pad { pad, player, state } => {
+                    let pressed = pressed(&mut self.pads, pad, player, state);
                     self.pad(pressed, view)
                 }
                 MenuInput::MouseMove { x, y } => {
@@ -525,8 +525,8 @@ impl End {
                     "Enter" | "SpaceBar" => ask = ask.or(Some(self.focus())),
                     _ => {}
                 },
-                MenuInput::Pad { pad, state, .. } => {
-                    let pressed = pressed(&mut self.pads, pad, state);
+                MenuInput::Pad { pad, player, state } => {
+                    let pressed = pressed(&mut self.pads, pad, player, state);
                     if pressed & PAD_LEFT != 0 {
                         self.focus = self.focus.saturating_sub(1);
                     }
@@ -705,8 +705,8 @@ impl Shop {
                         _ => None,
                     }
                 }
-                MenuInput::Pad { pad, state, .. } => {
-                    let p = pressed(&mut self.pads, pad, state);
+                MenuInput::Pad { pad, player, state } => {
+                    let p = pressed(&mut self.pads, pad, player, state);
                     if p & PAD_LEFT != 0 && view.is_some() && self.focus > 0 {
                         self.focus = if self.focus == 5 { 4 } else { self.focus - 1 };
                     }

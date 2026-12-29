@@ -33,7 +33,10 @@ what happened and run that yourself. `cargo dev` alone lists every command.
 - Windows 10 or 11, 64-bit, with a Direct3D 11 graphics card. Linux builds in a container: see "Build on Linux".
 - Rust, installed through [rustup](https://rustup.rs). The repo pins its compiler in `rust-toolchain.toml`, and
   rustup installs that version by itself the first time you build.
-- The Visual Studio Build Tools with "Desktop development with C++" (two crates compile C code).
+- The Visual Studio Build Tools with "Desktop development with C++", including C++ CMake tools for Windows.
+  For plain Cargo commands put CMake on PATH or set `CMAKE` to its executable. Use CMake 3.21 or newer with
+  Visual Studio 2022. The Windows build compiles [SDL3](https://www.libsdl.org/) from source for gamepads
+  and links it statically. Players need no separate SDL installation.
 - git.
 - The 2023 open beta, downloaded through the Steam console as the README's "Install" shows. The tools read its paks
   where Steam put them and never change them.

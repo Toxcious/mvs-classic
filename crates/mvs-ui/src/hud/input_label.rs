@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 
+use crate::controllers::{Style, player_style};
 use crate::element::ElementList;
 use crate::key_names::KeyNames;
 use crate::slate::{Geometry, Tree, Vis, WidgetId, layout, measure_tree, paint};
@@ -71,9 +72,8 @@ pub struct LabelInput {
 /// player 0 ("Attack-P0" J, "Pickup Item-P0" H), the fallback.
 #[derive(Debug, Default)]
 pub struct LabelSources {
-    /// DataTable InputButtonIconsTable (built into the menu bundle): a gamepad key's icon-default texture, its store
-    /// entry, by key name.
-    icons: IndexMap<String, String>,
+    /// Menu texture paths by key and controller style. Missing entries use a keycap.
+    icons: IndexMap<String, [Option<String>; Style::RESOLVED.len()]>,
     /// By player index; None: not fed.
     players: Option<Vec<LabelInput>>,
     /// The player's key names (GetKeyLocalizedName).
@@ -84,7 +84,11 @@ static NO_SLOTS: Slots = Slots { k1: None, k2: None, g1: None, g2: None };
 
 impl LabelSources {
     /// The icon table, each player index's input and the key names.
-    pub fn new(icons: IndexMap<String, String>, players: Vec<LabelInput>, names: Arc<KeyNames>) -> LabelSources {
+    pub fn new(
+        icons: IndexMap<String, [Option<String>; Style::RESOLVED.len()]>,
+        players: Vec<LabelInput>,
+        names: Arc<KeyNames>,
+    ) -> LabelSources {
         LabelSources { icons, players: Some(players), names }
     }
 
@@ -143,7 +147,7 @@ impl LabelSources {
         if is_generic_usb_button(k) {
             return None;
         }
-        self.icons.get(k).cloned()
+        self.icons.get(k)?[player_style(player) as usize].clone()
     }
 }
 
@@ -187,32 +191,49 @@ enum LabelAction {
 const TINT: [f64; 4] = [0.68, 0.8, 0.85, 1.0];
 const KEY_TEXT: [f64; 4] = [0.0, 0.003922, 0.015686, 1.0];
 
+/// A visible label can change when a different pad takes over or the player rebinds from pause.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Drawn {
+    Empty,
+    Custom,
+    Input { kind: u8, style: Style, key: Option<String> },
+}
+
 /// UI_InputLabel's Refresh: a change of CurrentInputType (`drawn`) redraws the label. keyboardContainer and
 /// buttonIcon collapsed; ButtonValue (type 0): buttonIcon = the gamepad key's icon and shown; KeyboardValue (else):
-/// keyLabel = the key name and keyboardContainer shown. No key or no icon leaves both collapsed.
-fn refresh_label(t: &mut Tree, l: WidgetId, action: LabelAction, player: usize, src: &LabelSources, drawn: &mut i32) {
+/// keyLabel = the key name and keyboardContainer shown. A bound button without art uses a text cap too.
+fn refresh_label(t: &mut Tree, l: WidgetId, action: LabelAction, player: usize, src: &LabelSources, drawn: &mut Drawn) {
     let kind = src.kind(player);
-    if i32::from(kind) == *drawn {
-        return;
-    }
-    *drawn = i32::from(kind);
+    let style = if kind == 0 { player_style(player) } else { Style::Auto };
     let action = action_name(match action {
         LabelAction::Fixed(a) => a,
         LabelAction::Pickup { attack_picks_up_items } => pickup_item_action(player, attack_picks_up_items, src),
     });
+    let slots = src.slots(action, player);
+    let binding = if kind == 0 { &slots.g1 } else { &slots.k1 };
+    if let Drawn::Input { kind: old_kind, style: old_style, key } = drawn
+        && *old_kind == kind
+        && *old_style == style
+        && key == binding
+    {
+        return;
+    }
+    *drawn = Drawn::Input { kind, style, key: binding.clone() };
     let bx = t.find_in(l, "keyboardContainer");
     let icon = t.find_in(l, "buttonIcon");
     t.widget_mut(bx).vis = Vis::Collapsed;
     t.widget_mut(icon).vis = Vis::Collapsed;
-    if kind == 0 {
+    let name = if kind == 0 {
         if let Some(tex) = src.icon(action, player) {
             let w = t.widget_mut(icon);
             w.tex = Some(tex);
             w.vis = Vis::SelfHitTestInvisible;
+            return;
         }
-        return;
-    }
-    let name = src.key_name(action, player);
+        binding.as_deref().and_then(|k| crate::prompts::label(style, k)).unwrap_or_default().to_owned()
+    } else {
+        src.key_name(action, player)
+    };
     if !name.is_empty() {
         let k = t.find_in(l, "keyLabel");
         t.widget_mut(k).text = name;
@@ -244,8 +265,8 @@ pub struct PlacedInputLabel {
     l: WidgetId,
     action: u8,
     player: Option<usize>,
-    /// CurrentInputType (-1: none yet).
-    input_type: i32,
+    /// Last rendered device and binding.
+    input_type: Drawn,
 }
 
 impl PlacedInputLabel {
@@ -259,14 +280,14 @@ impl PlacedInputLabel {
         let icon = t.find_in(l, "buttonIcon");
         t.widget_mut(bx).vis = Vis::Collapsed;
         t.widget_mut(icon).vis = Vis::Collapsed;
-        PlacedInputLabel { l, action: 0, player: None, input_type: -1 }
+        PlacedInputLabel { l, action: 0, player: None, input_type: Drawn::Empty }
     }
 
     /// Params.Action / PlayerIndex written and ForceRefresh.
     pub fn set(&mut self, t: &mut Tree, action: u8, player: usize, src: &LabelSources) {
         self.action = action;
         self.player = Some(player);
-        self.input_type = -1;
+        self.input_type = Drawn::Empty;
         self.refresh(t, src);
     }
 
@@ -310,7 +331,7 @@ pub struct PopInputLabel {
     action: LabelAction,
     player: usize,
     custom_icon: Option<String>,
-    drawn_type: i32,
+    drawn_type: Drawn,
 }
 
 /// What a label is made with (UI_InputLabelParams and UI_PopPositioningStruct).
@@ -393,7 +414,7 @@ impl PopInputLabel {
             action: LabelAction::Fixed(p.action),
             player: p.player,
             custom_icon: p.custom_icon,
-            drawn_type: -1,
+            drawn_type: Drawn::Empty,
         };
         // Init: AddToViewport(0), UpdatePositioning, Enter. Lifetime 0: no exit timer.
         s.enter(real);
@@ -408,7 +429,7 @@ impl PopInputLabel {
         }
         self.action = action;
         self.player = input.player;
-        self.drawn_type = -1;
+        self.drawn_type = Drawn::Empty;
         self.refresh(src);
     }
 
@@ -417,10 +438,10 @@ impl PopInputLabel {
     fn refresh(&mut self, src: &LabelSources) {
         let t = &mut self.t;
         if let Some(icon) = &self.custom_icon {
-            if self.drawn_type == -2 {
+            if self.drawn_type == Drawn::Custom {
                 return;
             }
-            self.drawn_type = -2;
+            self.drawn_type = Drawn::Custom;
             let bx = t.find_in(self.label, "keyboardContainer");
             t.widget_mut(bx).vis = Vis::Collapsed;
             let i = t.find_in(self.label, "buttonIcon");
@@ -604,7 +625,7 @@ impl InputLabels {
     pub fn refresh_pickups(&mut self, src: &LabelSources) {
         for l in self.labels.values_mut() {
             if matches!(l.action, LabelAction::Pickup { .. }) {
-                l.drawn_type = -1;
+                l.drawn_type = Drawn::Empty;
                 l.refresh(src);
             }
         }
@@ -765,7 +786,7 @@ mod tests {
         let mut slots: [Slots; 5] = Default::default();
         slots[0] = attack;
         slots[4] = pickup;
-        let icons = [("Gamepad_DPad_Left", "/Game/T_DPad_Left")].map(|(k, v)| (k.to_owned(), v.to_owned()));
+        let icons = [("Gamepad_DPad_Left".into(), Style::RESOLVED.map(|_| Some("/Game/T_DPad_Left".into())))];
         let display = [("SpaceBar", "Space Bar")].map(|(k, v)| (k.to_owned(), v.to_owned())).into_iter().collect();
         let names = Arc::new(KeyNames::new(None, display));
         LabelSources::new(icons.into_iter().collect(), vec![LabelInput { kind, slots }], names)

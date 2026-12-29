@@ -712,6 +712,8 @@ impl App {
         // (--real-pace on a script: the due time of the frame, seconds)
         let mut due = clock.elapsed().as_secs_f64();
         let mut notes = crate::audio::NoteLog::default();
+        let mut setup = crate::input::controller::Setup::default();
+        self.shell.devices.load_controllers(&self.shell.settings.controllers);
         // (a scripted run's frames: the online client's clock, 60 a second)
         let mut frames = 0u32;
         // (back in the menus after a match: the frames until what the match left is let go)
@@ -779,6 +781,7 @@ impl App {
                 h.borrow_mut().script_clock = Some(f64::from(frames) * 1000.0 / 60.0);
             }
             frames += 1;
+            setup.frame(&mut self.shell.devices, &mut self.shell.settings.controllers);
             let out = self.state.frame(&mut self.shell, &Frame { dt: now - last, resized, cpu_start })?;
             // (`--crash-test`: its crash once the title has drawn)
             if matches!(self.state, State::Title(_)) {

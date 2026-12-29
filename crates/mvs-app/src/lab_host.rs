@@ -451,6 +451,10 @@ impl LabHost {
                 .map(|p| MenuPad { axes: [p.lx, -p.ly, p.rx, -p.ry], buttons: u32::from(p.buttons) });
             let (escape, tab, home) =
                 (sh.window.pressed("Escape"), sh.window.pressed("Tab"), sh.window.pressed("Home"));
+            if mvs_ui::controllers::capturing() {
+                // The wizard owns keyboard and mouse while every pad is being tested or remapped.
+                return (FrameIn { menu: window, pad }, false, false, false);
+            }
             if sh.devices.lab_keyboard_reserved() {
                 return (FrameIn { menu: crate::pause::releases(window), pad }, false, false, false);
             }
@@ -478,7 +482,7 @@ impl LabHost {
         }
         // Scripts drive physical pad zero only.
         let pad = self.script_pad.filter(|_| !sh.devices.lab_pad_reserved(0));
-        if sh.devices.lab_keyboard_reserved() {
+        if sh.devices.lab_keyboard_reserved() && !mvs_ui::controllers::capturing() {
             return (FrameIn { menu: crate::pause::releases(menu), pad }, false, false, false);
         }
         (FrameIn { menu, pad }, escape, tab, home)
@@ -534,10 +538,11 @@ impl LabHost {
         // The Lab's pause is instant (AllowInstantPause: mode type Training, PC @110-241): on the press of the first
         // pad's Special Right.
         let start = input.pad.is_some_and(|p| p.buttons & (1 << crate::pause::SPECIAL_RIGHT) != 0);
-        let pressed = start && !self.start_prev;
+        let capture = mvs_ui::controllers::suppress_navigation();
+        let pressed = start && !self.start_prev && !capture;
         self.start_prev = start;
         let back = input.pad.is_some_and(|p| p.buttons & (1 << crate::pause::SPECIAL_LEFT) != 0);
-        let back_pressed = back && !self.back_prev;
+        let back_pressed = back && !self.back_prev && !capture;
         self.back_prev = back;
         let mut effects = Vec::new();
         // UI_Game @1631-1636 pushes the timer, @2463 (pop_flow @1839) the hotkeys: the hotkeys are created first and
@@ -569,7 +574,8 @@ impl LabHost {
         // the Escape that paused is not the pause menu's Back, the Tab not the Move List's)
         let lab_input = if was_active && self.active() {
             let mut i = input.menu;
-            i.extend(input.pad.map(|state| MenuInput::Pad { pad: 0, player: 0, state }));
+            let pad = sh.devices.pad_slot(0).unwrap_or(0);
+            i.extend(input.pad.map(|state| MenuInput::Pad { pad, player: 0, state }));
             i
         } else {
             // (the releases still: pause::releases)

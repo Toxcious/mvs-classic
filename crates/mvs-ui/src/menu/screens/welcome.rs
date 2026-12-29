@@ -4,12 +4,13 @@
 //! when the widget has faded out and removed itself. The music's start is the program's (`MenuMusic::title`).
 //!
 //! Deviation: the build goes on at any key or mouse button. Here only the "ENTER THE MULTIVERSE" button does: a mouse
-//! press on it, or Enter / Space / the pad's bottom face button (the button has the focus and nothing else on the
+//! press on it, or Enter / Space / the pad's confirm button (the button has the focus and nothing else on the
 //! screen can take it). A browser's audio unlock (a first press that only starts the sound) has no counterpart: the
 //! native sound is never locked.
 
 use crate::menu::controller::{Cx, MenuRun};
 use crate::menu::input::MenuInput;
+use crate::menu::manager::{menu_button, menu_buttons};
 use crate::menu::screen::MenuScreen;
 use crate::menu::view::MenuView;
 use crate::menu::widgets::welcome::WelcomeScreen;
@@ -38,12 +39,14 @@ impl Welcome {
         cx.visit::<WelcomeScreen, _>(w, |c, cx| c.handle_key(cx));
     }
 
-    /// The frame's input: the accept keys, the pad's bottom face button and a mouse press on the button press it.
+    /// The frame's input: the accept keys, the pad's confirm button and a mouse press on the button press it.
     pub fn input(&mut self, screen: &mut MenuScreen, run: &mut MenuRun<'_>, input: &[MenuInput]) {
         let widget = self.widget;
         for ev in input {
             match *ev {
-                MenuInput::Key { key, down: true, repeat: false, .. } if ACCEPT.contains(&key) => {
+                MenuInput::Key { key, down: true, repeat: false, player, .. }
+                    if ACCEPT.contains(&menu_button(key, crate::controllers::player_swapped(player))) =>
+                {
                     screen.with_cx(run, |cx| {
                         self.press(cx);
                     });
@@ -58,8 +61,8 @@ impl Welcome {
                         }
                     });
                 }
-                MenuInput::Pad { state, .. } => {
-                    let held = state.buttons & 1 != 0;
+                MenuInput::Pad { state, player, .. } => {
+                    let held = menu_buttons(state.buttons, player) & 1 != 0;
                     if held && !self.pad_held {
                         screen.with_cx(run, |cx| self.press(cx));
                     }

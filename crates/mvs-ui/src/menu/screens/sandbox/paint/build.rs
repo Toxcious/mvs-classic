@@ -144,8 +144,8 @@ impl Canvas<'_> {
     fn build_hints(&mut self, menu: &SandboxMenu, y: f64, width: f64) {
         let b = &menu.build;
         let mut hints = Vec::with_capacity(10);
-        let dpad = if self.sony { "PS_DualSense_Icon_DPad_All" } else { "XB-Icon-DPAD" };
-        let pan = if self.sony { "PS-Icon-RIGHT-STICK" } else { "XB-Icon-RIGHT-STICK" };
+        let dpad = "XB-Icon-DPAD";
+        let pan = "XB-Icon-RIGHT-STICK";
         if b.turning {
             hints.push((label::PLACE, "LMB", "XB-Icon-A"));
             hints.push((label::NUDGE, "Arrows", dpad));
@@ -326,7 +326,7 @@ impl Canvas<'_> {
         for (step, r) in arrows(y) {
             self.stage_caption(r, 42., if step < 0 { "<" } else { ">" }, PAPER);
         }
-        let dpad = if self.sony { "PS_DualSense_Icon_DPad_All" } else { "XB-Icon-DPAD" };
+        let dpad = "XB-Icon-DPAD";
         for (i, (caption, key, icon)) in
             [(label::CHOOSE, "Q / E", dpad), (label::SELECT, "Enter", "XB-Icon-A"), (words::BACK, "Esc", "XB-Icon-B")]
                 .into_iter()
