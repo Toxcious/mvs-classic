@@ -1,8 +1,9 @@
 # The default set of a plain sim-trace run: each match runs a region of the sim no other kept match runs
-# (tools/check/sim-coverage.js, 279298 regions over 163 matches, at commit cb3bab42af64147b232b2bbbad77755b575da4de).
+# (tools/check/sim-coverage.js, 278623 regions over 163 matches, at commit b0f1b2b829fe4d248490a9b58c4b5da7c84303bc).
 arya-arya
 arya-combat
 arya-shaggy
+batman-batman
 batman-combat
 batman-shaggy
 big-3v3
@@ -14,13 +15,13 @@ bot-expert
 bot-ffa-a
 bot-ffa-b
 bot-ffa-c
-bot-garnet
 bot-gizmo
 bot-jake
 bot-lab-2
 bot-lab-3
 bot-lab-7
 bot-lab-8
+bot-lvl2
 bot-marvin
 bot-steven
 bot-stripe
@@ -49,6 +50,7 @@ harley-harley
 harley-shaggy
 irongiant-combat
 irongiant-irongiant
+irongiant-shaggy
 jake-combat
 jake-jake
 jake-shaggy
@@ -63,8 +65,6 @@ marvin-marvin
 marvin-shaggy
 morty-combat
 morty-morty
-morty-shaggy
-mut-chargefreeze
 mut-giant
 mut-greyhealth
 mut-instantkill
@@ -92,14 +92,15 @@ stage-m011
 stage-scooby
 stage-treehouse
 stage-trophy
-steven-combat
 steven-melon-combat
+steven-shaggy
 steven-steven
 stripe-combat
 stripe-shaggy
 stripe-stripe
 superman-combat
 superman-shaggy
+taz-combat
 taz-taz
 tomandjerry-combat
 tomandjerry-shaggy
@@ -117,6 +118,7 @@ tut-fastfall
 tut-intro
 tut-kbi
 tut-walls
+velma-combat
 velma-shaggy
 velma-velma
 waves-100
