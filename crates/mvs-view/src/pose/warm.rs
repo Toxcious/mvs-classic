@@ -21,6 +21,9 @@ impl ViewPoser {
     // differ from the entry's mesh's.
     pub fn warm_meshes(&self, w: &World) -> Vec<WarmMesh> {
         let mut out: IndexSet<WarmMesh> = IndexSet::new();
+        if w.sandbox.is_some() {
+            out.insert(super::build::warm());
+        }
         let arc = |s: &str| Arc::<str>::from(s);
         let set = |l: &[Option<String>]| l.iter().map(|m| m.as_deref().map(arc)).collect::<Vec<_>>();
         for r in &self.recs {
@@ -28,8 +31,8 @@ impl ViewPoser {
         }
         // (a mode's cast: its pawns get their views at the step that finds them (sync_pawns), each in its
         // character's default skin (no player slot names one) and its minions' skins)
-        if let Some(cast) = w.setup.mode.as_ref().map(mvs_sim::setup::MatchMode::cast) {
-            for k in cast {
+        if let Some(cast) = Self::cast(w) {
+            for k in cast.iter() {
                 let Some(cd) = w.data.chars.get(k.as_str()) else { continue };
                 let mut skins = Vec::new();
                 if let Some(dr) = self.draws.get(k.as_str()) {

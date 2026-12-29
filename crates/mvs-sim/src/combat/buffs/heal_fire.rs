@@ -501,6 +501,9 @@ pub(super) fn light_hit_tail(
     base_kb: Real,
     hit_stun: Real,
 ) {
+    if w.sandbox.is_some() {
+        *dmg = crate::sandbox::combat::damage(w, src, f, *dmg);
+    }
     if w.fighter(f).decay.combo_resistance {
         *dmg *= DAMAGE_DECAY_MOD;
     }

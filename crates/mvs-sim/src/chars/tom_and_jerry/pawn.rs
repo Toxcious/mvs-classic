@@ -111,6 +111,10 @@ fn jerry_wall_offset(w: &mut World, f: FighterId, alpha: Real) {
 /// SetJerryAttachedMulticast(JerryAttached) @6465-6484: JerryAttached, then SetSubMeshVisibility(JerryMesh,
 /// JerryAttached, true) (`set_sub_mesh`: its UpdatedSubMesh broadcast reaches [`updated_visibility`]).
 fn set_jerry_attached_multicast(w: &mut World, f: FighterId, attached: bool) {
+    // An edited cooldown or an old lure can finish while Jerry is already back on stage.
+    if w.sandbox.is_some() && attached && tj(w, f).jerry_actor.is_some_and(|a| !actor_dead(w, a)) {
+        return;
+    }
     tj_w(w, f).jerry_attached = attached;
     set_sub_mesh(w, f, name!("JerryMesh"), attached);
 }

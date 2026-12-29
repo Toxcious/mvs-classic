@@ -88,7 +88,7 @@ pub fn bounce_move(
         p.vx = ovx;
         p.vy = ovy;
     }
-    let mut remaining: Real = 1.0 / 60.0;
+    let mut remaining: Real = if w.sandbox.is_some() { crate::sandbox::shots::dt(w) } else { 1.0 / 60.0 };
     let mut impacts = 0;
     let mut it = 0;
     while remaining >= 1e-6 && it < 4 && !pr(w, id).stopped {
@@ -253,6 +253,7 @@ pub fn slide_move(
 /// classes' this file still holds (BounceEvent, OnBounce), then the class's kind (`ProjectileHooks::bounce_impact`)
 /// with the hit's normal and OldVelocity. A handler that destroys the actor ends the move (ended).
 pub fn bounce_impact(w: &mut World, id: ProjectileId, nx: Real, ny: Real, host: bool) {
+    let ricochet = w.sandbox.is_some() && crate::sandbox::shots::bounce(w, pr(w, id));
     let bounce_max = math_or(class_p(w, pr(w, id)), "BounceMaxCount", 0.0);
     let p = pm(w, id);
     let ivx = p.vx;
@@ -270,7 +271,7 @@ pub fn bounce_impact(w: &mut World, id: ProjectileId, nx: Real, ny: Real, host: 
         let (px, py) = (nx * -vn, ny * -vn);
         let tx = px + p.vx;
         let ty = py + p.vy;
-        let mut fr = p.friction;
+        let mut fr = if ricochet { 0.0 } else { p.friction };
         if p.angle_friction || p.sliding {
             let q = -(vn / math::ue::size2d([tx, ty]));
             fr *= if !(q >= p.min_friction) {
@@ -289,7 +290,13 @@ pub fn bounce_impact(w: &mut World, id: ProjectileId, nx: Real, ny: Real, host: 
         } else {
             1.0
         };
-        let b = if p.bounce > 0.0 { p.bounce } else { 0.0 };
+        let b = if ricochet {
+            1.0
+        } else if p.bounce > 0.0 {
+            p.bounce
+        } else {
+            0.0
+        };
         p.vx = keep * tx + b * px;
         p.vy = keep * ty + b * py;
     }
@@ -298,14 +305,15 @@ pub fn bounce_impact(w: &mut World, id: ProjectileId, nx: Real, ny: Real, host: 
     // BounceMaxCount -> K2_DestroyActor; HandleBlockingHit then aborts the frame's loop (the owner is pending kill).
     if p.charge_shot {
         p.bounce_count += 1;
-        if crate::real(p.bounce_count) > bounce_max {
+        if !ricochet && crate::real(p.bounce_count) > bounce_max {
             p.ended = true;
         }
     }
-    if p.die_on_bounce {
+    if !ricochet && p.die_on_bounce {
         p.ended = true;
     }
     if host
+        && !ricochet
         && let Some(f) = crate::actors::projectile::hooks_of(w, id).and_then(|h| h.bounce_impact)
         && f(w, id, nx, ny, ivx, ivy)
     {

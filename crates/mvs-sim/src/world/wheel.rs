@@ -140,7 +140,7 @@ fn wheel(w: &World) -> &Wheel {
     w.setup.wheel.as_ref().expect("a match with a wheel")
 }
 
-fn window_ticks(w: &World) -> i32 {
+pub(crate) fn window_ticks(w: &World) -> i32 {
     ticks(wheel(w).seconds)
 }
 
@@ -189,6 +189,9 @@ pub fn new_state(setup: &MatchSetup, seed: i32) -> Option<WheelState> {
 /// The rule as the app and the HUD read it, or None in a World with no wheel.
 pub fn status(w: &World) -> Option<WheelStatus> {
     let st = w.wheel.as_ref()?;
+    if w.sandbox.as_ref().is_some_and(|s| s.mutators.stopped) {
+        return None;
+    }
     let window = window_ticks(w);
     let ticks_left = if st.from < 0 || st.over { None } else { u32::try_from(st.change_at - w.flow.tick).ok() };
     Some(WheelStatus {
@@ -211,7 +214,10 @@ fn class_of(w: &World, i: usize) -> Option<&str> {
 /// set-up's list, the Silly selector's pick, a world mutator the handler holds), and for Random Items a stage with
 /// an item area and no spawner of the mode's own (FreeForAll with rules: FFAGameMode's runs all match; the Lab's
 /// FreeForAll has none, so it may roll there).
-fn runnable(w: &World, i: usize) -> bool {
+pub(crate) fn runnable(w: &World, i: usize) -> bool {
+    if w.sandbox.is_some() && crate::sandbox::mutators::conflict(w, &wheel(w).pool[i]).is_some() {
+        return false;
+    }
     if w.setup.mutators.iter().any(|m| m == &wheel(w).pool[i]) {
         return false;
     }
@@ -255,6 +261,9 @@ fn runs_items(w: &World, i: usize) -> bool {
 /// (`own_rules::on`).
 pub fn window_has(w: &World, key: &str) -> bool {
     let Some(st) = w.wheel.as_ref() else { return false };
+    if w.sandbox.as_ref().is_some_and(|s| s.mutators.held.contains(&key)) {
+        return true;
+    }
     let Some(pool) = w.setup.wheel.as_ref().map(|x| &x.pool) else { return false };
     [st.current, st.also].into_iter().filter_map(index).any(|i| pool.get(i).is_some_and(|k| k == key))
 }
@@ -280,13 +289,18 @@ fn as_index(i: usize) -> i32 {
     i32::try_from(i).expect("a short pool")
 }
 
+// Lab draws can filter the active pool without renumbering an effect already in play.
+fn draw_pool(w: &World) -> impl Iterator<Item = usize> + '_ {
+    let pool = &wheel(w).pool;
+    (0..pool.len()).filter(move |&i| w.sandbox.as_ref().is_none_or(|s| s.mutators.in_pool(&pool[i])))
+}
+
 /// A new round of the bag: every entry of the pool but the Chaos ones, and of those as many as the set-up's rate
 /// keeps (`mvs_mutators::ChaosRate::of`), picked from the rule's stream (no draw when it keeps all or none).
 fn new_round(w: &mut World) -> Vec<i32> {
-    let n = wheel(w).pool.len();
-    let mut chaos: Vec<i32> = (0..n).filter(|&i| is_chaos(w, i)).map(as_index).collect();
+    let mut chaos: Vec<i32> = draw_pool(w).filter(|&i| is_chaos(w, i)).map(as_index).collect();
     let keep = wheel(w).chaos.of(chaos.len());
-    let mut bag: Vec<i32> = (0..n).filter(|&i| !is_chaos(w, i)).map(as_index).collect();
+    let mut bag: Vec<i32> = draw_pool(w).filter(|&i| !is_chaos(w, i)).map(as_index).collect();
     if keep > 0 && keep < chaos.len() {
         let st = state_mut(w);
         let mut rng = Rng::new(st.rng);
@@ -310,12 +324,12 @@ fn new_round(w: &mut World) -> Vec<i32> {
 /// the refill as long as some other entry may be drawn, then only the one on. -1 when no entry but the one on may be
 /// drawn. A Chaos mutator is never drawn at the rate Off. `other`, the change's first draw when this is its second,
 /// is never given either.
-fn draw(w: &mut World, other: i32) -> i32 {
-    let n = wheel(w).pool.len();
+pub(crate) fn draw(w: &mut World, other: i32) -> i32 {
+    let n = draw_pool(w).count();
     let (current, also) = (state(w).current, state(w).also);
     let held = HELD_BACK.min(n / 3);
     let off = wheel(w).chaos == mvs_mutators::ChaosRate::Off;
-    let runnable: Vec<i32> = (0..n)
+    let runnable: Vec<i32> = draw_pool(w)
         .filter(|&i| runnable(w, i) && !(off && is_chaos(w, i)))
         .map(as_index)
         .filter(|&i| i != current && i != also && i != other)
@@ -387,6 +401,10 @@ pub fn wheel_latent(w: &mut World) {
     wheel_combat::tick(w);
     wheel_risk::tick(w);
     wheel_events::latent(w);
+    // A Lab pin keeps its counters running without rolling another effect.
+    if w.sandbox.as_ref().is_some_and(|s| s.mutators.stopped) {
+        return;
+    }
     let tick = w.flow.tick;
     if state(w).from < 0 {
         if !started(w) {
@@ -413,7 +431,8 @@ pub fn wheel_latent(w: &mut World) {
         state_mut(w).next = next;
         if next >= 0 {
             w.events.push(Event::WheelNext { index: next });
-            if wheel(w).two && late(w) {
+            // The offline Lab has no final minute or match point.
+            if wheel(w).two && (w.sandbox.is_some() || late(w)) {
                 let also = draw(w, next);
                 state_mut(w).also_next = also;
             }
@@ -487,7 +506,7 @@ fn on_indexes(w: &World) -> Vec<usize> {
 }
 
 /// The spawner's list of a pool entry that runs it: Random Items' own, or the share of it an own rule keeps.
-fn items_list(w: &World, i: usize) -> Option<Vec<Name>> {
+pub(crate) fn items_list(w: &World, i: usize) -> Option<Vec<Name>> {
     let all = mutators::random_items_list(w);
     if class_of(w, i) == Some(RANDOM_ITEMS) {
         return Some(all);
@@ -543,18 +562,30 @@ fn end_window(w: &mut World) {
         return;
     }
     for (s, f) in w.players.clone().into_iter().enumerate() {
+        let refund = sudden_death_landed(w, f);
         for &cls in &fighter {
             buffs::remove_buff(w, f, Some(cls), None);
         }
         let saved = std::mem::take(&mut state_mut(w).saved[s]);
         for &cls in &fighter {
-            tail(w, f, cls, &saved);
+            tail(w, f, cls, &saved, refund);
         }
     }
 }
 
-/// The rule's own tail at a window's end for one fighter mutator `cls`, from what the fighter held before.
-fn tail(w: &mut World, f: FighterId, cls: Name, saved: &WheelSaved) {
+/// Sandbox can remove Sudden Death in the menu before even one tick has passed.
+/// Its delayed damage has to land before taking 200 damage back off the fighter.
+pub(crate) fn sudden_death_landed(w: &World, f: FighterId) -> bool {
+    w.sandbox.is_none()
+        || w.fighter(f)
+            .buffs
+            .buffs
+            .iter()
+            .any(|b| b.frames > 0.0 && matches!(&b.ext, buffs::BuffExt::InstantKill(delay) if delay.left == 0))
+}
+
+/// The rule's own tail at a window's end for one fighter mutator, from what the fighter held before.
+pub(crate) fn tail(w: &mut World, f: FighterId, cls: Name, saved: &WheelSaved, refund: bool) {
     match w.names.str(cls) {
         // OverrideGravity at its BeginPlay has no clear of its own: a ring-out's reset clears it
         // (`match_side::reset_for_respawn`). The rule clears it where the fighter had none before.
@@ -564,21 +595,21 @@ fn tail(w: &mut World, f: FighterId, cls: Name, saved: &WheelSaved) {
         AIR_SPECIAL if saved.held => w.fighter_mut(f).air.air_special_max_set = saved.air,
         // Sudden Death's 200 is the window's alone: a fighter alive at its end gets it back off (a hit taken in the
         // window stays)
-        INSTANT_KILL if w.fighter(f).life.dead <= 0.0 => buffs::apply_healing(w, f, SUDDEN_DEATH_DAMAGE),
+        INSTANT_KILL if refund && w.fighter(f).life.dead <= 0.0 => buffs::apply_healing(w, f, SUDDEN_DEATH_DAMAGE),
         _ => {}
     }
 }
 
 /// Shrinking Arena: Final Point Shrink's BPI_ShrinkBlastBox (`blast::start_blast_shrink`, by its class, so the
 /// camera follows) over `SHRINK_SHARE` of the window.
-fn start_shrink(w: &mut World) {
+pub(crate) fn start_shrink(w: &mut World) {
     let time = wheel(w).seconds * SHRINK_SHARE;
     blast::start_blast_shrink(w, time, crate::name!("Mutator_ShrinkBlastBoxLastPoint_C"));
 }
 
 /// Shrinking Arena's end: the blast box whole again at once (the camera's reset path: the shrink's tick back at
 /// -1), where the rule's shrink is the one on.
-fn stop_shrink(w: &mut World) {
+pub(crate) fn stop_shrink(w: &mut World) {
     if w.flow.blast_shrink_by != Some(crate::name!("Mutator_ShrinkBlastBoxLastPoint_C")) {
         return;
     }
@@ -590,7 +621,7 @@ fn stop_shrink(w: &mut World) {
 
 /// A spawner window (Random Items, Bomb Rain, Projectile Party): the item area's StartTimeSpawnerServer with
 /// `list` (`mutators::items_begin`), its first item `ITEM_FIRST` in; no centre item.
-fn start_items(w: &mut World, list: &[Name]) {
+pub(crate) fn start_items(w: &mut World, list: &[Name]) {
     if w.item_area.is_none() || list.is_empty() {
         return;
     }
@@ -604,7 +635,7 @@ fn start_items(w: &mut World, list: &[Name]) {
 }
 
 /// The window's end: the spawner's timer and a spawn whose effect is out are cleared; the items already out stay.
-fn stop_items(w: &mut World) {
+pub(crate) fn stop_items(w: &mut World) {
     if let Some(ar) = w.item_area.as_mut() {
         ar.timer_at = -1;
         ar.pending_at = -1;
@@ -616,6 +647,14 @@ fn stop_items(w: &mut World) {
 /// None otherwise (the build's own rate).
 pub fn item_rate(w: &World) -> Option<Real> {
     w.wheel.as_ref().filter(|s| s.items)?;
+    if let Some(s) = &w.sandbox {
+        if s.mutators.held.contains(&"Mutator_RandomItemSpawns") {
+            return Some(ITEM_EVERY);
+        }
+        if s.mutators.held.iter().any(|k| Rule::of_key(k).is_some_and(|r| r.items().is_some())) {
+            return Some(own_rules::ITEMS_EVERY);
+        }
+    }
     let own = on_indexes(w).into_iter().any(|i| Rule::of_key(&wheel(w).pool[i]).is_some());
     Some(if own { own_rules::ITEMS_EVERY } else { ITEM_EVERY })
 }
@@ -623,14 +662,18 @@ pub fn item_rate(w: &World) -> Option<Real> {
 /// The change to pool entry `index` now (None: back to plain), outside the clock and with no event: the one on ends
 /// and `index` comes on as at a window's change. For a test or a tool; the clock's next change goes on from there.
 pub fn change_to(w: &mut World, index: Option<usize>) {
+    change_to_pair(w, index, None);
+}
+
+pub(crate) fn change_to_pair(w: &mut World, index: Option<usize>, also: Option<usize>) {
     if w.wheel.is_none() {
         return;
     }
     end_window(w);
     let st = state_mut(w);
-    st.current = index.map_or(-1, |i| i32::try_from(i).expect("a short pool"));
+    st.current = index.map_or(-1, as_index);
     st.next = -1;
-    st.also = -1;
+    st.also = also.map_or(-1, as_index);
     st.also_next = -1;
     begin_window(w);
 }

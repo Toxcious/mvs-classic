@@ -132,9 +132,13 @@ pub fn refused_damage_and_launch(
         charge_kb_mult: charge_mult,
         charge_hit_pause_mult: p.charge_hit_pause_mult.unwrap_or(0.0),
         total_charged_time: 0.0,
-        weight: weight(w, w.fighter(vic)),
+        weight: fighter::weight(w, vic),
     };
-    let (k, _) = knock_pair(&hp, w.fighter(vic).stats.damage, t.hit_pause);
+    let (mut k, _) = knock_pair(&hp, w.fighter(vic).stats.damage, t.hit_pause);
+    if w.sandbox.is_some() {
+        let factor = crate::sandbox::combat::launch(w, Some(att), vic, &mut k);
+        k.speed *= factor;
+    }
     let V2 { x: dx, y: dy } = taken_dir(&t, d0);
     let light = ar.kb <= 0.0 && bhs <= 0.0;
     #[cfg(feature = "custom-fighters")]
@@ -498,7 +502,7 @@ pub fn apply_hit_behind_entry(
         charge_kb_mult: charge_mult,
         charge_hit_pause_mult: p.charge_hit_pause_mult.unwrap_or(0.0),
         total_charged_time: charged_time,
-        weight: weight(w, w.fighter(vic)),
+        weight: fighter::weight(w, vic),
     };
     let pre = combo_decay_pre(w, Some(att), vic, &dh, bdmg, true);
     // Comp_Armor CalculateTempHealthDamage: the victim's temp health packs take their share first.
@@ -521,6 +525,7 @@ pub fn apply_hit_behind_entry(
         let t = fh::kb_stun_times(k.dist, hp.hit_stun_mult);
         set_kb_stun(&mut k, t);
     }
+    let factor = if w.sandbox.is_some() { crate::sandbox::combat::launch(w, Some(att), vic, &mut k) } else { 1.0 };
     let fr = combo_decay_frames(&pre, k.hitstun);
     let (nx, ny) = fh::knockback_dir(dx, dy);
     let mut vx = nx * k.speed;
@@ -535,6 +540,9 @@ pub fn apply_hit_behind_entry(
         if crate::world::wheel_risk::moves::struck(w, att, vic, attack_id, None) {
             boost_launch(&mut vx, &mut vy, &mut vac, 2.0);
         }
+    }
+    if factor != 1.0 {
+        boost_launch(&mut vx, &mut vy, &mut vac, factor);
     }
     (vx, vy) = keep_pending_launch(w, vic, vx, vy);
     // Path A (the dealer has a DamageManager): attacker's dealt buff mods, victim's taken mods, then the tier.

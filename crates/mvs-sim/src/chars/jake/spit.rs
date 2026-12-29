@@ -628,6 +628,9 @@ fn spawn_hit_box(w: &mut World, o: FighterId, v: FighterId, initial_speed: Real,
     let data = w.data.clone();
     let cls = w.names.get(SPIT_HITBOX).expect("the class is interned at bind");
     let Some(def) = actor_data(w, &data, ActorRef::Fighter(o), cls) else { return };
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return;
+    }
     let p = &def.p;
     let none = mvs_data::value::Props::new();
     let radius = obj(&def.components, "HItBox").and_then(|c| num(c, "SphereRadius")).unwrap_or(0.0)

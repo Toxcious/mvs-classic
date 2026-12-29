@@ -2,8 +2,8 @@
 //! (mvs_protocol::lobby_rules `OptionKey`), a row each, drawn on UI_QuickMatchSettings' tree (the art, the panel, a
 //! drop menu per row, Done and the close button; its own three menus and the hazards toggle stay collapsed). Two
 //! pages: the room's (modal id `customGameSettings`, the lobby screen's ROOM SETTINGS button, an online lobby's) and
-//! the experimental rules (`customGameExperimental`, the button in Reset To Defaults' place; the Lab's
-//! `labExperimental`): one list in a scroll box, its rows under the headers of their groups (Match, Defense (Parry and the dodge meter),
+//! the experimental rules (`customGameExperimental`, the button in Reset To Defaults' place).
+//! The scroll box groups its rows under headers (Match, Defense for parry and the dodge meter,
 //! Mutators, Chaos Wheel), a row whose group is off collapsed (the wheel's own rows while it is off). The leader's
 //! rows ask the lobby for the change at once (`on_option`); the others' show the values, greyed. The lobby screen
 //! hands the modal its lobby's state and page (`bind`) and calls `refresh` at each change of the options or the
@@ -416,28 +416,6 @@ pub fn experimental_page() -> SettingsPage {
             (wheel, text::CHAOS_WHEEL),
         ],
         art: Some("GameMode_AXHard_BG"),
-    }
-}
-
-/// The Lab's experimental rules: as a custom lobby's, its Match group KO Zoom alone (the Lab has no stocks, KO cam
-/// or play of the match), On there zooming on every predicted ring-out (the Lab has no match end).
-pub fn lab_experimental_page() -> SettingsPage {
-    let mut rows = vec![on_off_row(OptionKey::KoZoom, text::KO_ZOOM)];
-    let defense = rows.len();
-    rows.push(on_off_row(OptionKey::Parry, text::PARRY));
-    rows.extend(dodge_rows());
-    rows.push(mutators_row());
-    let wheel = rows.len();
-    rows.extend(wheel_rows());
-    SettingsPage {
-        rows,
-        headers: vec![
-            (0, text::SECTION_MATCH),
-            (defense, text::SECTION_DEFENSE),
-            (wheel - 1, text::MUTATOR),
-            (wheel, text::CHAOS_WHEEL),
-        ],
-        ..experimental_page()
     }
 }
 
@@ -979,27 +957,6 @@ mod tests {
         assert_eq!(p.art, Some("GameMode_AXHard_BG"));
         let room: Vec<OptionKey> = room_page().rows.iter().map(|r| r.key).collect();
         assert_eq!(room, [OptionKey::Public, OptionKey::InvitedOnly]);
-        let lab = lab_experimental_page();
-        assert_eq!(
-            lab.rows.iter().map(|r| r.key).take(9).collect::<Vec<_>>(),
-            [
-                OptionKey::KoZoom,
-                OptionKey::Parry,
-                OptionKey::Dodge,
-                OptionKey::Dodge,
-                OptionKey::Dodge,
-                OptionKey::Dodge,
-                OptionKey::Dodge,
-                OptionKey::Mutators,
-                OptionKey::Wheel
-            ]
-        );
-        assert!(lab.rows[7].multi);
-        assert_eq!(lab.rows[0].values.len(), 2, "the Lab's KO Zoom is Off / On");
-        assert_eq!(
-            lab.headers,
-            [(0, text::SECTION_MATCH), (1, text::SECTION_DEFENSE), (7, text::MUTATOR), (8, text::CHAOS_WHEEL)]
-        );
     }
 
     #[test]

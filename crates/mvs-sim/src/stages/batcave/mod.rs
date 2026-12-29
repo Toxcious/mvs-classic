@@ -8,6 +8,7 @@ mod vents;
 
 pub use bats::BatcaveBats;
 pub use car::BatcaveCar;
+pub(crate) use vents::vents_training_level_change;
 pub use vents::{BatcaveFog, VentsState};
 
 use crate::Real;

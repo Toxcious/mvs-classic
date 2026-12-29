@@ -302,6 +302,9 @@ fn spawn_zone(w: &mut World, f: FighterId, x: Real, y: Real) {
         warn_text(w, &format!("spawned actor not exported ({ELECTRIC_ZONE})"));
         return;
     };
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return;
+    }
     let none = mvs_data::value::Props::new();
     let radius = d
         .components

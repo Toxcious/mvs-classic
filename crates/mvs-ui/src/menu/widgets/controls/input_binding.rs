@@ -292,7 +292,7 @@ impl InputBinding {
         let excluded = prop(cx, "Exclusion List").as_array().is_some_and(|list| {
             list.iter().any(|k| k.get("KeyName").and_then(Value::as_str).or(k.as_str()) == Some(key))
         });
-        // (the port's own) the Lab Tools key may be F1 to F4, the keys its panel takes
+        // Lab Tools accepts F1 to F4. Its quick actions move aside for a custom binding.
         let lab_key = Self::action_name(cx) == LAB_TOOLS_ACTION && matches!(key, "F1" | "F2" | "F3" | "F4");
         if excluded || (is_reserved(key) && !lab_key) {
             Self::show_error_message(cx, "That input is unbindable");
@@ -531,7 +531,7 @@ impl InputBindingSet {
             for a in actions {
                 self.add_binding(cx, &a, anim);
             }
-            // (the port's own) the Lab Tools panel's key, last (player 0's alone: re_init_binding)
+            // The Lab Tools row belongs to player one (re_init_binding).
             self.add_binding(cx, "LabTools", anim);
         } else {
             for row in self.rows.clone() {

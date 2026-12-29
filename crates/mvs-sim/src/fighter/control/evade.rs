@@ -528,9 +528,10 @@ pub fn enable_invulnerability_raw(w: &mut World, f: FighterId) {
 /// `clearInvuln`: match start: no invulnerability or pending spawn Delays. TrainGameMode's
 /// spawn calls EnableInvulnerability(false, false) on the new pawn (count already 0), which runs the blink update.
 pub fn clear_invuln(w: &mut World, f: FighterId) {
+    let pinned = w.sandbox.is_some() && crate::sandbox::settings(w, f).invulnerable;
     let me = w.fighter_mut(f);
     me.invuln.invuln = 0.0;
-    me.invuln.invuln_count = 0;
+    me.invuln.invuln_count = i32::from(pinned);
     me.invuln.has_spawn_invuln = false;
     me.evade.evade_invuln = 0.0;
     update_evade_blink(w, f, false);
@@ -539,7 +540,8 @@ pub fn clear_invuln(w: &mut World, f: FighterId) {
 /// `updateEvadeValues`: UpdateEvadeValues (also IncrementEvadeCount).
 pub fn update_evade_values(w: &mut World, f: FighterId) {
     // the port's own Dodge Frenzy and dodge rules: no limit spends none, another count another cost
-    let spends = crate::world::own_rules::evade_spends(w, f);
+    let spends = crate::world::own_rules::evade_spends(w, f)
+        && !(w.sandbox.is_some() && crate::sandbox::settings(w, f).infinite_dodge);
     let cost = crate::world::own_rules::dodge_cost(w);
     let e = &mut w.fighter_mut(f).evade;
     let before = e.evade_count;
@@ -569,6 +571,9 @@ pub fn update_evade_values(w: &mut World, f: FighterId) {
 /// `replenishEvade`: ReplenishDodgeMeter (BPI_DecrementEvadeCount, DecrementEvadeCount).
 #[allow(clippy::neg_cmp_op_on_partial_ord, reason = "the negated comparison `!(count > 0)`, which a NaN count passes")]
 pub fn replenish_evade(w: &mut World, f: FighterId, amount: Real) {
+    if w.sandbox.is_some() && crate::sandbox::settings(w, f).empty_dodge {
+        return;
+    }
     let e = &mut w.fighter_mut(f).evade;
     if !(e.evade_count > 0.0) {
         return;

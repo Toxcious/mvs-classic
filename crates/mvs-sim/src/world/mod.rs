@@ -345,6 +345,9 @@ pub struct World {
     pub registry: &'static Registry,
     #[state(skip)]
     pub fixed: Arc<Fixed>,
+    /// An offline Lab fork owns its whole history. Rollback slots and match hashes never include it.
+    #[state(skip)]
+    pub sandbox: Option<Box<crate::sandbox::Sandbox>>,
 
     /// Every fighter: the players, then the pawns in spawn order.
     pub fighters: Arena<Fighter>,
@@ -473,28 +476,9 @@ impl World {
             };
             keys.push((names.intern(key), hooks));
         }
-        let mut samplers = IndexMap::with_capacity(data.chars.len());
-        let mut walking_deceleration = Vec::new();
+        let mut fixed = Fixed { samplers: IndexMap::with_capacity(data.chars.len()), ..Fixed::default() };
         for (k, cd) in &data.chars {
-            let s = BoxSampler::for_fighter(cd, &mut names).map_err(|e| BindError {
-                family: "box index",
-                name: k.clone(),
-                asset: e,
-            })?;
-            let ch = names.intern(k);
-            samplers.insert(ch, s);
-            if let Some(value) = crate::fighter::moves::walking_deceleration_override(cd) {
-                walking_deceleration.push((ch, value));
-            }
-        }
-        let mut skels = IndexMap::new();
-        for (k, cd) in &data.chars {
-            let Some(sk) = &cd.boxes.skel else { continue };
-            let clips: Vec<String> = sk.clips.keys().cloned().collect();
-            let blend: Vec<String> = sk.blend.keys().cloned().collect();
-            let s = mvs_anim::skel_pose::Skel::new(cd.boxes.clone(), sk.clone(), cd.box_data.0.clone(), &clips, &blend)
-                .map_err(|e| BindError { family: "box index skel", name: k.clone(), asset: e })?;
-            skels.insert(names.intern(k), Arc::new(s));
+            bind::boxes(&mut fixed, &mut names, k, cd)?;
         }
         bind::intern_all(&mut names, &data);
         bind::intern_setup(&mut names, setup);
@@ -517,7 +501,7 @@ impl World {
             setup: Arc::new(setup.clone()),
             zoom: ZoomState::default(),
             registry,
-            fixed: Arc::new(Fixed { samplers, skels, walking_deceleration, ..Fixed::default() }),
+            fixed: Arc::new(fixed),
             fighters,
             players,
             pawns: None,
@@ -550,6 +534,7 @@ impl World {
             // (a frame's due timers are a few: the first one due takes no allocation)
             scratch: Scratch { timers_due: Vec::with_capacity(8), ..Scratch::default() },
             warned: std::cell::RefCell::default(),
+            sandbox: None,
             script_failed: Arc::default(),
             checked: std::cell::RefCell::default(),
         };
@@ -596,6 +581,9 @@ impl World {
             crate::package::script::bodies::advance(w);
             crate::package::script::portals::advance(w);
             crate::package::script::advance_marks(w);
+        }
+        if w.sandbox.is_some() {
+            crate::sandbox::before(w);
         }
         stage_logic::tick(w);
         spawning::platforms_of_frame(w);
@@ -683,6 +671,9 @@ impl World {
         w.scratch.step_at = 3;
         spawning::projectiles_pass(w);
         w.scratch.pending_projectile_pauses.clear();
+        if w.sandbox.is_some() {
+            crate::sandbox::build::step(w);
+        }
         spawning::lists_pass(w);
         phases::detect_projectile_hits(w);
         if local {
@@ -730,6 +721,9 @@ impl World {
         crate::fighter::anim::drop_struck_poses(w);
         #[cfg(feature = "custom-fighters")]
         w.scratch.held_fighters.clear();
+        if w.sandbox.is_some() {
+            crate::sandbox::after(w);
+        }
     }
 
     /// The fighter `id`. A stale id is a bug of the caller.
@@ -794,6 +788,10 @@ fn each(w: &mut World, list: List, f: fn(&mut World, FighterId)) {
 
 /// Fighters with a skipped local tick still receive world events.
 fn each_local(w: &mut World, list: List, f: fn(&mut World, FighterId)) {
+    if w.sandbox.is_some() {
+        pass::<true>(w, list, f);
+        return;
+    }
     #[cfg(feature = "custom-fighters")]
     if !w.scratch.held_fighters.is_empty() {
         pass::<true>(w, list, f);
@@ -806,6 +804,9 @@ fn pass<const LOCAL: bool>(w: &mut World, list: List, f: fn(&mut World, FighterI
     let visit = |w: &mut World, id| {
         #[cfg(feature = "custom-fighters")]
         if LOCAL && crate::package::script::clocks::held(w, id) {
+            return;
+        }
+        if LOCAL && w.sandbox.is_some() && crate::sandbox::physics::frozen(w, id) {
             return;
         }
         f(w, id);

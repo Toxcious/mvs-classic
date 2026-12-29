@@ -168,7 +168,13 @@ pub fn rescue_tick(w: &mut World, f: FighterId) {
     if w.fighter(f).life.dead != 0.0 {
         return;
     }
+    if w.sandbox.is_some() && crate::sandbox::physics::frozen(w, f) {
+        return;
+    }
     holds::pull_tick(w, f);
+    if w.sandbox.is_some() && crate::sandbox::physics::skip_rescue(w, f) {
+        return;
+    }
     let by = fighter::rescue_by(w, f);
     if by < 0 || w.fighter(f).moves.pull.is_some() {
         return;
@@ -322,6 +328,9 @@ pub fn check_blast(w: &mut World, f: FighterId) {
     // A dead pawn: HandlePlayerKnockout returns at BPI_IsDead and the box's tick drops its entry; the overlaps
     // begin again at the respawn (respawn).
     if w.fighter(f).life.dead != 0.0 {
+        return;
+    }
+    if w.sandbox.is_some() && crate::sandbox::physics::boundary(w, f) {
         return;
     }
     #[cfg(feature = "custom-fighters")]
@@ -478,6 +487,16 @@ pub(crate) fn exited_arena(w: &mut World, f: FighterId) {
         }
     }
     pawns::put_fighters(w, all);
+    release_target_references(w, f);
+    holds::hold_exited_arena(w, f);
+    buffs::buff_signal(w, f, BuffSignal::ExitedArena, BuffSignalArg::default());
+    fighter::signal_bound(w, f, FighterSignal::ExitedArena, false, 0.0, crate::names::Name::NONE, None);
+    flow::broadcast_pawn(w, f, flow::PawnDelegate::ExitedArena); // a run-time binder's (a tutorial minigame's)
+}
+
+/// Other pawns can still be aiming at this fighter or relying on it for a rescue.
+/// Sandbox also disconnects these bindings when deleting a pawn without a ring-out.
+pub(crate) fn release_target_references(w: &mut World, f: FighterId) {
     // The handlers a pawn's component bound on the fighter at run time (Comp_C023B_TargetTracker's
     // OnTargetExitArena @557), after the ones bound at BeginPlay.
     let all = pawns::all_list(w);
@@ -497,10 +516,6 @@ pub(crate) fn exited_arena(w: &mut World, f: FighterId) {
         }
     }
     pawns::put_fighters(w, all);
-    holds::hold_exited_arena(w, f);
-    buffs::buff_signal(w, f, BuffSignal::ExitedArena, BuffSignalArg::default());
-    fighter::signal_bound(w, f, FighterSignal::ExitedArena, false, 0.0, crate::names::Name::NONE, None);
-    flow::broadcast_pawn(w, f, flow::PawnDelegate::ExitedArena); // a run-time binder's (a tutorial minigame's)
 }
 
 /// The HitstunTimer at the ring-out: the ticks left, one more for a timer still to start and one for a paused

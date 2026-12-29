@@ -1,8 +1,7 @@
 //! What the machine keeps of the player's loadout and the menus' own saves:
 //! the Hydra preferences (the Collection's equipped ring-out, announcer, banner, stat trackers, profile icon, each
 //! character's taunts and selected skin), the perks the pre-match screen remembers per character, and the Local Play
-//! preferences; the Lab Tools' switch and page are held here for one Lab visit, never saved; (the port's own) the
-//! weather picked for each stage.
+//! preferences and the weather picked for each stage.
 //!
 //! Deviation: the build keeps the Hydra preferences on the Hydra server; the port keeps them in the settings file
 //! with the rest.
@@ -120,18 +119,6 @@ impl HydraSettings {
         e.skin = Some(if r.slug.is_empty() { AssetRef::default() } else { r });
         true
     }
-}
-
-/// The Lab Tools panel's switch and page, held with the settings for one visit of
-/// the Lab: a Lab entered from the menus starts them at the defaults (mvs-app lab_host.rs), and they are not saved.
-// Deviation: they and the Display screen's switches (the shapes, Hide HUD, Hide Effects) are not saved;
-// they start at their defaults with each Lab entered from the menus.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LabSettings {
-    /// The Lab menu's Lab Tools switch.
-    pub tools_on: bool,
-    /// The panel's page.
-    pub page: u32,
 }
 
 /// LocalPlaySettingsFromPlayer's fields: one slot of the Local Play screen.
@@ -475,9 +462,6 @@ mod tests {
         s.hydra.banner = r("b1");
         s.hydra.set_character_skin("finn", r("s1"));
         s.perks.insert("finn".into(), vec![Some("p".into()), None]);
-        s.lab.tools_on = true;
-        s.lab.page = 2;
-        assert!(serde_json::to_value(&s).unwrap().get("lab").is_none(), "the Lab Tools' switch is saved");
         s.local_play.ringouts = 3;
         s.local_play.lineup = vec![Some(1), None, Some(0)];
         s.local_play.players[1].perk_slugs[2] = "x".into();
@@ -486,7 +470,6 @@ mod tests {
         let back = Settings::from_value(&v);
         assert_eq!(back.hydra, s.hydra);
         assert_eq!(back.perks, s.perks);
-        assert_eq!(back.lab, LabSettings::default());
         assert_eq!(back.local_play.ringouts, 3);
         assert!(back.local_play.lineup.is_empty());
         assert_eq!(back.local_play.players[1].perk_slugs[2], "x");
@@ -531,7 +514,7 @@ mod tests {
         assert!(!LocalPlaySettings { teams: 3, ..ffa }.many_teams(), "a team count in Free For All is not read");
         // (an older file's Lab Tools keys are not read)
         let old = Settings::from_value(&json!({ "lab": { "tools_on": true, "page": 2, "show": { "hit": true } } }));
-        assert_eq!(old.lab, LabSettings::default());
+        assert!(serde_json::to_value(old).unwrap().get("lab").is_none());
         let bad = Settings::from_value(&json!({ "local_play": { "team_style": 9, "time": "x" }, "perks": { "a": 5 } }));
         assert_eq!(bad.local_play.team_style, 1);
         assert_eq!(bad.local_play.time, 420);

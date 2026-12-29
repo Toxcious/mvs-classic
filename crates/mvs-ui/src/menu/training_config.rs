@@ -18,6 +18,34 @@ pub struct LabPlayerConfig {
     pub perks: Vec<Option<String>>,
 }
 
+/// A guest keeps their device when a different Lab slot is cleared.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LabGuest {
+    Pad(usize),
+    KeyboardMouse,
+}
+
+impl LabGuest {
+    pub fn account_id(self) -> String {
+        match self {
+            Self::Pad(pad) => format!("LabPad{pad}"),
+            Self::KeyboardMouse => "LabKeyboardMouse".into(),
+        }
+    }
+}
+
+impl LabPlayerConfig {
+    pub fn guest_device(&self) -> Option<LabGuest> {
+        if self.bot_difficulty != 0 {
+            return None;
+        }
+        match self.account_id.as_str() {
+            "LabKeyboardMouse" => Some(LabGuest::KeyboardMouse),
+            id => id.strip_prefix("LabPad")?.parse().ok().map(LabGuest::Pad),
+        }
+    }
+}
+
 /// (the port's own) The Lab's Expert entry (the fight menu's choice after Hard): an EBotBehavior value past the
 /// build's last (28, Patrolling), so the build's values keep their entries. Its bot is the Hard entry's with the
 /// Expert layer (`BtBot::match_bot` at the Expert level).
@@ -59,6 +87,13 @@ pub struct LabToggles {
     pub juggle_combo: bool,
 }
 
+/// Why the current Lab cannot open Lab Tools.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SandboxBlock {
+    Queue,
+    Depth3d,
+}
+
 /// The running Lab as its menu sees it; the app's Lab match implements it.
 pub trait LabSession {
     #[cfg(feature = "custom-fighters")]
@@ -69,6 +104,10 @@ pub trait LabSession {
     fn config(&self) -> &LabConfig;
     /// BPI_GetAccountGUID of the local player.
     fn me(&self) -> &str;
+    /// Next device available for another local player, excluding the host.
+    fn guest_device(&self) -> Option<LabGuest> {
+        None
+    }
     fn toggles(&mut self) -> &mut LabToggles;
     /// PS.RequestConfigUpdate(config): the authority takes it and broadcasts it back (`take_config`). Dropped while
     /// the broadcast is being handled (PS.bRespondingToConfigUpdate, TrainingModePlayerState @5113).
@@ -79,10 +118,25 @@ pub trait LabSession {
     fn request_kick_player(&mut self, account_id: &str);
     /// PlayerController.BPI_Pause.
     fn pause(&mut self, on: bool);
-    fn analysis_on(&self) -> bool {
+    fn sandbox_block(&self) -> Option<SandboxBlock> {
+        self.is_matchmaking().then_some(SandboxBlock::Queue)
+    }
+    fn sandbox_on(&self) -> bool;
+    fn set_sandbox(&mut self, on: bool);
+    /// The fork stays active until Resume Training accepts an unchecked switch.
+    fn sandbox_running(&self) -> bool {
         false
     }
-    fn set_analysis(&mut self, _on: bool) {}
+    fn sandbox_loading(&self) -> bool {
+        false
+    }
+    fn sandbox_waiting(&self) -> bool {
+        false
+    }
+    /// Let the active fork offer to save recordings before leaving the entire Lab.
+    fn quit_sandbox(&mut self) -> bool {
+        false
+    }
     /// TrainingGameState.OnTrainingConfigUpdateFromServer: the config broadcast since the last call.
     fn take_config(&mut self) -> Option<LabConfig>;
     /// MatchmakingHandler.bIsMatchmaking: the online queue searches while the Lab runs (Wait in the Lab).
@@ -112,6 +166,18 @@ pub fn lab_players_equal(a: &LabPlayerConfig, b: &LabPlayerConfig) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_local_guest_has_a_device_assignment() {
+        let mut a = LabPlayerConfig { account_id: LabGuest::Pad(0).account_id(), ..empty_lab_player() };
+        let b = LabPlayerConfig { account_id: LabGuest::Pad(2).account_id(), ..empty_lab_player() };
+        assert_eq!(a.guest_device(), Some(LabGuest::Pad(0)));
+        assert_eq!(b.guest_device(), Some(LabGuest::Pad(2)));
+        assert!(!lab_players_equal(&a, &b));
+        a.bot_difficulty = 1;
+        assert_eq!(a.guest_device(), None);
+        assert_eq!(empty_lab_player().guest_device(), None);
+    }
 
     #[test]
     fn perks_compare_over_the_first_list() {

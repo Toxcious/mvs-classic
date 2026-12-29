@@ -81,6 +81,14 @@ montage's hit box, the mesh's new pose) `combat::phases::overlaps` tests them, a
 
 `mvs-sim-derive` holds `#[derive(State)]`.
 
+## Offline Lab experiments
+
+[Lab Tools](../../docs/lab-sandbox.md) runs only on a detached world. `sandbox/types.rs` defines
+the commands and editable settings. `sandbox/validate.rs` rejects invalid values before dispatch.
+`sandbox/mod.rs` resolves target groups and applies individual overrides. The pre-step hooks run before
+the fighter lists are taken. At the end of the tick the crowd retires defeated bots. Use a full `sandbox::fork` for a checkpoint. Rollback's `clone_from` and the online hash skip the
+Sandbox session. Filter the sim and sim-trace tests on `sandbox::` for coverage outside ordinary traces.
+
 ## The roster
 
 A fighter is named by its key everywhere in the program (`mvs_protocol::roster::CHARACTERS`, in roster order). Its

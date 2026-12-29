@@ -2,8 +2,8 @@
 //! shows where the match will go on release. Long seeks show their progress in the speed tag.
 
 use super::custom_text::{playback as words, replay_clock, replay_speed};
-use super::lab_review::PadNames;
-use super::replay_ui::{Button, GOLD, ICE, INK, PAPER, Paint, Prompts, TRACK, unit};
+pub use super::replay_ui::PadNames;
+use super::replay_ui::{Button, GOLD, ICE, INK, PAPER, Paint, TRACK, unit};
 use crate::bundle::{Bundle, Rgba};
 use crate::element::ElementList;
 use crate::text::Fonts;
@@ -136,7 +136,6 @@ fn commands(p: &mut Paint<'_>, s: &BarState) {
             &[(back, words::BACK), (forward, words::FORWARD), (Vertical, words::SPEED)],
             &[(hide, words::HIDE), (leave, words::LEAVE)],
         ],
-        Prompts::Match,
     );
 }
 

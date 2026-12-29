@@ -92,6 +92,23 @@ fn f32s(a: V3) -> [f32; 3] {
     a.map(|x| x as f32)
 }
 
+// Lab objects turn the finished effect, including world-space particles and
+// camera-facing sprites that ignore the emitter's attachment rotation.
+fn turn<T: std::ops::Neg<Output = T>>(n: u8, y: T, z: T) -> [T; 2] {
+    match n % 4 {
+        1 => [-z, y],
+        2 => [-y, -z],
+        3 => [z, -y],
+        _ => [y, z],
+    }
+}
+
+fn turn_point(s: &SysState, p: &mut V3) {
+    let [y, z] = turn(s.lab_turns, p[1] - s.loc[1], p[2] - s.loc[2]);
+    p[1] = s.loc[1] + y;
+    p[2] = s.loc[2] + z;
+}
+
 /// The emitter's uniform buffer values.
 pub fn draw_params(t: &EmitterTemplate, s: &SysState, section: Option<u32>) -> DrawParams {
     let velocity = t.align == Align::Velocity;
@@ -114,6 +131,15 @@ pub fn draw_params(t: &EmitterTemplate, s: &SysState, section: Option<u32>) -> D
         p.lock_right = f32s(s.axis(t.local, l[1]));
     } else if t.rotate_axis != 0 {
         p.lock_right = f32s(s.axis(t.local, t.rotate_axis));
+    }
+    if s.lab_turns != 0 {
+        if p.axis_locked || p.rotate_lock {
+            for axis in [&mut p.lock_up, &mut p.lock_right] {
+                [axis[1], axis[2]] = turn(s.lab_turns, axis[1], axis[2]);
+            }
+        } else {
+            p.rotation_bias += f32::from(s.lab_turns) * std::f32::consts::FRAC_PI_2;
+        }
     }
     p
 }
@@ -224,6 +250,10 @@ pub fn fill_sprites(
                 old[c] += d[c];
             }
         }
+        if s.lab_turns != 0 {
+            turn_point(s, &mut pos);
+            turn_point(s, &mut old);
+        }
         // Size = |Size x Scale3D| per axis, Y = X for PSA_Square, each negated where BaseSize is (the UV flip).
         let mut sx = (p.size[0] * s.scale[0]).abs();
         let mut sy = if t.align == Align::Square { sx } else { (p.size[1] * s.scale[1]).abs() };
@@ -331,6 +361,13 @@ fn push_mesh(t: &EmitterTemplate, s: &SysState, p: &Particle, view: &View, blend
             vel[2] = v[2] / len;
         }
         vel[3] = len;
+    }
+    if s.lab_turns != 0 {
+        turn_point(s, &mut pos);
+        for axis in m.as_chunks_mut::<3>().0 {
+            [axis[1], axis[2]] = turn(s.lab_turns, axis[1], axis[2]);
+        }
+        [vel[1], vel[2]] = turn(s.lab_turns, vel[1], vel[2]);
     }
     let a = p.sub_image.floor();
     let b = a + 1.0;

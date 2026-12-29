@@ -181,6 +181,9 @@ fn deploy(w: &mut World, it: ItemId) {
         warn_text(w, "Item_BouncePad_C: no BouncePad_SpawnedActor_C in the data (no pad)");
         return;
     };
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return;
+    }
     let state = new_pad(w, owner, a, x, y);
     let actor = new_world_actor(
         w,

@@ -749,7 +749,9 @@ fn weapon_input(w: &mut World, f: FighterId, b: AttackBtn) {
     let d = press_dir(w, f);
     if b == AttackBtn::Special && d == Dir::Neutral {
         // @16845: at max rage while Walking the selection is the parent's; else EyeLaser, whatever the mode.
-        if !(giant(w, f).is_max_rage && grounded(w, f)) {
+        if !(giant(w, f).is_max_rage && grounded(w, f))
+            || (w.sandbox.is_some() && crate::sandbox::powers::bolt_gate(w, f))
+        {
             super::actors::eye_laser(w, f);
         }
         return;

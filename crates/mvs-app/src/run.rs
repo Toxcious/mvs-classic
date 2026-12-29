@@ -37,7 +37,6 @@ use crate::audio::{BeginOpts, MatchAudio, TapeWriter, play};
 use crate::input::{DeviceKind, Devices};
 use crate::lab_host::{LabHost, Taken};
 use crate::lab_setup::{LabCarry, LabRoll};
-use crate::lab_tools::LabTools;
 use crate::match_chat::{BoxKey, MatchChat, Overlay as ChatOverlay, Submit};
 use crate::match_lab::LabEffect;
 use crate::pause::{PauseHost, has_pause_menu};
@@ -62,7 +61,7 @@ pub use highlights::*;
 
 mod draw_frame;
 mod lab_frame;
-mod lab_review;
+pub(crate) mod sandbox;
 pub(crate) use own_rules::*;
 
 /// The sim's step, s.
@@ -383,15 +382,20 @@ pub struct MatchLoop {
     packages: crate::packages::Plan,
     #[cfg(feature = "custom-fighters")]
     reload_error: Option<String>,
-    attempts: Option<Box<lab_review::Attempts>>,
+    seed: i32,
+    sandbox: Option<Box<sandbox::Session>>,
+    /// The expanded roster can warm while the player is still in the ordinary Lab menu.
+    sandbox_ahead: Option<Box<sandbox::Pending>>,
     /// (the port's own) The stage select's live backdrop over the Lab's paused menu (made at its first frame).
     lab_backdrop: Option<crate::lab_backdrop::LabBackdrop>,
     /// A spawn the control ended that changes the roster or the map: the match ends with it.
     lab_effect: Option<LabEffect>,
+    /// A regular lineup change requested inside Lab Tools. Freeze the old match until its replacement is ready.
+    lab_tools_roll: Option<LabRoll>,
     /// TrainGameMode Destroy All Players, run at the next tick (its events are the tick's).
     abduct_pending: bool,
-    /// A Lab reset asked between ticks (the hotkey, the Lab Tools' Reset): run after the next tick's step, where the
-    /// spawn's reset runs, so its events (the item labels' exits) reach that tick's present and are not cleared.
+    /// Run a Lab reset requested between ticks just after the next step so its events, such as item label
+    /// exits, reach that tick's presentation.
     lab_reset_pending: Option<Vec<f64>>,
     /// The Lab's next match loading on the loader: ahead of its restart, or asked for and waited on.
     lab_next: Option<LabNext>,
@@ -1320,6 +1324,9 @@ impl MatchLoop {
         let spectating = watches(me, &world);
         let seated = humans.unwrap_or_else(|| if spectating { Vec::new() } else { vec![(me, DeviceKind::KbmPad0, 0)] });
         sh.devices.seat(bindings.clone(), if driven { &[] } else { &seated });
+        if lab.is_some() {
+            sh.devices.reserve_lab_devices([]);
+        }
         let bindings_seen = bindings.revision();
         if let Some(d) = sh.devices.device(me) {
             d.reset();
@@ -1534,9 +1541,12 @@ impl MatchLoop {
             spectating,
             spectator_over: false,
             lab,
-            attempts: None,
+            seed,
+            sandbox: None,
+            sandbox_ahead: None,
             lab_backdrop: None,
             lab_effect: None,
+            lab_tools_roll: None,
             lab_reset_pending: None,
             abduct_pending: false,
             lab_next: None,
@@ -1569,6 +1579,10 @@ impl MatchLoop {
         use mvs_sim::actors::world_actor::WorldActorState;
         let a = f64::from(alpha);
         let human = |f: mvs_sim::fighter::FighterId| {
+            // Possession can give the local device to an extra without a player slot.
+            if world.sandbox.as_ref().is_some_and(|s| s.controlled == Some(f)) {
+                return true;
+            }
             let slot = usize::try_from(world.fighter(f).id).unwrap_or(usize::MAX);
             seated.get(slot).copied().unwrap_or(false)
         };
@@ -1732,15 +1746,12 @@ impl MatchLoop {
         matches!(self.ticks, Ticks::Replay(_) | Ticks::File(_))
     }
 
-    /// How fast an offline match's clock runs: the Lab Tools' and a replay's speed (1 the match's own).
-    fn time_scale(&self, settings: &mvs_settings::Settings) -> f64 {
-        self.lab_tools().map_or(1.0, |t| t.time_scale(settings.lab.tools_on))
-            * self.controls.as_ref().map_or(1.0, crate::replay::controls::Controls::speed)
-    }
-
-    /// The Lab Tools of a Lab match.
-    fn lab_tools(&self) -> Option<&LabTools> {
-        self.lab.as_ref().and_then(|l| l.menu.tools.as_ref())
+    /// Lab Tools and saved replays can adjust the offline match clock.
+    fn time_scale(&self) -> f64 {
+        if let Some(s) = &self.sandbox {
+            return s.speed();
+        }
+        self.controls.as_ref().map_or(1.0, crate::replay::controls::Controls::speed)
     }
 
     /// The match left early (the window closed, a timed run's end).
@@ -1781,6 +1792,10 @@ impl MatchLoop {
         }
         if !held {
             self.present_tick(sh)?;
+        }
+        if let Some(mut s) = self.sandbox.take() {
+            s.after(self, sh);
+            self.sandbox = Some(s);
         }
         sh.perf.section("sim:show", ms(t1, Instant::now()));
         Ok(())
@@ -1825,13 +1840,11 @@ impl MatchLoop {
             Ticks::Local => {
                 sh.devices.read_prefs(&sh.settings.input);
                 sh.devices.poll();
-                // (the Lab Tools' panel has the pads while it is open, and until their buttons are up after a close)
-                if self.lab.as_ref().and_then(|l| l.menu.tools.as_ref()).is_some_and(LabTools::pad_claimed) {
-                    for slot in 0..n {
-                        if let Some(d) = sh.devices.device(slot) {
-                            d.pad = None;
-                        }
-                    }
+                // Only the host operates Lab Tools. Guests keep their own pad on the first frame back.
+                if self.sandbox.as_deref().is_some_and(sandbox::Session::pad_claimed)
+                    && let Some(d) = sh.devices.device(self.me)
+                {
+                    d.pad = None;
                 }
                 // (the port's own 3D feel test's strafe: Q / E, or L3 held with the left stick's up and down)
                 let test_3d = self.world.depth3d.is_some();
@@ -1872,19 +1885,12 @@ impl MatchLoop {
             self.world.events.extend(t.take_carried());
         }
         if std::mem::take(&mut self.abduct_pending) {
-            if let Some(a) = &mut self.attempts {
-                a.cut();
-            }
             mvs_sim::world::flow::abduct_all(&mut self.world);
         }
-        // (the Lab Tools' writes, between ticks)
-        let tools_on = sh.settings.lab.tools_on;
-        if let Some(t) = self.lab.as_ref().and_then(|l| l.menu.tools.as_ref()) {
-            t.apply_pins(&mut self.world, tools_on);
-        }
-        if let Some(a) = &mut self.attempts {
-            let tools = self.lab.as_ref().and_then(|l| l.menu.tools.as_ref()).filter(|_| tools_on);
-            a.before(&self.world, &self.bots, tools);
+        // A fork handles its own pins, tapes and controllers. Its ticks skip stats, replay recording
+        // and the Lab's spawn and map timers.
+        if self.sandbox.is_some() {
+            return Ok(self.sandbox_step(sh).then_some(recorded));
         }
         // (a bot's slot is the controller's; it thinks before the step, on the fighter the slot's input drives)
         crate::replay::play::think(&mut self.world, &mut self.bots, &mut self.inputs, false);
@@ -1910,12 +1916,6 @@ impl MatchLoop {
             if let Some(k) = &mut self.keep {
                 k.after_step(r.ticks(), &self.world, &self.bots);
             }
-        }
-        if let Some(t) = self.lab.as_ref().and_then(|l| l.menu.tools.as_ref()) {
-            t.apply_pins(&mut self.world, tools_on);
-        }
-        if let Some(a) = &mut self.attempts {
-            a.after(&self.world, [self.inputs[0], self.inputs[1]]);
         }
         if let Some(d) = self.lab_reset_pending.take() {
             self.lab_reset(sh, &d);
@@ -1992,9 +1992,7 @@ impl MatchLoop {
         self.cam.step(&self.world);
 
         #[cfg(feature = "custom-fighters")]
-        let pulse = self.packages.active()
-            && !self.attempts.as_ref().is_some_and(|a| a.reviewing())
-            && self.pulses.live(&self.world);
+        let pulse = self.packages.active() && self.pulses.live(&self.world);
         if let Some(m) = &mut self.match_audio {
             #[cfg(feature = "custom-fighters")]
             if pulse {
@@ -2005,7 +2003,6 @@ impl MatchLoop {
         }
         #[cfg(feature = "custom-fighters")]
         if self.packages.active()
-            && !self.attempts.as_ref().is_some_and(|a| a.reviewing())
             && let Some(audio) = &mut sh.audio
         {
             self.samples.live(&self.packages, &self.world, audio, &sh.settings.audio);
@@ -2267,9 +2264,11 @@ impl MatchLoop {
     /// and its results are over.
     pub fn frame(&mut self, sh: &mut Shell, f: &Frame) -> Result<Option<MatchEnd>> {
         // BPI_EnableGameInput (PFGPlayerController 137366): game-only input and bShowMouseCursor false. The OS cursor
-        // is not shown over the window for as long as the match runs; the pause menu, the Lab's
-        // menu, the Move List and the Lab Tools' panel draw the game's own cursor while they are open.
-        sh.window.set_cursor_hidden(true);
+        // is hidden during a match. The pause menu, Lab menu and Move List draw the game's own cursor.
+        // Lab Tools controls cursor visibility through the whole frame.
+        if self.sandbox.is_none() {
+            sh.window.set_cursor_hidden(true);
+        }
         // (a scripted run's keys, buttons and pad reach the match's devices as the window's would: before the chat's
         // box, which takes the keyboard while it is open, and taken every frame, so none is left for the next match)
         Self::script_devices(sh);
@@ -2282,7 +2281,9 @@ impl MatchLoop {
         // the pause menu or Escape's end
         self.chat_frame(sh);
         self.script_win(sh);
-        self.free_cam_frame(sh, f.dt.clamp(0.0, MAX_DT));
+        if self.sandbox.is_none() {
+            self.free_cam_frame(sh, f.dt.clamp(0.0, MAX_DT));
+        }
         // (the port's own) a replay's controls: their keys, the seek under way, the leave
         if self.controls.is_some() && self.replay_frame(sh, f.dt.clamp(0.0, MAX_DT))? {
             return self.over(sh);
@@ -2306,10 +2307,12 @@ impl MatchLoop {
         if self.spectator.is_some() && self.spectator_frame(sh) {
             return self.over(sh);
         }
-        let was_review = self.attempts.as_ref().is_some_and(|a| a.reviewing());
-        if was_review {
-            let dt = if self.fixed() { STEP } else { f.dt.clamp(0., MAX_DT) };
-            self.review_frame(sh, dt)?;
+        let was_sandbox = self.sandbox.is_some();
+        let was_preparing = self.sandbox_ahead.is_some();
+        if was_sandbox {
+            if self.sandbox_frame(sh, if self.fixed() { STEP } else { f.dt.clamp(0., MAX_DT) }) {
+                return self.over(sh);
+            }
         } else if self.lab.is_some() {
             match self.lab_frame(sh)? {
                 LabStep::Stay => {}
@@ -2342,9 +2345,10 @@ impl MatchLoop {
             self.real += dt;
         }
         self.events.clear();
-        let reviewing = self.attempts.as_ref().is_some_and(|a| a.reviewing());
-        let paused = was_review
-            || reviewing
+        let single = self.sandbox.as_deref_mut().is_some_and(sandbox::Session::take_step);
+        let paused = (was_sandbox && self.sandbox.is_none())
+            || self.lab_tools_roll.is_some()
+            || self.sandbox.as_deref().is_some_and(sandbox::Session::paused)
             || self.pause.as_ref().is_some_and(|p| p.pause.paused)
             || self.gauntlet_screen != crate::gauntlet::Screen::None
             || self.lab.as_ref().is_some_and(|l| l.control.paused)
@@ -2357,7 +2361,9 @@ impl MatchLoop {
         {
             self.samples.pause(audio, self.world.flow.tick.unsigned_abs());
         }
-        if self.phase == Phase::Playing && self.started && !paused && matches!(self.ticks, Ticks::Online(_)) {
+        if single && self.phase == Phase::Playing && self.started {
+            self.tick(sh)?;
+        } else if self.phase == Phase::Playing && self.started && !paused && matches!(self.ticks, Ticks::Online(_)) {
             self.online_ticks(sh, dt)?;
         } else if let Some((time, _)) = filmed {
             // (the match stepped to the tick at or past the frame's time; the frame is drawn that far before it)
@@ -2368,13 +2374,17 @@ impl MatchLoop {
             }
             self.film_back = (time - to) * STEP;
         } else if self.phase == Phase::Playing && self.started && !paused {
-            let scale = self.time_scale(&sh.settings);
+            let scale = self.time_scale();
             let one_a_frame = self.fixed() && scale == 1.0;
             if one_a_frame {
                 // (exactly one step a frame)
                 self.acc = STEP;
             } else {
                 self.acc += dt * scale;
+                // Always reach another input poll after a few steps, even at high speed under heavy load.
+                if self.sandbox.is_some() {
+                    self.acc = self.acc.min(4.0 * STEP);
+                }
             }
             while self.acc >= STEP && self.phase == Phase::Playing && self.lab_effect.is_none() {
                 // (dev) `MVS_GAUNTLET_FROM=wave,level,gold`: a Gauntlet run started at a later wave, to look at it
@@ -2386,6 +2396,17 @@ impl MatchLoop {
                 }
                 self.tick(sh)?;
                 self.acc -= STEP;
+                if was_sandbox {
+                    if self.sandbox.as_deref().is_none_or(sandbox::Session::paused) {
+                        self.acc = 0.0;
+                        break;
+                    }
+                    // If one expensive tick already spent the frame's time, let input through now.
+                    if self.acc >= STEP && !self.fixed() && f.cpu_start.elapsed().as_secs_f64() >= STEP {
+                        self.acc %= STEP;
+                        break;
+                    }
+                }
                 // (dev) `MVS_GAUNTLET_DRAFT`: a Gauntlet run's first draft opened at its tick 10, to look at it
                 if self.gauntlet.is_some()
                     && self.world.flow.tick == 10
@@ -2441,10 +2462,10 @@ impl MatchLoop {
             return self.over(sh);
         }
         self.tutorial_frame(sh);
-        if reviewing {
-            self.draw_with_review(sh, dt)?;
-        } else {
-            self.draw(sh, dt)?;
+        self.draw(sh, dt)?;
+        // The restored Lab has just drawn its own assets. Release the extra roster's unused resources.
+        if (was_sandbox || was_preparing) && self.sandbox.is_none() && self.sandbox_ahead.is_none() {
+            let _ = sh.trim_unused();
         }
         // (a Gauntlet screen up holds the clock: its picture is taken while it is drawn, as the tick is not reached)
         let held = self.gauntlet_screen != crate::gauntlet::Screen::None;
@@ -2952,6 +2973,10 @@ impl MatchLoop {
 
     /// The match left: the pads' motors off, a replay's trace written (to `--trace-out` only).
     fn finish(&mut self, sh: &mut Shell) -> Result<()> {
+        // Closing the window or ending a scripted run bypasses the Lab Tools menu.
+        if let Some(s) = self.sandbox.take() {
+            s.exit(self, sh);
+        }
         #[cfg(feature = "custom-fighters")]
         if self.lab.is_some()
             && let Some(ui) = sh.ui.as_mut()
@@ -2959,6 +2984,9 @@ impl MatchLoop {
             ui.list.lab_portraits = Default::default();
         }
         self.rumble.stop_all(&mut sh.devices);
+        if self.lab.is_some() {
+            sh.devices.release_lab_pads();
+        }
         // (the Lab's stage select backdrop ends before the next match sets its stage)
         if let (Some(b), Some(r)) = (&mut self.lab_backdrop, &mut sh.renderer) {
             b.leave(r);

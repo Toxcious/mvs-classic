@@ -127,6 +127,8 @@ pub struct SceneryPlace {
 /// An actor's view (a projectile, a spawned actor, a stage actor that moves).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ActorPose {
+    /// A Lab prop in the Build prefix. Centre and dimensions on the fighting plane, in cm.
+    pub build_bounds: Option<[f32; 4]>,
     pub meshes: Vec<MeshPose>,
     /// The spawned actor it draws (None: a pose of the tape's or a stage's).
     pub actor: Option<mvs_sim::actors::ActorRef>,

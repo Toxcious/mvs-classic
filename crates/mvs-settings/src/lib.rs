@@ -23,8 +23,8 @@ use serde_json::{Map, Value};
 
 pub use input::{InputPlayerSettings, InputSettings, LOCAL_PLAYERS};
 pub use saved::{
-    AssetRef, CharacterPrefs, HydraDefaultsRun, HydraSettings, LOCAL_PLAY_MAX, LOCAL_PLAY_PADS, LabSettings,
-    LocalPlayPlayer, LocalPlaySettings, RememberedPerks, WeatherSettings,
+    AssetRef, CharacterPrefs, HydraDefaultsRun, HydraSettings, LOCAL_PLAY_MAX, LOCAL_PLAY_PADS, LocalPlayPlayer,
+    LocalPlaySettings, RememberedPerks, WeatherSettings,
 };
 
 /// The settings file's name in the data folder.
@@ -51,9 +51,6 @@ pub struct Settings {
     pub hydra: HydraSettings,
     /// The perks the pre-match screen remembers per character.
     pub perks: RememberedPerks,
-    /// The Lab Tools' switch and page: one Lab visit's, never saved (`LabSettings`).
-    #[serde(skip)]
-    pub lab: LabSettings,
     /// The Local Play screen's preferences.
     pub local_play: LocalPlaySettings,
     /// (the port's own) The weather picked for each stage and its switch.
@@ -425,21 +422,7 @@ impl Settings {
         let weather = saved::weather_from(root, &empty);
         // (an online.json matters only to an old one-backend form, which no settings.json of this program holds)
         let online = online::online_setting_of(root.get("online").unwrap_or(&Value::Null), &online::ONLINE_DEFAULTS);
-        Settings {
-            launcher,
-            window,
-            graphics,
-            audio,
-            ui,
-            input,
-            profile,
-            hydra,
-            perks,
-            lab: LabSettings::default(),
-            local_play,
-            weather,
-            online,
-        }
+        Settings { launcher, window, graphics, audio, ui, input, profile, hydra, perks, local_play, weather, online }
     }
 
     /// `<dir>/settings.json`; the defaults when it is missing or does not read.

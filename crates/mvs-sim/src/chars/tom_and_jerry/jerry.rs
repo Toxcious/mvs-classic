@@ -1720,6 +1720,22 @@ pub fn spawn_jerry(
     temp_invincible: bool,
     max_speed: Real,
 ) -> Option<ActorId> {
+    // A canceled slingshot or a rocket arriving after Recall Jerry must not create another companion.
+    if w.sandbox.is_some()
+        && tj_of(w, f).is_some_and(|s| {
+            (temp_invincible && s.jerry_attached)
+                || s.jerry_actor.is_some_and(|a| !crate::actors::world_actor::actor_dead(w, a))
+        })
+    {
+        return None;
+    }
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        // If a rocket ends at capacity, return its passenger to Tom.
+        if temp_invincible && tj_of(w, f).is_some() {
+            set_is_jerry_attached(w, f, true);
+        }
+        return None;
+    }
     let (cls, class) = if temp_invincible {
         (JERRY_TEMP_N, WorldActorClass::JerrySpawnedActorTempInvincibility)
     } else {

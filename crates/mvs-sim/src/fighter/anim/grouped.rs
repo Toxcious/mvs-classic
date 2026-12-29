@@ -263,6 +263,23 @@ pub fn stop_grouped_entry(w: &mut World, f: FighterId, i: usize, blend: Real, pl
     }
 }
 
+/// A Sandbox cancel may start another attack during hitpause. End the old hit windows immediately
+/// and let the normal group pass remove the faded entry and finish its montage callbacks.
+pub(crate) fn cancel_grouped_attack(w: &mut World, f: FighterId, i: usize) {
+    let Some(e) = w.fighter(f).montages.grouped.as_ref().and_then(|g| g.0.get(i)) else { return };
+    let uid = e.m.montage.uid;
+    let (sink, base) = sink_of(e);
+    stop_grouped_entry(w, f, i, 0.0, false);
+    if index_of(w, f, uid).is_some() {
+        running(w, f, uid, |w| {
+            with_player(w, f, uid, sink, base, |h| {
+                h.end_branching();
+                h.end_queued();
+            });
+        });
+    }
+}
+
 /// `instGone`: the entry `e` has left the list.
 fn inst_gone(w: &mut World, f: FighterId, mut e: GroupedEntry) {
     crate::fighter::control::charge_blend_out(w, f, &mut e);
@@ -456,8 +473,10 @@ pub fn advance_grouped(w: &mut World, f: FighterId, held: bool, dilation: Real) 
         let inst = w.fighter(f).montages.grouped.as_ref().expect("grouped").0[i].inst.unwrap_or(0);
         running(w, f, uid, |w| {
             let was = state_ref(w, f, uid).is_some_and(|s| s.terminated);
-            let alive = with_player(w, f, uid, sink, base, |h| h.advance(consts::DT * dilation, skip, dilated))
-                .unwrap_or(false);
+            let dt = consts::DT * dilation;
+            let dt =
+                if w.sandbox.is_some() && inst != 0 { crate::sandbox::combat::attack_dt(w, f, dt, true) } else { dt };
+            let alive = with_player(w, f, uid, sink, base, |h| h.advance(dt, skip, dilated)).unwrap_or(false);
             if state_ref(w, f, uid).is_some_and(|s| s.blending_out()) {
                 super::montage_blending_out(w, f, uid);
                 if let Some(i) = index_of(w, f, uid) {

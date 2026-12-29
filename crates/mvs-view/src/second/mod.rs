@@ -155,6 +155,13 @@ impl Seconds {
         })
     }
 
+    /// Sandbox can change the whole cast in one edit. Keep only the second
+    /// views in use, so a crowd of copies does not allocate every possible pair.
+    pub(crate) fn sandbox(&mut self, p: &mut ViewPoser, store: &mvs_store::Store, w: &World) {
+        self.poly.sandbox(p, store, w);
+        self.copies.sandbox(p, store, w);
+    }
+
     /// One presentation step, after the fighters' views are placed: each buff's view taken, posed or handed back
     /// (`items`: the items part's clips, in a match with items).
     pub(crate) fn place(&mut self, w: &World, clips: &mut HashMap<String, Clips>, items: Option<&mut Clips>) {

@@ -16,7 +16,6 @@ pub mod input;
 pub mod lab_backdrop;
 pub mod lab_host;
 pub mod lab_setup;
-pub mod lab_tools;
 pub mod launcher;
 pub mod load_bench;
 pub mod loading;

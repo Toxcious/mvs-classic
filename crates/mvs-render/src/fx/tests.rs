@@ -107,6 +107,57 @@ fn a_ring_out_spawns_its_entry() {
     assert!(fx.ko_anchors[0].hold <= 1.0 / 60.0, "held one tick at most (ROV_Default)");
 }
 
+#[test]
+fn sandbox_crowd_drops_late_emote_effects() {
+    use mvs_sim::events::NotifyRef;
+    use mvs_sim::names::Name;
+    use mvs_sim::sandbox::{self, Behavior, Spawn, SpawnKind, crowd};
+
+    let Some(store) = store() else { return };
+    let mut w = lab_world(&store);
+    sandbox::enable(&mut w);
+    let mut poser = ViewPoser::new(&store, &w).expect("the views");
+    let mut fx = Fx::new(&store, 1).expect("the player");
+    let mut fighters = Vec::new();
+    let mut actors = Vec::new();
+    let bots = Spawn {
+        kind: SpawnKind::Bot("shaggy".into()),
+        count: sandbox::BATCH_LIMIT,
+        side: sandbox::Side::FreeForAll,
+        behavior: Behavior::Idle,
+        ..Spawn::default()
+    };
+    crowd::spawn(&mut w, &bots).expect("first batch");
+    crowd::spawn(&mut w, &bots).expect("full crowd");
+    let extras = crowd::extras(&w);
+    assert_eq!(extras.len() + w.players.len(), sandbox::MAX_TARGETS);
+    poser.place(&w);
+    poser.present(&w, 1.0, &mut fighters, &mut actors);
+    assert_eq!(fighters.len(), w.players.len() + extras.len());
+    fx.step(&w, &fighters, &actors).expect("crowd effects");
+
+    // The notify was queued before a ring-out removed its pawn at the end of the tick.
+    let f = extras[0];
+    let fighter = w.fighter(f).id;
+    let impact = |fighter| Event::ArmorHit { fighter, x: 0., y: 0. };
+    assert!(super::player_effect(&w, &impact(0)));
+    assert!(!super::player_effect(&w, &impact(fighter)));
+    w.sandbox.as_mut().unwrap().controlled = Some(f);
+    assert!(super::player_effect(&w, &impact(fighter)));
+    assert!(fx.player.transient_limit.is_none());
+    assert!(fx.pawns.contains_key(&fighter));
+    w.events.clear();
+    let n = NotifyRef { montage: Name::NONE, index: 0 };
+    w.events.push(Event::EmoteVfx { fighter, n, on: true, ps: Name::NONE, scale: [1.0; 3] });
+    crowd::remove(&mut w, f).expect("departing bot");
+    assert!(w.by_id(fighter).is_none());
+    poser.place(&w);
+    poser.present(&w, 1.0, &mut fighters, &mut actors);
+    assert_eq!(fighters.len(), w.players.len() + extras.len() - 1);
+    fx.step(&w, &fighters, &actors).expect("last events");
+    assert!(!fx.pawns.contains_key(&fighter));
+}
+
 /// Every stage's Emitter actors spawn on the particle player, with the stage's
 /// surfaces, and live after a tick: none has a module the player has no port for (begin_level would skip it).
 #[test]
@@ -165,8 +216,13 @@ fn a_kept_level_keeps_its_systems_ids() {
     fx.begin_level(&emitters, super::surfaces::level_surfaces(&store, key).expect("the stage data")).expect("spawned");
     let at =
         mvs_vfx::Attachment { loc: [0.0; 3], rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], scale: None };
+    fx.player.transient_limit = Some(1);
     let block = fx.player.spawn_level(&system, &at, false, &[], 0, false).expect("a block's system");
     let one_shot = fx.player.spawn(&system, [0.0; 3], [0.0; 3], [1.0; 3], &[]).expect("a match's system");
+    assert!(fx.player.spawn_attached(&system, &at, 1., &[]).is_none());
+    assert!(fx.player.spawn_before_manager(&system, [0.; 3], [0.; 3], [1.; 3], &[]).is_none());
+    assert!(fx.player.alive(block) && fx.player.alive(one_shot));
+    fx.player.transient_limit = None;
     fx.player.tick(1.0 / 60.0);
     let level = fx.level_live();
     assert_eq!(level, emitters.len());
@@ -176,8 +232,10 @@ fn a_kept_level_keeps_its_systems_ids() {
     assert_eq!(next.level_live(), level);
     assert!(next.player.alive(block), "the block's id stays");
     assert!(!next.player.alive(one_shot), "the match's systems ended");
+    next.player.transient_limit = Some(4);
     let fresh: Vec<_> = (0..4).filter_map(|_| next.player.spawn(&system, [0.0; 3], [0.0; 3], [1.0; 3], &[])).collect();
     assert_eq!(fresh.len(), 4);
+    assert!(next.player.transient_full());
     assert!(!fresh.contains(&block) && !fresh.contains(&one_shot), "a new system aliases no old id");
     next.player.kill(fresh[0]);
     assert!(next.player.alive(block));

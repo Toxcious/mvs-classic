@@ -121,6 +121,101 @@ fn a_clip_sample_through_the_rig_is_mvs_anims() {
 }
 
 #[test]
+fn sandbox_shots_draw_without_the_fighter_who_supplies_the_mesh() {
+    use mvs_sim::actors::ActorRef;
+    use mvs_sim::sandbox::{self, Spawn, SpawnKind, shots};
+
+    let Some(store) = store() else { return };
+    let stage = "trainingroomsmall";
+    let players = ["shaggy", "batman"].map(|key| MatchPlayer { character: Some(key.into()), ..MatchPlayer::default() });
+    let setup = MatchSetup { players: players.into(), flow: false, ..MatchSetup::default() };
+    let data = GameData::load(&store, &["shaggy", "batman"], stage).unwrap();
+    let mut at = World::new(Arc::new(data), 7, &setup).unwrap();
+    sandbox::enable(&mut at);
+    sandbox::prepare::extend(&mut at, GameData::load(&store, &["bugs", "gizmo"], stage).unwrap()).unwrap();
+    let mut poser = ViewPoser::new(&store, &at).unwrap();
+    let mut fighters = Vec::new();
+    let mut actors = Vec::new();
+    for (shot, source, key) in [
+        ("Rocket", "bugs", "BugsBunny_Prop_Rocket_02"),
+        ("Up rocket", "bugs", "BugsBunny_Prop_Rocket_02"),
+        ("Pie", "bugs", "PieProjectile_C.StaticMesh"),
+        ("Arrow", "gizmo", "C023A_Arrow_Projectile_C"),
+    ] {
+        let mut w = sandbox::fork(&at);
+        let owner = w.players[0];
+        let request = Spawn { kind: SpawnKind::Projectile(shot.into()), ..Spawn::default() };
+        shots::spawn(&mut w, owner, &request).unwrap();
+        let id = w.actors.projectiles.nth(0).expect("a spawned shot");
+        let p = w.actors.projectiles.get_mut(id).unwrap();
+        assert_eq!(p.owner, Some(owner), "{shot}");
+        // Both rockets start hidden. Pose past their reveal without a collision.
+        p.age = 10;
+        poser.reset();
+        poser.place(&w);
+        poser.present(&w, 1.0, &mut fighters, &mut actors);
+        let draws = skins::FighterDraws::shared_for(&store, &w.data.chars[source]).unwrap();
+        let (expected, _) = draws.actor(key, None).unwrap();
+        assert!(
+            actors.iter().any(|a| {
+                a.actor == Some(ActorRef::Projectile(id))
+                    && a.meshes.iter().any(|m| m.mesh.as_ref() == expected.as_str() && m.shown.contains(&true))
+            }),
+            "{shot} must draw {expected}"
+        );
+    }
+}
+
+#[test]
+fn sandbox_build_props_draw_without_their_fighters() {
+    use mvs_sim::sandbox::{
+        self, Command,
+        build::{Block, Kind},
+    };
+
+    let Some(store) = store() else { return };
+    let mut w = shaggy_world(&store);
+    sandbox::enable(&mut w);
+    let sources = ["tomandjerry", "harley", "rick", "morty", "steven"];
+    sandbox::prepare::extend(&mut w, GameData::load(&store, &sources, "trainingroomsmall").unwrap()).unwrap();
+    let mut poser = ViewPoser::new(&store, &w).unwrap();
+    let mut fighters = Vec::new();
+    let mut actors = Vec::new();
+    let top = w.stage.blast.top - 250.;
+    for kind in
+        [Kind::Portal, Kind::Ship, Kind::ShieldWall, Kind::ShieldPlatform, Kind::BouncePad, Kind::Jack, Kind::Trap]
+    {
+        let [width, height] = kind.size();
+        let prop = Block { kind, turns: 0, x: -400., y: top, w: width, h: height };
+        let cube = Block { kind: Kind::Block, turns: 0, x: 900., y: top, w: 100., h: 100. };
+        let mut layout = vec![prop];
+        if kind.paired() {
+            layout.push(Block { x: 400., ..prop });
+        }
+        layout.push(cube);
+        sandbox::apply(&mut w, &Command::Build(layout)).unwrap();
+        for hidden in [None, Some(0)] {
+            poser.hide_build_block(hidden);
+            poser.present(&w, 1., &mut fighters, &mut actors);
+            assert!(actors[0].is_build_batch());
+            assert_eq!(actors[0].meshes.len(), 1);
+            assert!(actors[0].meshes[0].shown.is_empty());
+            let mut props = actors[1..].iter().filter(|a| a.actor.is_none() && a.second.is_none());
+            let count = usize::from(kind.paired()) + usize::from(hidden.is_none());
+            for _ in 0..count {
+                let pose = props.next().unwrap_or_else(|| panic!("missing {kind:?}"));
+                assert_eq!(pose.meshes.len(), if kind == Kind::Trap { 2 } else { 1 });
+                for mesh in &pose.meshes {
+                    assert!(mesh.shown.contains(&true), "{kind:?} has no visible section");
+                    assert!(mesh.to_world.iter().all(|v| v.is_finite()));
+                }
+            }
+            assert!(props.next().is_none());
+        }
+    }
+}
+
+#[test]
 fn shaggys_sections_are_his_slots() {
     let Some(store) = store() else { return };
     let w = shaggy_world(&store);

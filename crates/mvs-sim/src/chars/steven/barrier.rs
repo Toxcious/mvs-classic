@@ -259,6 +259,9 @@ fn disc_end(w: &mut World, id: ProjectileId) {
         );
         return;
     }
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return;
+    }
     let mut s = new_shield(w, owner, BARRIER, x, y, facing);
     // Comp_Spawner CompSpawnActor @2774-3659: a barrier waiting in the owner's SpawnPool is reused by InitFromPool
     // (SpawnedActorParent @23673 -> @31-257: the transform, the attack id, CheckBlastBoxTimer restarted), which runs no

@@ -46,7 +46,7 @@ use crate::registry::{CharHooks, Registry, RegistryError};
 use crate::world::World;
 use crate::world::blast::BlastBounds;
 use crate::world::pawns::match_fighters;
-use crate::world::spawning::add_projectile;
+use crate::world::spawning::add_aimed;
 
 const PILOT_BUFF: &str = "Buff_C017_Ally_Pilot_C";
 const FAST_SHOT: &str = "C017_TenticalFastShot_C";
@@ -644,8 +644,7 @@ fn fast_shot(w: &mut World, f: FighterId, p: Vals) {
     let count = w.fighter(f).decay.attack_count;
     let class = ProjectileClass::C017TenticalFastShot;
     let made = make_projectile(w, cls, class, Some(f), count, &np, Some(V2 { x, y }), MakeOpts::default());
-    let id = w.actors.projectiles.insert(made);
-    add_projectile(w, id, None);
+    add_aimed(w, made, None);
 }
 
 /// PilotLargeAttackVisuals' Delay(0.3) ends (@66): the charge emitter destroyed, the main mesh's

@@ -82,22 +82,6 @@ pub(crate) fn invulnerable(f: &Fighter) -> bool {
     f.invuln.invuln_count > 0
 }
 
-/// `weight`: a buff's set weight, else Comp_Actor_Damage's Weight of the pawn's data, of the base's, else KB_WEIGHT.
-pub(crate) fn weight(w: &World, f: &Fighter) -> Real {
-    if let Some(v) = f.body.weight_set {
-        return v;
-    }
-    let cs = &char_data(w, f).fighter.components;
-    let of = |c: Option<&mvs_data::fighter::Component>| {
-        c.and_then(|c| c.p.as_obj()).and_then(|p| p.get("Weight")).and_then(Value::as_f64)
-    };
-    crate::math::narrow(
-        of(cs.pawn.get("Comp_Actor_Damage_GEN_VARIABLE"))
-            .or_else(|| of(cs.base.get("Comp_Actor_Damage_GEN_VARIABLE")))
-            .unwrap_or(f64::from(C::KB_WEIGHT)),
-    )
-}
-
 /// `pendingLaunch`: a launch not yet given its DI.
 fn pending_launch(f: &Fighter) -> Option<(Real, Real)> {
     f.hit.launch.as_ref().filter(|l| !l.di).map(|l| (l.vx, l.vy))
@@ -317,10 +301,11 @@ fn charge_value(h: &HoldCharge, n: i32) -> GetChargeValueOut {
 
 /// `startHoldCharge`: StartHoldCharge(Charge) @447-1500, only for a key of both maps.
 pub fn start_hold_charge(w: &mut World, f: FighterId, n: i32) {
+    let full = w.sandbox.is_some() && crate::sandbox::settings(w, f).full_charge;
     let Some(h) = &mut w.fighter_mut(f).charge.hold_charge else { return };
     let Some(i) = charge_index(h, n) else { return };
     let left = h.defaults[i] - h.pack[i];
-    if left <= 0.0 {
+    if full || left <= 0.0 {
         timer_event(h); // @851-865
         return reached_max(w, f);
     }

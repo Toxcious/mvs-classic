@@ -516,6 +516,9 @@ pub(super) fn launch(
         }
         return None;
     }
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_shot(w) {
+        return None;
+    }
     let owner = w.fighter(f);
     let face = from.map_or(owner.body.facing_dir, |v| v[2]);
     let mut shot = Projectile::new(cls, ProjectileClass::Authored, Some(f), owner.id, owner.decay.attack_count);

@@ -200,17 +200,35 @@ fn spawn_world_mutator(w: &mut World, cls: Name) {
 /// handler as Owner and Instigator).
 // Deviation: the draw is the world's stream, not FMath::RandRange's.
 fn selector_begin(w: &mut World, i: usize) {
+    let chosen = selector_choice(w);
+    let m = &mut w.world_mutators.as_mut().expect("the handler").buffs[i];
+    m.chosen = chosen;
+    m.bound = true;
+    begin_selector_world(w);
+}
+
+fn selector_choice(w: &mut World) -> Name {
     let keys: Vec<String> = pairs(w, SELECTOR, "FighterMutatorMap").iter().map(|e| e.0.to_owned()).collect();
-    let chosen = if keys.is_empty() {
+    if keys.is_empty() {
         Name::NONE
     } else {
         let n = crate::real(u32::try_from(keys.len()).expect("a short map"));
         let j = usize::try_from(math::to_int32(w.random_int(n))).expect("a draw below the bound");
         w.lit(&keys[j])
-    };
-    let m = &mut w.world_mutators.as_mut().expect("the handler").buffs[i];
-    m.chosen = chosen;
-    m.bound = true;
+    }
+}
+
+/// A Lab pin applies this class through its own respawn list, including to extra bots.
+/// A saved setup may restore the exact pick, but only from this selector's actual map.
+pub(crate) fn lab_selector_class(w: &mut World, saved: Option<&str>) -> Option<Name> {
+    let chosen = saved.is_none().then(|| selector_choice(w));
+    let (_, cls) = pairs(w, SELECTOR, "FighterMutatorMap")
+        .into_iter()
+        .find(|&(key, cls)| saved.map_or_else(|| w.names.get(key) == chosen, |name| name == cls))?;
+    w.names.get(cls).filter(|_| !cls.is_empty())
+}
+
+pub(crate) fn begin_selector_world(w: &mut World) {
     let world: Vec<String> =
         pairs(w, SELECTOR, "WorldMutatorMap").iter().filter(|e| !e.1.is_empty()).map(|e| e.1.to_owned()).collect();
     for cls in world {

@@ -1,12 +1,18 @@
-//! The Lab and saved replays share the same scale, type, prompts and playback strip.
+//! Type, prompts and playback strip for saved replays.
 //! Positions are in a 1600 x 900 frame. A wider screen gains room on the sides.
 mod buttons;
-pub(super) use buttons::{Button, Prompts};
+pub(super) use buttons::Button;
 
-use super::lab_review::PadNames;
 use crate::bundle::{Bundle, Rgba};
 use crate::element::{BoxEl, DrawEffects, Element, ElementList, MeshEl, MeshVertex, PaintGeometry, TextEl};
 use crate::text::{FontInfo, Fonts};
+
+/// Whose names a pad's buttons go by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PadNames {
+    Xbox,
+    PlayStation,
+}
 
 pub(super) const INK: Rgba = [0.004, 0.007, 0.021, 1.];
 pub(super) const PAPER: Rgba = [0.905, 1., 0.956, 1.];
@@ -92,28 +98,17 @@ impl<'a> Paint<'a> {
     }
 
     pub fn label(&mut self, x: f64, y: f64, align: f64, size: f64, text: &str, color: Rgba) {
-        self.outlined(x, y, align, size, text, color, 0., false);
+        self.text(x, y, align, size, text, color, false);
     }
 
     pub fn number(&mut self, x: f64, y: f64, align: f64, size: f64, text: &str, color: Rgba) {
-        self.outlined(x, y, align, size, text, color, 0., true);
+        self.text(x, y, align, size, text, color, true);
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn outlined(
-        &mut self,
-        x: f64,
-        y: f64,
-        align: f64,
-        size: f64,
-        text: &str,
-        color: Rgba,
-        outline: f64,
-        clock: bool,
-    ) {
+    fn text(&mut self, x: f64, y: f64, align: f64, size: f64, text: &str, color: Rgba, clock: bool) {
         let s = self.scale;
-        let mut info = self.font(size, clock);
-        info.outline = (outline * s).round();
+        let info = self.font(size, clock);
         let m = self.fonts.measure(&info, text, 1.);
         let geometry = PaintGeometry {
             size: [m.width, m.height],
@@ -121,12 +116,6 @@ impl<'a> Paint<'a> {
         };
         let run = self.fonts.shape(&info, text, 1.);
         let label = TextEl { geometry, run, color, outline_color: INK, material: None };
-        if outline > 0. {
-            let mut shadow = label.clone();
-            shadow.geometry.transform[5] += (2. * s).round();
-            shadow.color = INK;
-            self.push(Element::Text(shadow));
-        }
         self.push(Element::Text(label));
     }
 
@@ -142,20 +131,10 @@ impl<'a> Paint<'a> {
         self.mesh(vec![[a, b, c, c].map(|[x, y]| self.vertex(x, y, color))]);
     }
 
-    pub fn wings(&mut self, x: f64, y: f64, w: f64, h: f64) {
-        let stops = [(0., 0.), (0.12, 0.6), (0.33, 0.86), (0.5, 0.98), (0.67, 0.86), (0.88, 0.6), (1., 0.)];
-        let at = |(u, a), dy| self.vertex(x + (u - 0.5) * w, y + dy, [0.007, 0.01, 0.026, a]);
-        self.mesh(stops.windows(2).map(|p| [at(p[0], 0.), at(p[1], 0.), at(p[0], h), at(p[1], h)]).collect());
-    }
-
     pub fn backdrop(&mut self, height: f64) {
         let top = self.h - height;
         let night = |a| [0.0034, 0.0097, 0.0296, a];
-        let stops = if height >= 250. {
-            [(0., night(0.)), (0.15, night(0.5)), (0.3, night(1.)), (0.56, [0.004, 0.011, 0.032, 1.])]
-        } else {
-            [(0., night(0.)), (0.14, night(0.21)), (0.33, night(0.76)), (0.42, night(1.))]
-        };
+        let stops = [(0., night(0.)), (0.14, night(0.21)), (0.33, night(0.76)), (0.42, night(1.))];
         let mut quads = Vec::with_capacity(2400);
         let edge = |(v, c)| [self.vertex(0., top + v * height, c), self.vertex(self.w, top + v * height, c)];
         let [mut left, mut right] = edge(stops[0]);
@@ -176,31 +155,6 @@ impl<'a> Paint<'a> {
                     );
                     y -= 8.;
                 }
-            }
-        }
-        self.mesh(quads);
-    }
-
-    pub fn diamond(&mut self, x: f64, y: f64, color: Rgba) {
-        self.mesh(
-            [(12., color), (10.5, INK), (7.7, color)]
-                .map(|(r, c)| [[x - r, y], [x, y - r], [x, y + r], [x + r, y]].map(|[u, v]| self.vertex(u, v, c)))
-                .into(),
-        );
-    }
-
-    pub fn dot(&mut self, x: f64, y: f64) {
-        use std::f64::consts::TAU;
-        let mut quads = Vec::with_capacity(32);
-        for (r, color) in [(8., [1., 0.68, 0.72, 1.]), (5., [1., 0.053, 0.087, 1.])] {
-            let point = |i| {
-                let angle = f64::from(i) * TAU / 16.;
-                self.vertex(x + r * angle.cos(), y + r * angle.sin(), color)
-            };
-            let mid = self.vertex(x, y, color);
-            for i in 0..16 {
-                let end = point(i + 1);
-                quads.push([mid, point(i), end, end]);
             }
         }
         self.mesh(quads);
@@ -241,13 +195,6 @@ impl<'a> Paint<'a> {
         let width = (self.number_width(size, text) + 20.).max(80.);
         self.pin(x, y, 30., y - 15., width, color);
         self.number(x, y - 31.5, 0.5, size, text, INK);
-    }
-
-    pub fn frame_marker(&mut self, x: f64, y: f64, label: &str, frame: &str) {
-        let width = self.width(20., label) + 9. + self.number_width(25., frame);
-        self.pin(x, y, 34., y - 17., width + 32., [1.; 4]);
-        self.label(x - width / 2., y - 33.5, 0., 20., label, INK);
-        self.number(x + width / 2., y - 34., 1., 25., frame, INK);
     }
 
     pub fn stripes(&mut self, from: f64, to: f64, y: f64, h: f64) {

@@ -94,7 +94,7 @@ fn lab_stages_keep_the_selected_copy_and_restart_scripted_hazards_with_a_bot() {
     lab.config.selected_map = COPY.into();
     lab.config.players.swap(1, 3);
     lab.config.instant_cooldowns = true;
-    lab.set_analysis(true);
+    lab.set_sandbox(true);
     for hazards in [false, true] {
         let mut control = LabControl::new(String::new(), LabRoll::default());
         control.set_pause(&lab, true, &mut inputs);
@@ -105,7 +105,7 @@ fn lab_stages_keep_the_selected_copy_and_restart_scripted_hazards_with_a_bot() {
         let (config, roll) = control.map_ahead(&lab, &mut inputs).expect("a new stage or hazard setting");
         let setup = lab_setup(&mut inputs, &config, &roll);
         assert_eq!(control.set_pause(&lab, false, &mut inputs), [LabEffect::Paused(false), LabEffect::MapLoad(roll)]);
-        assert!(lab.analysis_on() && setup.players[1].bot);
+        assert!(lab.sandbox_on() && setup.players[1].bot);
         let layout = mvs_stage::layout_of_map(&config.selected_map).unwrap();
         let mut data = mvs_data::GameData::load(&store, &["shaggy"], &layout.base).unwrap();
         mvs_stage::apply(&mut data, &layout, &|_| None).unwrap();
@@ -119,12 +119,12 @@ fn lab_stages_keep_the_selected_copy_and_restart_scripted_hazards_with_a_bot() {
         for _ in 0..330 {
             step(&mut live, None);
         }
-        // Analysis Mode replays recorded inputs on a copy, including its own controller.
-        let mut review = live.clone();
+        // Replaying the same inputs on a fork must keep the stage script in sync.
+        let mut fork = live.clone();
         for _ in 0..30 {
             let recorded = step(&mut live, None);
-            step(&mut review, Some(recorded));
-            assert_eq!(hash_of(&review.world), hash_of(&live.world));
+            step(&mut fork, Some(recorded));
+            assert_eq!(hash_of(&fork.world), hash_of(&live.world));
         }
         let logic = live.world.stage_logic().unwrap();
         assert_eq!(logic.fault, None);
@@ -134,7 +134,7 @@ fn lab_stages_keep_the_selected_copy_and_restart_scripted_hazards_with_a_bot() {
         config_to_world(&mut live.world, &config);
         live.bots[1].as_mut().unwrap().respawned();
         assert_eq!(hash_of(&live.world.stage_logic), initial);
-        assert_eq!(review.world.stage_logic().unwrap().tick, 360);
+        assert_eq!(fork.world.stage_logic().unwrap().tick, 360);
         assert!(live.world.fighter(live.world.players[1]).abilities.instant_cooldowns);
         step(&mut live, None);
         assert_eq!(live.world.stage_logic().unwrap().tick, 1);

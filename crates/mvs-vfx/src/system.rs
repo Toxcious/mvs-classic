@@ -75,6 +75,8 @@ pub struct SysState {
     pub scale: V3,
     /// The emitters' OldLocation: the component location at the previous tick.
     pub old_loc: V3,
+    /// Clockwise quarter turns of a Lab decoration after particle simulation.
+    pub lab_turns: u8,
     /// UParticleSystemComponent OldPosition (+0x4cc): (0, 0, 0) at ActivateSystem (142be17a0), the location after
     /// each tick (FinalizeTickComponent 142be9cd0). Read by SourceMovement alone.
     pub old_pos: V3,
@@ -232,6 +234,8 @@ pub struct SystemInstance {
     pub killed: bool,
     pub persistent: bool,
     pub hidden: bool,
+    /// A placed Lab object uses this system as its model.
+    pub lab_object: bool,
     /// (the port's own Ghosts) Not drawn while its fighter is hidden from this screen, whatever `hidden` says.
     pub ghost: bool,
     /// UParticleSystemComponent::CustomTimeDilation.
@@ -273,6 +277,7 @@ impl SystemInstance {
             rot: rotation_rows(rotator[0] * d, rotator[1] * d, rotator[2] * d),
             scale: [scale; 3],
             old_loc: loc,
+            lab_turns: 0,
             old_pos: ZERO3,
             params,
             active: true,
@@ -300,6 +305,7 @@ impl SystemInstance {
             killed: false,
             persistent,
             hidden: false,
+            lab_object: false,
             ghost: false,
             time_dilation: 1.0,
             waiting: false,

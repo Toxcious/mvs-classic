@@ -226,6 +226,7 @@ pub fn dash_dance(w: &mut World, f: FighterId, skip_anim: bool) {
     let fi = w.fighter_mut(f);
     fi.air.dash_game_time = fi.clock.time; // @174041, after HandleDashAnim
     let push = DASH_IMPULSE * crate::world::own_rules::water_speed(w, f); // (the port's own Flood)
+    let push = if w.sandbox.is_some() { push * crate::sandbox::settings(w, f).speed } else { push };
     net_impulse(w, f, dir * push, 0.0, true, false, 1.0, false, 0.0); // DashDanceLogic
     let fi = w.fighter_mut(f);
     fi.air.dash_tick = crate::real(fi.clock.tick);
@@ -703,7 +704,7 @@ pub fn gravity_scale(w: &World, f: FighterId) -> Real {
     let value = w.fighter(f).moves.gravity_scale;
     #[cfg(feature = "custom-fighters")]
     let value = crate::package::script::gravity(w, f, value);
-    value
+    if w.sandbox.is_some() { value * crate::sandbox::physics::gravity(w, f) } else { value }
 }
 
 /// `capFall`: NewFallVelocity (FMC +0x6a8, 0x1410d4780): the part along the gravity direction capped at

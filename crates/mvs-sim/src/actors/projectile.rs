@@ -2488,7 +2488,8 @@ pub fn step(
     let growing = pm_ref(w, id).plasma;
     #[cfg(feature = "custom-fighters")]
     let growing = growing || (pm_ref(w, id).class == ProjectileClass::ScriptedShot && truthy(cp.get("GrowRadius")));
-    let env_kill = truthy(cp.get("DestroyOnCollideWithEnvironment"));
+    let ricochet = w.sandbox.is_some() && crate::sandbox::shots::bounce(w, pm_ref(w, id));
+    let env_kill = !ricochet && truthy(cp.get("DestroyOnCollideWithEnvironment"));
     {
         let p = pm(w, id);
         if p.age == 0 && !p.charge_shot {
@@ -2520,7 +2521,20 @@ pub fn step(
             grow_radius(p);
         }
     }
-    let dt = 1.0 / 60.0;
+    let dt = if w.sandbox.is_some() {
+        let p = pm(w, id);
+        // Keep the sampled contact sweep finite even after an extreme launch.
+        if ![p.x, p.y, p.vx, p.vy].into_iter().all(Real::is_finite) {
+            crate::sandbox::shots::disarm(p);
+            p.dead = true;
+            return Some(StepEnd::Env);
+        }
+        p.vx = crate::sandbox::shots::speed(p.vx);
+        p.vy = crate::sandbox::shots::speed(p.vy);
+        crate::sandbox::shots::dt(w)
+    } else {
+        1.0 / 60.0
+    };
     // ComputeMoveDelta: v dt + (v' - v) dt / 2 with v' = ComputeVelocity(v, dt). A stopped component
     // (StopSimulating) does not tick. A root that is not Movable: the component's TickComponent returns before
     // ComputeVelocity and the move, so no sweep, no hit, no bounce and no turn; the actor's own tick and timers below
@@ -2597,7 +2611,7 @@ pub fn step(
         let p = pm(w, id);
         p.x += dx;
         p.y += dy;
-    } else if bounces {
+    } else if bounces || ricochet {
         bounce_move(w, id, ground, platforms, ovx, ovy, host);
     } else if let Some(hb) = hit_boxes {
         hit_move(w, id, ground, hb, dx, dy, host);
@@ -2605,6 +2619,9 @@ pub fn step(
         let p = pm(w, id);
         p.x += dx;
         p.y += dy;
+    }
+    if ricochet && !still {
+        crate::sandbox::shots::rebound(w, id);
     }
     // Destroyed inside the move by a hit at a bounce's place (the world's hitbox_overlaps_here): ended already.
     let p = pm(w, id);
@@ -2783,6 +2800,7 @@ pub fn expiry(w: &mut World, id: ProjectileId) -> Option<StepEnd> {
 /// to MaxSpeed.
 pub fn compute_velocity(w: &World, p: &Projectile, vx: Real, vy: Real, dt: Real) -> (Real, Real) {
     let g = -GRAVITY_Z * p.grav_scale;
+    let g = w.sandbox.as_ref().map_or(g, |s| g * s.environment.gravity);
     let mut nvx = vx;
     let mut nvy = vy + g * dt;
     let h = match &p.buff_home {
@@ -2792,6 +2810,10 @@ pub fn compute_velocity(w: &World, p: &Projectile, vx: Real, vy: Real, dt: Real)
     if let Some(h) = h {
         nvx += h.x * dt;
         nvy += h.y * dt;
+    }
+    if w.sandbox.is_some() {
+        nvx = crate::sandbox::shots::speed(nvx);
+        nvy = crate::sandbox::shots::speed(nvy);
     }
     crate::actors::projectile_move::limit_velocity(nvx, nvy, p.max_speed)
 }

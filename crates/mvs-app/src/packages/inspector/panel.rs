@@ -29,18 +29,18 @@ impl Event {
     }
 }
 impl Inspector {
-    pub(crate) fn draw(&self, c: &mut Canvas<'_>, w: &World, reviewing: bool) {
+    pub(crate) fn draw(&self, c: &mut Canvas<'_>, w: &World) {
         if self.page == 0 {
             return;
         }
         let snapshot;
-        let r = if reviewing || w.flow.tick != self.last.tick {
+        let r = if w.flow.tick != self.last.tick {
             snapshot = Frame::read(w, self.player, &self.moves);
             &snapshot
         } else {
             &self.last
         };
-        let events = self.history.iter().rev().take(if reviewing { 0 } else { 64 });
+        let events = self.history.iter().rev().take(64);
         let mut lines = Vec::new();
         let state = if r.dead {
             words::OUT
@@ -51,8 +51,7 @@ impl Inspector {
         } else {
             words::AIR
         };
-        let mode = if reviewing { words::REVIEW } else { state };
-        lines.push((CYAN, format!("P{}  {:<26}  #{:<7} {}", r.player, clip(&r.fighter, 26), r.tick, mode)));
+        lines.push((CYAN, format!("P{}  {:<26}  #{:<7} {}", r.player, clip(&r.fighter, 26), r.tick, state)));
         lines.push((
             WHITE,
             r.movement
@@ -169,11 +168,9 @@ impl Inspector {
                 lines.push((WHITE, row));
             }
         }
-        if !reviewing {
-            lines.push((CYAN, words::HISTORY.into()));
-            for (tick, e) in events.take(5) {
-                lines.push((if r.tick - *tick < 30 { HOT } else { DIM }, format!("#{tick:<7} {}", e.line())));
-            }
+        lines.push((CYAN, words::HISTORY.into()));
+        for (tick, e) in events.take(5) {
+            lines.push((if r.tick - *tick < 30 { HOT } else { DIM }, format!("#{tick:<7} {}", e.line())));
         }
         let scale = (f64::from(c.size[1]) / 1080.).min(f64::from(c.size[0]) / 1680.);
         let at = [16. * scale, 22. * scale];

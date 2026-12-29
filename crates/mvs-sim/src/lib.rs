@@ -36,6 +36,7 @@ pub mod names;
 pub mod package;
 pub mod registry;
 pub mod rng;
+pub mod sandbox;
 pub mod setup;
 pub mod snapshot;
 pub mod stages;

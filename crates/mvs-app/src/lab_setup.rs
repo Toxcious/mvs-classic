@@ -9,10 +9,11 @@ use mvs_sim::world::DEFAULT_CHARACTER;
 use mvs_ui::bundle::{FighterInfo, RosterEntry, SkinInfo};
 use mvs_ui::menu::online::NetPick;
 use mvs_ui::menu::prefs::sim_input_prefs;
-use mvs_ui::menu::training_config::{LabConfig, LabToggles};
+use mvs_ui::menu::training_config::{LabConfig, LabGuest, LabToggles};
 use mvs_view::MatchCamera;
 
 use crate::app::{MatchKind, MatchStart, Shell};
+use crate::input::DeviceKind;
 use crate::match_lab::LabMenu;
 
 /// The match's music flow a restart goes on with (LabCarry.music).
@@ -275,6 +276,23 @@ pub fn lab_slots(c: &LabConfig) -> Vec<usize> {
         .collect()
 }
 
+/// The match skips empty panels. Each guest keeps the binding set of their panel
+/// when a player joins or leaves ahead of them. None keeps the usual solo controls.
+fn lab_humans(c: &LabConfig, slots: &[usize], me: usize) -> Option<Vec<(usize, DeviceKind, usize)>> {
+    let mut seats = vec![(me, DeviceKind::KbmPad0, 0)];
+    for (slot, &panel) in slots.iter().enumerate() {
+        match c.players[panel].guest_device() {
+            Some(LabGuest::Pad(pad)) => seats.push((slot, DeviceKind::Pad(pad), panel)),
+            Some(LabGuest::KeyboardMouse) => {
+                seats[0].1 = DeviceKind::MainPad;
+                seats.push((slot, DeviceKind::Kbm, panel));
+            }
+            None => {}
+        }
+    }
+    (seats.len() > 1).then_some(seats)
+}
+
 /// The Lab's first match when it opens from the menus: the owner is the fighter locked on
 /// the queue's pre-match screen (`mine`, Wait in the Lab: Build Default Player Training Config's
 /// GetLastSelectedCharacter reads the "PreviewCharacter" save state 11 wrote; the port's queue session holds that
@@ -353,7 +371,8 @@ pub fn lab_setup(i: &mut LabInputs<'_>, c: &LabConfig, rolled: &LabRoll) -> Matc
     let bots: Vec<Option<BotLoadout>> =
         players.iter().map(|p| p.bot.then(|| roll_bot_loadout(i.pool, i.random))).collect();
     for (k, p) in players.iter_mut().enumerate() {
-        let local = c.players[slots[k]].account_id == "local";
+        let panel = slots[k];
+        let local = c.players[panel].account_id == "local";
         let character = p.character.clone().unwrap_or_else(|| DEFAULT_CHARACTER.to_owned());
         let ring_out = if local {
             local_ring_out(i.settings)
@@ -362,9 +381,11 @@ pub fn lab_setup(i: &mut LabInputs<'_>, c: &LabConfig, rolled: &LabRoll) -> Matc
         };
         let banner = bots[k].as_ref().map_or_else(String::new, |b| b.banner.clone());
         let taunts = local_taunts(i, &character);
-        // (the local account's: local player 0's input preferences, a bot's the defaults)
+        // Keep the sim's input preferences on the same binding set as the device.
         if local {
             p.input = sim_input_prefs(&i.settings.input, 0);
+        } else if c.players[panel].guest_device().is_some() {
+            p.input = sim_input_prefs(&i.settings.input, panel);
         }
         with_cosmetics(p, taunts, &ring_out, &banner);
     }
@@ -421,6 +442,14 @@ pub fn lab_roster(c: &LabConfig, rolled: &LabRoll) -> String {
         let mut perks: Vec<&str> = p.perks.iter().map(|x| x.as_deref().unwrap_or("")).collect();
         while perks.last() == Some(&"") {
             perks.pop();
+        }
+        // Reassigning a guest's pad needs the same device setup as a new player.
+        match p.guest_device() {
+            Some(LabGuest::Pad(pad)) => {
+                let _ = write!(out, "guest{pad},");
+            }
+            Some(LabGuest::KeyboardMouse) => out.push_str("keyboard,"),
+            None => {}
         }
         let _ = write!(out, "{ch},{},{},{};", p.bot_difficulty != 0, p.team_index, perks.join("|"));
     }
@@ -536,6 +565,7 @@ pub fn start_of(shell: &Shell, config: &LabConfig, rolled: &LabRoll) -> MatchSta
     }
     start.map = map;
     start.me = me;
+    start.humans = lab_humans(config, &slots, me);
     start.usernames = usernames;
     start
 }
@@ -658,6 +688,52 @@ mod tests {
         assert_eq!(c.selected_map, "map_training");
         assert!(setup.allow_hazards && c.allow_hazards);
         assert!(lab_setup(&mut i, &c, &LabRoll::default()).allow_hazards);
+    }
+
+    #[test]
+    fn guest_devices_follow_their_lab_panels_across_empty_slots_and_reassignments() {
+        let mut settings = Settings::default();
+        settings.input.players[3].fastfall_type = 1;
+        let fighters = Fighters::new();
+        let mut rng = || 0.5;
+        let pool = BotPool::default();
+        let mut i =
+            LabInputs { settings: &settings, fighters: &fighters, pool: &pool, random: &mut rng, first: [None, None] };
+        let setup = lab_first_setup(&mut i, false, None);
+        let mut c = first_config(&fighters, &settings, &setup, "Me", true);
+        let roll = LabRoll::default();
+        let seats = |c: &LabConfig| lab_humans(c, &lab_slots(c), 0);
+        assert!(seats(&c).is_none());
+
+        // P4 is the third fighter and uses the first physical pad. P2 is still a bot.
+        c.players[3].account_id = LabGuest::Pad(0).account_id();
+        assert_eq!(seats(&c), Some(vec![(0, DeviceKind::KbmPad0, 0), (2, DeviceKind::Pad(0), 3)]));
+        let setup = lab_setup(&mut i, &c, &roll);
+        assert_eq!(setup.players.iter().map(|p| p.bot).collect::<Vec<_>>(), [false, true, false]);
+        assert_eq!(setup.players[2].input.fastfall, 1);
+        assert_eq!(setup.players[0].input.fastfall, 0);
+
+        let prior = lab_roster(&c, &roll);
+        c.players[3].account_id = LabGuest::KeyboardMouse.account_id();
+        assert_ne!(lab_roster(&c, &roll), prior);
+        assert_eq!(seats(&c), Some(vec![(0, DeviceKind::MainPad, 0), (2, DeviceKind::Kbm, 3)]));
+        c.players[3].account_id = LabGuest::Pad(1).account_id();
+        assert_ne!(lab_roster(&c, &roll), prior);
+        c.players[1].account_id = LabGuest::Pad(2).account_id();
+        c.players[1].bot_difficulty = 0;
+        c.players[2].account_id = LabGuest::Pad(0).account_id();
+        assert_eq!(
+            seats(&c),
+            Some(vec![
+                (0, DeviceKind::KbmPad0, 0),
+                (1, DeviceKind::Pad(2), 1),
+                (2, DeviceKind::Pad(0), 2),
+                (3, DeviceKind::Pad(1), 3),
+            ])
+        );
+        let setup = lab_setup(&mut i, &c, &roll);
+        assert!(setup.players.iter().all(|p| !p.bot));
+        assert_eq!(setup.players[3].input.fastfall, 1);
     }
 
     #[test]

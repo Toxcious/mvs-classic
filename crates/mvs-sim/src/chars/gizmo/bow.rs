@@ -175,6 +175,7 @@ fn arrow_step(w: &mut World, pr: ProjectileId) -> bool {
         crate::actors::projectile::set_gravity_scale(p, 3.0);
     }
     if age == to_int32(latent_frames(0.033))
+        && (w.sandbox.is_none() || arrow_of(w, pr).is_some_and(|a| a.use_charge_gate))
         && let Some(f) = owner
         && w.fighter(f).charge.hold_charge.is_some()
     {

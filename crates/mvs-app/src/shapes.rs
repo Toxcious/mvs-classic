@@ -1,6 +1,5 @@
-//! (the port's own) The sim's shapes as it tests them, drawn over the match above the HUD:
-//! the Lab Tools' Display page (lab_tools.rs). Nothing here runs unless a switch is on; the sim is read (the box
-//! sampler and the hit shapes fill buffers of this file's own or new lists).
+//! The Lab Tools Display page draws the sim's shapes over the match HUD. The box sampler
+//! and hit shapes use their own buffers, only while the matching switch is on.
 //!
 //! The shapes are those of the latest tick. A fighter's are moved by the distance between its drawn place of this
 //! frame (the HUD's point: between the last two ticks) and the tick's, so they sit on the drawn mesh; the pose is the
@@ -100,8 +99,9 @@ impl ShowKey {
 /// What a frame's overlay draws on: the canvas, and where the frame's fighters are drawn.
 pub struct Overlay<'a> {
     pub canvas: Canvas<'a>,
-    /// Each player's HUD point of this frame (None: not shown).
-    pub at: &'a [Option<HudPoint>],
+    /// Original players then spawned bots, in the same order as the Lab Tools target list.
+    /// Keep a slot for each hidden fighter so the next one's number stays correct.
+    pub at: &'a [(FighterId, Option<HudPoint>)],
     /// Where the frame is between the last two ticks.
     pub alpha: f64,
 }
@@ -135,9 +135,15 @@ fn n1(x: f64) -> String {
     format!("{r}")
 }
 
-fn fighter_shapes(o: &mut Overlay<'_>, st: &mut ShapesState, w: &mut World, f: FighterId, i: usize, show: &LabShow) {
+fn fighter_shapes(
+    o: &mut Overlay<'_>,
+    st: &mut ShapesState,
+    w: &mut World,
+    f: FighterId,
+    at: HudPoint,
+    show: &LabShow,
+) {
     use mvs_sim::fighter as fi;
-    let Some(at) = o.at.get(i).copied().flatten() else { return };
     if w.fighter(f).life.dead != 0.0 {
         return;
     }
@@ -511,9 +517,8 @@ fn stage_shapes(o: &mut Overlay<'_>, w: &World) {
 }
 
 /// A fighter's state label over its head, moved up past an earlier one's it would overlap.
-fn state_label(o: &mut Overlay<'_>, st: &mut ShapesState, w: &World, f: FighterId, i: usize) {
+fn state_label(o: &mut Overlay<'_>, st: &mut ShapesState, w: &World, f: FighterId, i: usize, at: HudPoint) {
     use mvs_sim::fighter as fi;
-    let Some(at) = o.at.get(i).copied().flatten() else { return };
     let fm = w.fighter(f);
     if fm.life.dead != 0.0 {
         return;
@@ -533,7 +538,7 @@ fn state_label(o: &mut Overlay<'_>, st: &mut ShapesState, w: &World, f: FighterI
     let lines = [
         format!(
             "P{} {}{} · {} dmg",
-            i + 1,
+            mvs_ui::menu::screens::sandbox::fighter_number(w, f, i) + 1,
             fi::anim::update::state_name(w, f),
             if fi::grounded(w, f) { "" } else { " (air)" },
             n1(f64::from(fm.stats.damage))
@@ -570,15 +575,16 @@ pub fn draw(o: &mut Overlay<'_>, st: &mut ShapesState, w: &mut World, show: &Lab
     if show.actors {
         actor_shapes(o, st, w);
     }
-    for i in 0..w.players.len() {
-        let f = w.players[i];
-        fighter_shapes(o, st, w, f, i, show);
+    let visible = o.at.iter().enumerate().filter_map(|(i, &(f, at))| Some((i, f, at?)));
+    if show.hit || show.hurt || show.capsule {
+        for (_, f, at) in visible.clone() {
+            fighter_shapes(o, st, w, f, at, show);
+        }
     }
-    st.label_at.clear();
     if show.labels {
-        for i in 0..w.players.len() {
-            let f = w.players[i];
-            state_label(o, st, w, f, i);
+        st.label_at.clear();
+        for (i, f, at) in visible {
+            state_label(o, st, w, f, i, at);
         }
     }
 }

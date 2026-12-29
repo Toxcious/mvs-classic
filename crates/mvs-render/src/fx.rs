@@ -5,6 +5,7 @@
 
 pub(crate) mod attach;
 pub(crate) use attach::warn_once;
+mod build;
 pub mod chars;
 mod items;
 #[cfg(feature = "custom-fighters")]
@@ -57,6 +58,28 @@ const STEP: f64 = 1.0 / 60.0;
 const PI: f64 = std::f64::consts::PI;
 /// How many gone mode pawns' colours `Fx::gone_colours` keeps.
 const GONE_KEPT: usize = 32;
+// In Lab Tools a stack of bots can generate a hit effect for every pair in the stack.
+// Leave space for the players' moves and impacts once the crowd spends its share.
+const LAB_EFFECTS: usize = 2048;
+const PLAYER_RESERVE: usize = 256;
+
+fn player_effect(w: &World, e: &Event) -> bool {
+    let player = |f: FighterId| {
+        w.sandbox.as_ref().is_some_and(|s| s.controlled == Some(f))
+            || w.players.iter().zip(&w.setup.players).any(|(&id, p)| id == f && !p.bot)
+    };
+    if event_ids(e).into_iter().flatten().filter_map(|id| w.by_id(id)).any(player) {
+        return true;
+    }
+    match *e {
+        Event::Hit { attacker, .. } => w.by_id(attacker).is_some_and(player),
+        // The impact names only its victim. The damage manager records who landed the hit.
+        Event::HitVfx { victim, .. } => {
+            w.by_id(victim).and_then(|f| w.fighter(f).attackers.most_recent_attacker).is_some_and(player)
+        }
+        _ => false,
+    }
+}
 
 /// The effects' warm list (`Fx::warm`).
 #[derive(Debug, Default)]
@@ -390,6 +413,8 @@ pub struct Fx {
     held: Vec<Event>,
     /// The decals placed by the last frame.
     decals: Vec<FloorDecal>,
+    build_decal_start: usize,
+    build: build::Pieces,
     /// The level's Emitter actors' systems (begin_level).
     level: Vec<SystemId>,
     /// The thrown items' ParticleSystem components.
@@ -488,6 +513,8 @@ impl Fx {
             chars: CharFx::all(),
             held: Vec::new(),
             decals: Vec::new(),
+            build_decal_start: 0,
+            build: build::Pieces::default(),
             level: Vec::new(),
             item_fx: IndexMap::new(),
             trails: IndexMap::new(),
@@ -563,15 +590,23 @@ impl Fx {
         &self.decals
     }
 
+    /// Placed Lab hazards still need their footprint when combat effects are hidden.
+    pub fn build_decals(&self) -> &[FloorDecal] {
+        &self.decals[self.build_decal_start..]
+    }
+
     /// Each drawn frame, after the views are placed and before the draw (the modules' `frame`):
     /// `alpha` the frame between the last two ticks.
     pub fn frame(&mut self, w: &World, alpha: f64) {
         self.decals.clear();
         self.each_char(|c, fx| c.frame(fx, w, alpha));
+        self.build_decal_start = self.decals.len();
+        self.build.frame(&mut self.player, w, &mut self.decals);
     }
 
     /// The match's end: the actors' effects and each module's `end`.
     pub fn end(&mut self, w: &World) {
+        self.build.clear(&mut self.player);
         let ps: Vec<ProjFxState> = self.projectiles.drain(..).map(|(_, p)| p).collect();
         for mut p in ps {
             self.drop_projectile(w, &mut p);
@@ -732,6 +767,10 @@ impl Fx {
         // Each presented tick: the events (the DI visuals' countdown first), the
         // smoke trails, the modules' actors, the heal, the modules' places, the projectiles' components, the PlayVFX
         // systems' hitpause dilation, the particle tick, then the modules' after-tick.
+        let previous = self.player.transient_limit;
+        if world.sandbox.is_some() {
+            self.player.transient_limit = Some(LAB_EFFECTS - PLAYER_RESERVE);
+        }
         self.tick_di_visuals();
         // (ahead of the events: a new projectile's view placed, its class view's components made)
         self.place_class_items(world, true);
@@ -741,7 +780,14 @@ impl Fx {
             {
                 self.player.spawn_package = self.packages.requested(world, e);
             }
-            self.event(world, e);
+            // Still dispatch every event. End notifies and releases must reach existing effects.
+            if world.sandbox.is_some() && self.player.transient_full() && player_effect(world, e) {
+                self.player.transient_limit = Some(LAB_EFFECTS);
+                self.event(world, e);
+                self.player.transient_limit = Some(LAB_EFFECTS - PLAYER_RESERVE);
+            } else {
+                self.event(world, e);
+            }
         }
         #[cfg(feature = "custom-fighters")]
         self.skin_intro_effects(world, fighters);
@@ -756,12 +802,14 @@ impl Fx {
         self.place_projectiles(world);
         self.dilate_notify_fx(world);
         self.follow(world);
+        self.build.lifts(&mut self.player, world);
         self.ghost_visibility(world);
         self.player.tick(STEP);
         self.each_char(|c, fx| c.after_tick(fx, world));
         // (the frame's placeProjectiles, after the tick: the items' thrown components and tunnel trails)
         self.place_items(world);
         self.place_class_items(world, false);
+        self.player.transient_limit = previous;
         Ok(())
     }
 
@@ -791,6 +839,7 @@ impl Fx {
     /// stay, inactive and empty.
     pub fn clear(&mut self) {
         self.player.clear();
+        self.build = build::Pieces::default();
         for p in self.pawns.values_mut() {
             let (smoke, minion, colour, intro) = (p.smoke, p.minion, p.colour, p.intro.take());
             let (body, mesh, skin) = (p.body.take(), std::mem::take(&mut p.mesh), std::mem::take(&mut p.skin));
@@ -843,6 +892,10 @@ impl Fx {
         // Unverified: a pawn bound to no slot takes the second player's colours, the first's without one.
         let colour = if self.colours.get(id as usize).is_some() {
             None
+        } else if w.sandbox.is_some()
+            && let Some(bot) = mvs_view::skins::sandbox_colour(w, fid, self.me, false)
+        {
+            Some(bot)
         } else {
             let slot = usize::try_from(mvs_sim::world::pawns::slot_of(w, fid)).ok();
             slot.and_then(|i| self.colours.get(i)).or(self.colours.get(1)).or(self.colours.first()).copied()
@@ -1479,8 +1532,10 @@ impl Fx {
                 if !on {
                     return self.end_notify(fighter, n);
                 }
+                // A pawn can leave after the notify but before its effects are presented.
+                let Some(fid) = w.by_id(fighter) else { return };
                 // AnimNotify_PlayEmoteVFX -> AddVFX on the mesh: relative location Offset, world scale Scale.
-                let off = notify_of(w, w.by_id(fighter).expect("a pawn"), n).map(|x| xyz(x.p.get("Offset"), 0.0));
+                let off = notify_of(w, fid, n).map(|x| xyz(x.p.get("Offset"), 0.0));
                 let f = Follow::Mesh {
                     id: fighter,
                     rel: off.unwrap_or([0.0; 3]),

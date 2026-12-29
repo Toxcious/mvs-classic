@@ -392,7 +392,7 @@ pub fn actor_data<'a>(w: &World, data: &'a mvs_data::GameData, own: ActorRef, cl
     if let Some(a) = data.stage.actors.as_ref().and_then(|m| m.get(key)) {
         return Some(a);
     }
-    if crate::setup::items_on(&w.setup)
+    if (w.sandbox.is_some() || crate::setup::items_on(&w.setup))
         && let Some(a) = data.items.as_ref().and_then(|i| i.actors.get(key))
     {
         return Some(a);
@@ -405,7 +405,8 @@ pub fn actor_data<'a>(w: &World, data: &'a mvs_data::GameData, own: ActorRef, cl
     }
     // A tutorial graph's own spawn of another character's class with no pawn of it in the World (the Batman
     // tutorial's HarleyJackInTheBox targets): any character's data that holds it.
-    if crate::modes::tutorial::running(w) {
+    // The Sandbox picker also uses the prepared cast without requiring a pawn of that class.
+    if w.sandbox.is_some() || crate::modes::tutorial::running(w) {
         return data.chars.values().find_map(|c| c.fighter.actors.as_ref()?.get(key));
     }
     None
@@ -508,6 +509,9 @@ pub fn buff_def(w: &World, own: ActorRef, cls: Name) -> Option<&Props> {
 
 fn find_buff_def(w: &World, own: ActorRef, cls: Name) -> Option<&Props> {
     let key = w.names.str(cls);
+    if w.sandbox.is_some() && key == crate::sandbox::effects::STUN {
+        return Some(&crate::sandbox::effects::STUN_DEF);
+    }
     let f = own_fighter(w, own);
     // Package-local statuses and grants resolve only from their owner.
     // Shared names use the store table, including an opponent's debuffs.
@@ -523,6 +527,13 @@ fn find_buff_def(w: &World, own: ActorRef, cls: Name) -> Option<&Props> {
         return w.data.buff_defaults.as_ref().and_then(|m| m.get(key)).or_else(|| d.fighter.buffs.as_ref()?.get(key));
     }
     if let Some(d) = data_of(w, f).fighter.buffs.as_ref().and_then(|m| m.get(key)) {
+        return Some(d);
+    }
+    // A full perk loadout across a crowd otherwise scans every pawn
+    // repeatedly for every perk as movement and attack multipliers fold.
+    if w.sandbox.is_some()
+        && let Some(d) = crate::combat::perks::perk_buff_def(w, f, None, key)
+    {
         return Some(d);
     }
     for &o in peers(w) {
@@ -541,13 +552,13 @@ fn find_buff_def(w: &World, own: ActorRef, cls: Name) -> Option<&Props> {
     }
     // (a crowd run gives its enemies mutators: a Waves run's Giants the Giant mutator, `modes::waves`)
     let crowd = crate::modes::crowd::in_setup(&w.setup);
-    if (crate::setup::reads_mutators(&w.setup) || crowd)
+    if (w.sandbox.is_some() || crate::setup::reads_mutators(&w.setup) || crowd)
         && let Some(d) = w.data.mutators.buffs.get(key)
     {
         return Some(d);
     }
     // (a Gauntlet run's cards hand the player items: Pie Tin's pie, `modes::gauntlet`)
-    if crate::setup::items_data_on(&w.setup)
+    if (w.sandbox.is_some() || crate::setup::items_data_on(&w.setup))
         && let Some(d) = w.data.items.as_ref().and_then(|i| i.buffs.get(key))
     {
         return Some(d);
@@ -560,6 +571,17 @@ fn find_buff_def(w: &World, own: ActorRef, cls: Name) -> Option<&Props> {
     }
     // the general table's, else the owner's part, else the first of the peers' parts.
     let d = crate::combat::perks::perk_buff_def(w, f, Some(peers(w)), key);
+    if d.is_none() && w.sandbox.is_some() {
+        // A Sandbox status or borrowed perk can outlive its source or come
+        // from the bound roster without that character ever entering play.
+        return w.data.chars.values().filter(|c| !mvs_data::is_package_key(&c.key)).find_map(|c| {
+            c.fighter
+                .buffs
+                .as_ref()
+                .and_then(|m| m.get(key))
+                .or_else(|| c.perks.as_ref().and_then(|p| p.buffs.get(key)))
+        });
+    }
     if d.is_none() && crowd {
         // (a crowd enemy's actors outlive its despawn: their buffs' classes are in the data of a character no
         // longer among the peers; the run's cast is all in the match's data)

@@ -103,7 +103,7 @@ use crate::registry::{Registry, RegistryError};
 use crate::world::World;
 use crate::world::pawns::is_match_fighter;
 use crate::world::spawn_spot::spawn_place;
-use crate::world::spawning::{add_projectile, comp_spawn_projectile, destroy_projectile, request_props};
+use crate::world::spawning::{add_aimed, comp_spawn_projectile, destroy_projectile, request_props};
 
 /// The ball's class.
 pub const TENNIS_BALL: &str = "Tom_and_Jerry_TennisBall_C";
@@ -896,6 +896,7 @@ fn activate_aim(w: &mut World, id: ActorId) {
         last = Some(pid);
     }
     if count >= 8
+        && (w.sandbox.is_none() || !crate::sandbox::settings(w, f).unlimited_objects)
         && let Some(l) = last
     {
         destroy_projectile(w, l, false); // DestroySpawnedActors(TennisBall_C, last) @5077
@@ -946,8 +947,7 @@ fn activate_aim(w: &mut World, id: ActorId) {
         crate::actors::projectile::MakeOpts::default(),
     );
     made.ext = ball_make(w, f, &req);
-    let b = w.actors.projectiles.insert(made);
-    add_projectile(w, b, Some(ball_begin));
+    add_aimed(w, made, Some(ball_begin));
     if let Some(a) = w.actors.actors.get_mut(id) {
         a.dead = true; // K2_DestroyActor @5062
     }

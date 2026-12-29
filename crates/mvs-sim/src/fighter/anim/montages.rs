@@ -1420,7 +1420,14 @@ pub fn terminate_fading(w: &mut World, own: FighterId, phase: i32, dilation: Rea
         }
     }
     let Some(k) = fi.montages.fading.iter().position(|fd| fd.left <= 0.0) else { return false };
-    let uid = fi.montages.fading[k].m.montage.uid;
+    finish_fade(w, own, k);
+    true
+}
+
+// Also used by a Sandbox cancel. Close only the interrupted instance's hits and looping sounds
+// before the next attack starts, even if a different montage is waiting for its own fade.
+pub(crate) fn finish_fade(w: &mut World, own: FighterId, k: usize) {
+    let uid = w.fighter(own).montages.fading[k].m.montage.uid;
     running(w, own, uid, |w| {
         end_fade(w, own, k);
         let ms = &mut w.fighter_mut(own).montages;
@@ -1429,7 +1436,6 @@ pub fn terminate_fading(w: &mut World, own: FighterId, phase: i32, dilation: Rea
             drop_state(w, own, fd.m);
         }
     });
-    true
 }
 
 /// `passEnd`.
@@ -1538,6 +1544,7 @@ pub fn advance_default(w: &mut World, f: FighterId, stopped: bool, phase: i32, d
                 montage_ended_buffs(w, f, d.name, false);
             } else if grounded(w, f)
                 && !(crate::fighter::moves::pending_launch_vector(w, f).map_or(0.0, |v| v.1) > 0.0)
+                && !(w.sandbox.is_some() && crate::sandbox::settings(w, f).air_on_ground)
                 && crate::fighter::control::plain_active(w, f, crate::name!("AnimNotify_AerialAttack_C"))
                 && super::grouped::active_grouped(w, f).is_none()
             {
@@ -1571,6 +1578,7 @@ pub fn advance_current(w: &mut World, f: FighterId, skip: bool, phase: i32, dila
     w.fighter_mut(f).root.extracting = if extract { Some(uid) } else { None };
     running(w, f, uid, |w| {
         let dt = consts::DT * dilation;
+        let dt = if w.sandbox.is_some() { crate::sandbox::combat::attack_dt(w, f, dt, false) } else { dt };
         let dilated = dilation != 1.0;
         let mut owed: Option<Advanced> = None;
         let alive = if phase == 1 {
@@ -1588,6 +1596,11 @@ pub fn advance_current(w: &mut World, f: FighterId, skip: bool, phase: i32, dila
         if main_uid(w, f) != Some(uid) {
             end_dropped(w, f, uid);
             let ms = &w.fighter(f).montages;
+            // High attack speeds can traverse a looping chain of immediate branches in a single tick.
+            // Leave the new instance at its start and resume on the next tick.
+            if w.sandbox.is_some() && ms.running.len() >= 8 {
+                return;
+            }
             if ms.montage.is_some() && ms.played_in_advance && !ms.montage_abort {
                 advance_current(w, f, false, phase, dilation);
             }
@@ -1668,6 +1681,7 @@ fn advance_tail(w: &mut World, f: FighterId, uid: u32, alive: bool) {
         && main_uid(w, f) == Some(uid)
         && grounded(w, f)
         && !(crate::fighter::moves::pending_launch_vector(w, f).map_or(0.0, |v| v.1) > 0.0)
+        && !(w.sandbox.is_some() && crate::sandbox::settings(w, f).air_on_ground)
         && has_active(w, f, aerial, crate::real(POLY_INST))
         && super::grouped::active_grouped(w, f).is_none()
     {

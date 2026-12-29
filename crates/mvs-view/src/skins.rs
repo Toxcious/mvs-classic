@@ -381,6 +381,21 @@ pub fn fighter_colours(setup: &MatchSetup, me: usize, playing_online: bool, team
         .collect()
 }
 
+/// A spawned bot has no player slot to look up. Ask the Lab for the colours
+/// of another bot on that team, without adding a player to the actual setup.
+pub fn sandbox_colour(
+    w: &mvs_sim::World,
+    f: mvs_sim::fighter::FighterId,
+    me: usize,
+    team_skins: bool,
+) -> Option<FighterColour> {
+    mvs_sim::sandbox::crowd::generation(w, f)?;
+    let team = u8::try_from(w.fighter(f).team.team).ok()?;
+    let mut setup = (*w.setup).clone();
+    setup.players.push(MatchPlayer { bot: true, team: Some(team), ..MatchPlayer::default() });
+    fighter_colours(&setup, me, false, team_skins).pop()
+}
+
 /// The build's opponent palettes (Enemy 1, Team3 2, Team4 3) in turn for the team at `rank` (from 0) among the
 /// teams that are not the player's own: the build's Free For All has three other teams, ranks 0..2.
 // Deviation: a Free For All of more than four teams (the port's big matches) has more opponents than the build has

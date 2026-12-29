@@ -60,7 +60,7 @@ impl Renderer {
     }
 
     /// (the port's own) The opaque items from `first` on stand in front of the decorations' presents (draw::Layer).
-    fn in_front_from(&mut self, first: usize) {
+    pub(crate) fn in_front_from(&mut self, first: usize) {
         for it in &mut self.list.opaque[first..] {
             it.layer = crate::draw::Layer::Fighter;
         }

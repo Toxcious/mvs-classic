@@ -511,6 +511,9 @@ pub fn spawn_gem_boost_blast(w: &mut World, f: FighterId, x: Real, y: Real, faci
         warn_text(w, &format!("spawned actor not exported ({GEM_BOOST_BLAST})"));
         return None;
     };
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return None;
+    }
     let none = Props::new();
     let mut s = GemBoostBlast {
         hit: HitPacket::from_props(&w.names, obj(&d.p, "HitBoxDamage").unwrap_or(&none), None),

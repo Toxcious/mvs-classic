@@ -80,7 +80,7 @@ mvs-ui.workspace = true
 mvs-view.workspace = true
 mvs-vfx.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 mvs-fighter-format = {path="../mvs-fighter-format",optional=true}
 unicode-segmentation.workspace = true
 thiserror.workspace = true

@@ -218,6 +218,37 @@ impl Polymorphs {
         Ok(out)
     }
 
+    /// The active buff names its own mesh and animation set. This also covers
+    /// a source that spawned after the victim or has already left the stage.
+    pub(super) fn sandbox(&mut self, p: &mut ViewPoser, store: &mvs_store::Store, w: &World) {
+        let ids = w.pawns.as_ref().unwrap_or(&w.players);
+        self.views.retain(|v| {
+            ids.contains(&v.victim)
+                && w.fighter(v.victim)
+                    .shapes
+                    .polymorph
+                    .as_ref()
+                    .is_some_and(|shape| shape.from == Some(v.from) && w.names.str(shape.mesh) == v.mesh)
+        });
+        for &f in ids {
+            let Some(shape) = &w.fighter(f).shapes.polymorph else { continue };
+            let Some(from) = shape.from else { continue };
+            if self.views.iter().any(|v| v.victim == f) {
+                continue;
+            }
+            let mesh = w.names.str(shape.mesh);
+            let anim = w.names.str(shape.anim);
+            if from == ITEMS_OWNER {
+                self.views.extend(build_items(p, w, f, w.names.str(shape.cls), mesh, anim));
+            } else {
+                match build(p, store, w, f, from, mesh, anim) {
+                    Ok(view) => self.views.extend(view),
+                    Err(e) => warn_once(format!("Sandbox polymorph: {e}")),
+                }
+            }
+        }
+    }
+
     pub(super) fn views_mut(&mut self) -> impl Iterator<Item = &mut SecondView> {
         self.views.iter_mut().map(|v| &mut v.s)
     }

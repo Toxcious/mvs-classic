@@ -159,8 +159,8 @@ fn detonate(w: &mut World, it: ItemId) -> bool {
         return false;
     }
     state(w, it).detonated = true;
-    if reset_pass(w) {
-        return true; // the Lab reset's end pass
+    if reset_pass(w) || crate::sandbox::shots::clearing(w) {
+        return true; // Clearing the support must not set off a mine attached to it.
     }
     let me = ActorRef::Item(it);
     let (x, y, owner) = {

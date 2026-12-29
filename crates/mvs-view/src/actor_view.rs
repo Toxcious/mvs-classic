@@ -148,18 +148,30 @@ struct PlaceTween {
 impl StaticView {
     /// `staticView`: the actors entry `mesh` of fighter `f`'s character in `variant` (None: no such entry or mesh).
     pub fn new(host: &ActorHost<'_>, w: &World, f: FighterId, mesh: &str, variant: &str) -> Option<StaticView> {
-        let char_key = w.names.str(w.fighter(f).ch).to_owned();
-        let (path, _) = host.draws.get(&char_key)?.actor(mesh, None)?;
-        let info = host.meshes.get(&path)?.clone();
-        Some(StaticView::made(host, info, DrawsOf::Char(char_key), mesh, variant))
+        let owner = w.names.str(w.fighter(f).ch);
+        let view = Self::from_char(host, owner, mesh, variant);
+        if view.is_some() || w.sandbox.is_none() {
+            return view;
+        }
+        // Sandbox can launch Bugs's rocket without a Bugs pawn. Search in the
+        // same roster order as actor_data, keeping the instigator's variant.
+        w.data
+            .chars
+            .keys()
+            .filter(|k| k.as_str() != owner && !mvs_data::is_package_key(k))
+            .find_map(|k| Self::from_char(host, k, mesh, variant))
     }
 
     /// The actors entry `mesh` of character `key`'s draws with its own materials (an actor drawn with a character's
     /// assets that no fighter owns: the tutorial's Meeseeks); None: no such entry, or its mesh is not loaded.
     pub fn of_char(host: &ActorHost<'_>, key: &str, mesh: &str) -> Option<StaticView> {
+        Self::from_char(host, key, mesh, "template")
+    }
+
+    fn from_char(host: &ActorHost<'_>, key: &str, mesh: &str, variant: &str) -> Option<StaticView> {
         let (path, _) = host.draws.get(key)?.actor(mesh, None)?;
         let info = host.meshes.get(&path)?.clone();
-        Some(StaticView::made(host, info, DrawsOf::Char(key.to_owned()), mesh, "template"))
+        Some(StaticView::made(host, info, DrawsOf::Char(key.to_owned()), mesh, variant))
     }
 
     /// `itemView`: the items part's static mesh component `key` ('<class>.<component>')

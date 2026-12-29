@@ -308,6 +308,9 @@ impl Child {
         } else {
             direction(raw, p.facing, narrow(self.degrees), matches!(self.aim, Aim::Stored))
         };
+        if crate::sandbox::shots::clearing(w) {
+            return;
+        }
         if let Some(old) = self.replacement(w, f) {
             if source == ActorRef::Projectile(old) {
                 return;
@@ -320,6 +323,9 @@ impl Child {
         let speed = narrow(self.speed);
         let max = narrow(self.max_speed.unwrap_or(self.speed));
         if kind == "@body" {
+            if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+                return;
+            }
             if p.owner == f {
                 let data = w.data.clone();
                 let Some(actor) = crate::fighter::common::actor_data(w, &data, ActorRef::Fighter(f), cls) else {
@@ -399,6 +405,9 @@ impl Child {
         else {
             return;
         };
+        if w.sandbox.is_some() && !crate::sandbox::shots::reserve_shot(w) {
+            return;
+        }
         crate::fighter::control::actor_spawn_ability(w, f, &settings);
         let vector = |y, z| {
             Value::Obj(Props::from([

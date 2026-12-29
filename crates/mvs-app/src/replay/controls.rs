@@ -8,8 +8,7 @@
 //! on the timeline seeks to its spot, a drag of it on release. The bar shows while it is used and SHOW_FOR seconds
 //! after, and always while the playback holds.
 
-use mvs_ui::hud::lab_review::PadNames;
-use mvs_ui::hud::replay_bar::{BarState, on_track};
+use mvs_ui::hud::replay_bar::{BarState, PadNames, on_track};
 use mvs_ui::menu::input::MenuInput;
 
 /// The speeds, slowest first.

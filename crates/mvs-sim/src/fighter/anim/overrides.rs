@@ -263,6 +263,11 @@ pub fn override_attack(
     }
     let btn = press_button(b);
     let air = crate::fighter::in_air(w, f);
+    let air = if w.sandbox.is_some() && matches!(b, Some(Btn::Attack | Btn::Special)) {
+        crate::sandbox::combat::air_table(w, f, air)
+    } else {
+        air
+    };
     let Some((a, item)) = check_for_override(w, f, btn, dir, air, exclude, can_same, cur) else {
         return Override::None;
     };
@@ -299,6 +304,11 @@ pub fn override_window_branch(
     }
     let btn = press_button(b);
     let air = crate::fighter::in_air(w, f);
+    let air = if w.sandbox.is_some() && matches!(b, Some(Btn::Attack | Btn::Special)) {
+        crate::sandbox::combat::air_table(w, f, air)
+    } else {
+        air
+    };
     let Some((rows, item)) = check_for_branch_override(w, f, btn, dir, air, exclude, can_same, cur) else {
         return Override::None;
     };

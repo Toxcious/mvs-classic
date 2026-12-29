@@ -1560,6 +1560,20 @@ fn detach_helper(w: &mut World, old: crate::fighter::PlatformRef) {
     }
 }
 
+/// Build deletes only static Floor boxes. Compact the runtime list once, preserving
+/// order and custom fighter links. The editor refreshes riders and slots as a batch.
+pub(crate) fn remove_lab_floors(w: &mut World, sorted: &[i32]) {
+    let Some(list) = w.runtime_solids.as_mut() else { return };
+    list.retain(|s| sorted.binary_search(&s.spec).is_err());
+    if list.is_empty() {
+        w.runtime_solids = None;
+    }
+    #[cfg(feature = "custom-fighters")]
+    for &spec in sorted {
+        crate::package::script::links::removed(w, spec, None);
+    }
+}
+
 /// `removeRuntimeSolid`: K2_DestroyActor of the solid's actor: out of the world. A fighter based on it loses the base
 /// with no impart (a pending-kill base). A pass-through platform leaves `Arena2d::stage_platforms`, the ones behind it
 /// moving up one place.
@@ -1569,6 +1583,9 @@ pub fn remove_runtime_solid(w: &mut World, spec: i32) {
     let s = list.remove(k);
     if list.is_empty() {
         w.runtime_solids = None;
+    }
+    if w.sandbox.is_some() {
+        crate::sandbox::build::shifted(w, k);
     }
     #[cfg(feature = "custom-fighters")]
     crate::package::script::links::removed(

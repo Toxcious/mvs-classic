@@ -157,6 +157,7 @@ fn born_pawn(
     clock: Option<FighterId>,
     platforms: Vec<crate::fighter::PlatformRef>,
     reuse: Option<FighterId>,
+    sandbox: Option<(i32, Real)>,
 ) -> FighterId {
     let key = w.names.str(character).to_owned();
     if !w.data.chars.contains_key(&key) {
@@ -165,7 +166,10 @@ fn born_pawn(
     if at == FirstTicks::OwnerTick && w.scratch.step_at >= 2 {
         panic!("{fn_name}: an 'ownerTick' spawn after the fighters' duringPhysicsTick");
     }
-    let in_use = |w: &World, id: i32| w.pawns.as_ref().is_some_and(|ps| ps.iter().any(|&p| w.fighter(p).id == id));
+    let in_use = |w: &World, id: i32| {
+        w.pawns.as_ref().is_some_and(|ps| ps.iter().any(|&p| w.fighter(p).id == id))
+            || w.sandbox.as_ref().is_some_and(|s| s.crowd.reserved(id))
+    };
     let mut seq = w.pawn_seq.unwrap_or(0);
     // (the port's own crowd modes spawn without end while their player keeps the first id all run: their spawns
     // pass over the ids still in use, `modes::crowd`)
@@ -182,7 +186,7 @@ fn born_pawn(
             }));
     #[cfg(not(feature = "custom-fighters"))]
     let reserved = false;
-    if reserved || crate::modes::crowd::on(w) {
+    if reserved || crate::modes::crowd::on(w) || w.sandbox.is_some() {
         let mut tries = 0;
         while in_use(w, MINION_ID_BASE + seq % MINION_IDS) && tries < MINION_IDS {
             seq += 1;
@@ -217,6 +221,14 @@ fn born_pawn(
         }
         None => w.fighters.insert(fighter),
     };
+    // Install team and damage before BeginPlay and the first overlaps.
+    if let Some((team, damage)) = sandbox {
+        let fr = w.fighter_mut(m);
+        fr.stats.starting_damage = damage;
+        fr.team.team = team;
+        fr.team.bot_controlled = true;
+        fr.controls.bot_controlled = true;
+    }
     crate::fighter::set_up(w, m);
     // (`sharePeers`, `peers`, `stagePlatforms`, `comboReset`, `voShared`: the port's fighters read the World's)
     if w.pawns.is_none() {
@@ -242,6 +254,9 @@ fn born_pawn(
         None => world_clock(w, m),
     }
     crate::world::reset::new_pawn(w, m, x, y, facing);
+    if sandbox.is_some() {
+        w.fighter_mut(m).team.joined = w.flow.tick;
+    }
     // A package copy must have its team and independent state before
     // the first overlap. Only players receive a Wasm instance.
     #[cfg(feature = "custom-fighters")]
@@ -299,6 +314,15 @@ pub fn spawn_pawn(w: &mut World, o: PawnSpawn) -> FighterId {
 /// the new pawn takes that slot and its [`FighterId`] (an id still held to the old pawn reads the new one), so a mode
 /// that spawns without end keeps the World's lists bounded (the port's own Waves mode, `modes::waves`).
 pub fn spawn_pawn_into(w: &mut World, o: PawnSpawn, reuse: Option<FighterId>) -> FighterId {
+    spawn_mode_pawn(w, o, reuse, None)
+}
+
+/// A Sandbox bot gets a fresh arena slot. Its handles can survive a ring-out.
+pub(crate) fn spawn_extra(w: &mut World, o: PawnSpawn, team: i32, damage: Real) -> FighterId {
+    spawn_mode_pawn(w, o, None, Some((team, damage)))
+}
+
+fn spawn_mode_pawn(w: &mut World, o: PawnSpawn, reuse: Option<FighterId>, sandbox: Option<(i32, Real)>) -> FighterId {
     let any = w.pawns.as_ref().unwrap_or(&w.players).first().copied();
     let platforms = match any {
         Some(a) => w.fighter(a).platforms.platforms.clone(),
@@ -308,7 +332,7 @@ pub fn spawn_pawn_into(w: &mut World, o: PawnSpawn, reuse: Option<FighterId>) ->
         }
     };
     let facing = if o.facing_left { -1.0 } else { 1.0 };
-    let m = born_pawn(w, "spawnPawn", o.character, o.x, o.y, facing, o.at, any, platforms, reuse);
+    let m = born_pawn(w, "spawnPawn", o.character, o.x, o.y, facing, o.at, any, platforms, reuse, sandbox);
     let fr = w.fighter_mut(m);
     fr.items.item_reach = Some(crate::fighter::match_side::ItemReach::default());
     // No controller: MovementMode stays None (the CMC ctor 1429164d0 leaves it; ACharacter::
@@ -505,9 +529,12 @@ fn mode_pawn(w: &World, f: FighterId) -> bool {
 /// one too (Velma's police car, Pawn_VelmaAIBotPolice, SpawnAIFromClass @5963).
 pub fn spawn_minion(w: &mut World, o: MinionSpawn) -> FighterId {
     let platforms = w.fighter(o.owner).platforms.platforms.clone();
-    let m = born_pawn(w, "spawnMinion", o.character, o.x, o.y, o.facing, o.at, Some(o.owner), platforms, None);
+    let m = born_pawn(w, "spawnMinion", o.character, o.x, o.y, o.facing, o.at, Some(o.owner), platforms, None, None);
     let seq = w.pawn_seq.expect("set by born_pawn") - 1;
     let id = w.fighter(m).id;
+    if let Some(s) = &mut w.sandbox {
+        s.crowd.summoned(id);
+    }
     let seed = crate::math::dbl::to_int32(f64::from(id) * 7919.0 + f64::from(seq) * 104_729.0 + 12345.0);
     let ctl = make_minion_ctl(w, m, o.tree, seed, w.scratch.step_at != 0);
     w.pawn_ctl.ctl.insert(m, ctl);
@@ -633,6 +660,11 @@ pub fn pawn_input(w: &mut World, f: FighterId, closed: bool, inputs: &[InputStat
     if let Some(input) = crate::package::script::bodies::input(w, f) {
         return canon_input(&input);
     }
+    if w.sandbox.is_some()
+        && let Some(input) = crate::sandbox::crowd::read_driver(w, f, inputs)
+    {
+        return input;
+    }
     let Some(ctl) = w.pawn_ctl.ctl.get(&f) else { return NO_INPUT };
     match ctl {
         PawnCtl::Player => inputs.first().copied().unwrap_or(NO_INPUT),
@@ -649,6 +681,9 @@ pub fn pawn_input(w: &mut World, f: FighterId, closed: bool, inputs: &[InputStat
 /// `controllerThink`: a pawn's controller think behind its components (the step's TG_DuringPhysics, `firstTicks`):
 /// a bot's alone.
 pub fn controller_think(w: &mut World, f: FighterId) {
+    if w.sandbox.is_some() && crate::sandbox::crowd::skip_ai(w, f) {
+        return;
+    }
     if matches!(w.pawn_ctl.ctl.get(&f), Some(PawnCtl::Bot(_))) {
         pawn_think(w, f);
     }

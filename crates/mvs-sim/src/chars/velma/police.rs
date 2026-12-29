@@ -169,6 +169,9 @@ pub fn call_police(w: &mut World, f: FighterId) {
     if !velma_of(w, f).is_some_and(|v| v.allow_police_call) {
         return; // @5689
     }
+    if w.sandbox.is_some() && !crate::sandbox::crowd::minion_room(w) {
+        return;
+    }
     // @5699-5908: (X, Y + SelectFloat(-250, 250, FacingLeft), Z + 100); sim x = -Y, so behind her.
     let fc = facing(w, f);
     let x = w.fighter(f).body.x - 250.0 * fc;
@@ -654,6 +657,9 @@ fn spawn_pin(w: &mut World, car: FighterId) -> Option<ActorRef> {
         Some(ActorClass::World(c)) => c,
         _ => return None,
     };
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return None;
+    }
     let mut pin = JenkinsPin::default();
     let sb = spawn_box(w);
     let gone = blast_box_loop(

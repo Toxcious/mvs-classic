@@ -851,8 +851,13 @@ fn geysers(w: &mut World) {
     });
     if let Some(mut bits) = launched {
         let fs = crate::world::pawns::match_fighters(w);
-        for (k, &f) in fs.iter().enumerate().take(32) {
-            let bit = 1u32 << k;
+        for (k, &f) in fs.iter().enumerate() {
+            // The stage mask keeps its original slots. Sandbox bots have no fixed slot.
+            let extra = w.sandbox.is_some() && k >= w.players.len();
+            if !extra && k >= 32 {
+                break;
+            }
+            let bit = if extra { 0 } else { 1u32 << k };
             let fr = w.fighter(f);
             if bits & bit != 0 || fr.life.dead > 0.0 || fr.hit.hitpause > 0.0 || fr.hit.launch.is_some() {
                 continue;
@@ -867,6 +872,9 @@ fn geysers(w: &mut World) {
             let (half, rad) = (crate::fighter::body::cap_half(w, f), crate::fighter::body::cap_radius(w, f));
             let b = &w.fighter(f).body;
             if b.x + rad < l || b.x - rad > r || b.y - half > top || b.y + half < bottom {
+                continue;
+            }
+            if extra && !crate::sandbox::crowd::first_geyser_launch(w, f, eruption) {
                 continue;
             }
             crate::fighter::moves::net_impulse(w, f, 0.0, GEYSER_LAUNCH, false, true, 0.0, false, 0.0);
@@ -1298,4 +1306,61 @@ pub fn own_rules_latent(w: &mut World) {
     rip(w);
     crate::world::winter::tick(w);
     flood(w);
+}
+
+#[test]
+fn geyser_launches_each_sandbox_bot_once_even_when_the_lineup_changes() {
+    use crate::sandbox::{self, Behavior, Formation, Spawn, crowd};
+    use crate::setup::{MatchPlayer, MatchSetup, TeamStyle};
+
+    let path = mvs_store::dev_store_dir();
+    let Ok(store) = mvs_store::Store::open(&path) else {
+        eprintln!("no store at {}: skipped", path.display());
+        return;
+    };
+    let mut data = mvs_data::GameData::load(&store, &["shaggy"], "trainingroomsmall").unwrap();
+    data.stage.sea = Some(mvs_data::stage::StageSea {
+        low: 0.0,
+        high: 0.0,
+        period: 0.0,
+        style: "tropical".into(),
+        across: None,
+        vents: vec![0.0],
+    });
+    let players = vec![MatchPlayer { character: Some("shaggy".into()), ..Default::default() }; 4];
+    let setup = MatchSetup { players, team_style: TeamStyle::TwoVsTwo, allow_hazards: true, ..Default::default() };
+    let mut w = World::new(data.into(), 7, &setup).unwrap();
+    w.stage_run.get_or_insert_default();
+    sea_create(&mut w);
+    sandbox::enable(&mut w);
+    let wave = Spawn {
+        formation: Formation::Stack,
+        position: Some([0.0, 250.0]),
+        behavior: Behavior::Idle,
+        count: sandbox::BATCH_LIMIT,
+        ..Spawn::default()
+    };
+    crowd::spawn(&mut w, &wave).unwrap();
+    crowd::spawn(&mut w, &wave).unwrap();
+    let bots = crowd::extras(&w);
+    assert_eq!(bots.len() + w.players.len(), sandbox::MAX_TARGETS);
+    w.fighter_mut(bots[0]).body.x = 500.0;
+    for tick in GEYSER_FIRST..GEYSER_FIRST + GEYSER_WINDOW {
+        w.flow.tick = tick;
+        if column(&w).is_some() {
+            break;
+        }
+    }
+    geysers(&mut w);
+    for &f in &bots[1..] {
+        assert!(w.fighter_mut(f).moves.net.take().is_some_and(|impulse| impulse.vy > 0.0));
+    }
+    // A survivor moves into the missed slot. Only the newly added last bot should launch.
+    crowd::remove(&mut w, bots[0]).unwrap();
+    crowd::spawn(&mut w, &Spawn { count: 1, ..wave }).unwrap();
+    w.flow.tick += 1;
+    geysers(&mut w);
+    assert!(bots[1..].iter().all(|&f| w.fighter(f).moves.net.is_none()));
+    let last = *crowd::extras(&w).last().unwrap();
+    assert!(w.fighter(last).moves.net.is_some());
 }

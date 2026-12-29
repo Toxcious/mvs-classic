@@ -211,13 +211,26 @@ fn copy_world(dst: &mut Option<World>, src: &World) {
             d.mode = src.mode;
             d.bot_trees.clone_from(&src.bot_trees);
             d.predicted = src.predicted;
-            d.pawn_ctl.clone_from(&src.pawn_ctl);
+            if src.sandbox.is_none() {
+                d.pawn_ctl.clone_from(&src.pawn_ctl);
+            }
+            if src.sandbox.is_some() || d.sandbox.is_some() {
+                d.sandbox.clone_from(&src.sandbox);
+                d.script_failed.clone_from(&src.script_failed);
+                // A bot carried into Sandbox can have scratch sized for only the Lab lineup.
+                d.scratch.buf.resize(src.scratch.buf.len(), 0.0);
+                d.scratch.vbuf.resize(src.scratch.vbuf.len(), 0.0);
+                d.scratch.obuf.resize(src.scratch.obuf.len(), 0.0);
+            }
             d.warned.borrow_mut().clone_from(&src.warned.borrow());
             d.checked.borrow_mut().clone_from(&src.checked.borrow());
         }
         None => *dst = Some(src.clone()),
     }
     if let Some(d) = dst {
+        if d.sandbox.is_some() {
+            crate::sandbox::crowd::plan_inputs(d, src);
+        }
         d.events.clear();
     }
 }
@@ -423,6 +436,13 @@ impl Expert {
         let t = self.tick;
         self.tick += 1;
         let tree = bot.think_tree(w, me);
+        if w.sandbox.is_some() && crate::sandbox::crowd::busy(w) {
+            self.queue.clear();
+            self.give_up();
+            self.warm = None;
+            self.job = None;
+            return tree;
+        }
         // (the dev pause freezes the whole bot, its plans with it)
         let slot = fighters(w).position(|f| f == me);
         let Some(slot) = slot.filter(|_| !bot.idle) else {

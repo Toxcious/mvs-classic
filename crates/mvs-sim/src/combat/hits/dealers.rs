@@ -622,7 +622,7 @@ pub(super) fn spawned_hit(
         charge_kb_mult: ckb,
         charge_hit_pause_mult: 0.0,
         total_charged_time: 0.0,
-        weight: weight(w, w.fighter(vic)),
+        weight: fighter::weight(w, vic),
     };
     let pre = combo_decay_pre(w, Some(att), vic, &dh, bdmg, from_hitbox);
     // Comp_Armor CalculateTempHealthDamage: the victim's temp health packs take their share first.
@@ -641,6 +641,7 @@ pub(super) fn spawned_hit(
         let t = fh::kb_stun_times(k.dist, hp.hit_stun_mult);
         set_kb_stun(&mut k, t);
     }
+    let factor = if w.sandbox.is_some() { crate::sandbox::combat::launch(w, Some(att), vic, &mut k) } else { 1.0 };
     let fr = combo_decay_frames(&pre, k.hitstun);
     // The hit's direction: the vacuum, else the taken pass's.
     let V2 { x: dx, y: dy } = match &vac {
@@ -660,6 +661,9 @@ pub(super) fn spawned_hit(
         && crate::world::wheel_risk::moves::struck(w, inst, vic, pr.attack_id, pr.a)
     {
         boost_launch(&mut vx, &mut vy, &mut vac, 2.0);
+    }
+    if factor != 1.0 {
+        boost_launch(&mut vx, &mut vy, &mut vac, factor);
     }
     (vx, vy) = keep_pending_launch(w, vic, vx, vy);
     (vx, vy) = buff::apply_knock_back_multipliers(w, vic, vx, vy, true);
@@ -940,12 +944,16 @@ pub fn apply_level_hit(
         charge_kb_mult: 1.0,
         charge_hit_pause_mult: 0.0,
         total_charged_time: 0.0,
-        weight: weight(w, w.fighter(vic)),
+        weight: fighter::weight(w, vic),
     };
     let pre = combo_decay_pre(w, None, vic, &dh, bdmg, false);
     let taken = crate::combat::defense::absorb_temp_health(w, vic, pre.dmg);
     let post = taken + w.fighter(vic).stats.damage;
-    let (k, _) = knock_pair(&hp, post, t.hit_pause);
+    let (mut k, _) = knock_pair(&hp, post, t.hit_pause);
+    if w.sandbox.is_some() {
+        let factor = crate::sandbox::combat::launch(w, None, vic, &mut k);
+        k.speed *= factor;
+    }
     let fr = combo_decay_frames(&pre, k.hitstun);
     let (nx, ny) = fh::knockback_dir(dir.x, dir.y);
     let mut vx = nx * k.speed;

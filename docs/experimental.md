@@ -1,18 +1,27 @@
 # Experimental settings
 
-Rules of the port's own that the beta does not have, for custom games only. The custom lobby's
-EXPERIMENTAL button (in the place of the beta's Reset To Defaults) opens them. Each is a lobby option
-(`mvs-protocol` `lobby_rules::OptionKey`): off when a lobby is made, set by the leader, the same for every member
-(online the host core keeps it). A lobby kept across its matches keeps its options. The page's rows are
-`experimental_page` in `mvs-ui` `menu/widgets/custom_settings.rs`; their words are in `menu/custom_text.rs`.
+The custom lobby's **Experimental** button replaces the beta's Reset To Defaults button.
+The lobby leader picks optional rules for everyone in the room. These rules default to
+off and the lobby keeps its choices across matches.
 
-The page is one list that scrolls, its rows under the headers of their groups: Match (Teams, Winner Stays On, Stock Mode, KO Cam,
-KO Zoom, Play of the Match, Friendly Fire),
-Defense (Parry and the dodge rows), Mutators (the checklist) and Chaos Wheel (its rows; all but its On / Off are
-hidden while it is off). The Lab has the same page with KO Zoom alone under Match: its EXPERIMENTAL button under Move List
-in the pause menu (`lab_experimental_page`, `mvs-ui` `menu/screens/lab.rs`). The Lab's config holds them
-(`LabConfig::ko_zoom`, `parry`, `dodge`, `mutators`, `wheel`); a change restarts the match at the unpause, as another
-roster does.
+The page groups rules under Match, Defense, Mutators and Chaos Wheel. Match covers
+Teams, Winner Stays On, Stock Mode, KO Cam, KO Zoom, Play of the Match and Friendly Fire.
+Defense covers Parry and the dodge meter. Mutators has a checklist. Turn on the wheel
+to see its settings.
+
+The lobby stores these choices in `mvs-protocol` under `lobby_rules::OptionKey`. The
+`experimental_page` function in `mvs-ui` builds the list in `menu/widgets/custom_settings.rs`.
+Labels are in `menu/custom_text.rs`.
+
+In the offline 2D Lab, open [Lab Tools](lab-sandbox.md) and choose **Match**. The settings
+take effect in the current experiment. Leaving Lab Tools restores the ordinary Lab.
+
+- Under **Physics**, use **Defense** to enable Parry or customize the dodge meter.
+- Under **Tools**, use **Camera** for KO Zoom. **Mutators** lets you keep individual
+  rules active, apply a rule immediately or try Silly (Random).
+- Under **Tools**, use **Automatic spins** in **Chaos Wheel** for timed changes. **Spin wheel** applies
+  a result immediately. **Stop wheel** ends the current result and the countdown.
+  Expand **Edit pool** to select individual results. Keep at least one selected.
 
 None of them changes a fighter's moves or feel (`AGENTS.md` "What the game is").
 
@@ -249,16 +258,18 @@ builds the rule itself, as it builds a queue match's tables).
 - A cooldown multiplier's end (Ability Frenzy, Big Head) multiplies each cooldown's length by new / old, as the
   build's buffs end: some lengths come back one float step off (14 seconds as 14.000001).
 - The rule's saved state is by player slot: a mode with more pawns than players (Waves) does not take it.
-- Settings: the Chaos Wheel group of the Experimental page (`custom_settings::wheel_rows`): Chaos Wheel Off / On; Time per Change 10, 15, 20, 30, 45 or 60 seconds;
-  Warning 3 or 5 seconds; Chaos Events Off / Rare / Normal / Often; Two at Once; and
-  Pool, a checklist of every mutator with its tier and three quick picks (All, Mild Only, No Chaos). The Lab's
-  Experimental page has the same rows; a change restarts the Lab's match at the unpause. The option's
-  value is `lobby_rules::WheelOptions` (`on`, `seconds`, `warn`, `chaos` 0-3, `two`, `off`: a bit per
-  mutator left out of the pool); the host refuses a value off the lists or an empty pool, and the default is
-  left off the wire (PROTOCOL 30). Offline the menus fill the set-up from the lobby's options; online the host
-  core does (`mvs-host`), so every member's match has the same rule.
-- Two at once: in the last minute of a timed match, at match point of a stock match, or with a team one
-  knockout from the win, each change draws a second mutator as well (never the first's), on for the same window.
+- Both the lobby and Lab Tools offer changes every 10, 15, 20, 30, 45 or 60 seconds with a
+  warning 3 or 5 seconds ahead. Chaos Events can be Off, Rare, Normal or Often. Each pool
+  entry shows its tier. Quick picks include All, Mild Only and No Chaos.
+- The lobby uses `lobby_rules::WheelOptions` for the switch, timing, event rate, double draws
+  and pool exclusions. These correspond to `on`, `seconds`, `warn`, `chaos` (0–3), `two` and
+  `off` (one bit per excluded entry). The menus prepare offline matches and `mvs-host`
+  prepares online matches. Protocol 30 omits the default value. The host rejects
+  unsupported choices and an empty pool. Lab Tools checks the same choices locally in
+  `mvs-sim/src/sandbox/mutators.rs`.
+- With Two at Once, a timed match draws pairs in its last minute. A stock match draws pairs
+  at match point. A knockout match draws pairs when one more knockout would win.
+  The Lab has no match point, so Two at Once takes effect on the next random spin.
   The two names spin side by side and each has a hint. Where the double draw would cross a portrait,
   it moves past the row of player names.
 - The card (`mvs-ui` `hud/wheel.rs`, `hud/wheel/badge.rs`) sits below the clock or above it with the HUD at
@@ -297,7 +308,7 @@ A bot does not think on a held step and gives no input there (`BtBot::think`), s
 final hit reads as a neutral stick for the held part of its influence window.
 Replays and spectators follow the same schedule. KO Cam and Play of the Match skip the holds.
 
-The Lab has the row too, Off or On, off by default. A Lab match has no end, so On zooms on every hit predicted to
+Lab Tools has KO Zoom off by default. A Lab match has no end, so On zooms on every hit predicted to
 ring a fighter out (`KoZoomRule::EveryKo`), with the same prediction, look and sound. A fighter the Lab Tools hold in
 place drops its zoom, as it never flies. The forecast ends with the hitstun, so a launch that only crosses the blast
 line after it (most ring-outs at normal damage) does not zoom; in a bot-against-bot Lab test it caught 7 of 12

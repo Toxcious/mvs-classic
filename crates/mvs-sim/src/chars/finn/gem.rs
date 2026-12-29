@@ -420,6 +420,9 @@ pub fn spawn_gem(
     n.insert("InitialSpeed".into(), Value::Num(f64::from(speed)));
     n.insert("MaxSpeed".into(), Value::Num(f64::from(max_speed)));
     let attack = w.fighter(f).decay.attack_count;
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_item(w) {
+        return None;
+    }
     let id = launch_gem(w, f, &n, x, y, attack)?;
     gem_w(w, id).next_free = free;
     let charge = crate::combat::elem::instigator_charge(w, f);

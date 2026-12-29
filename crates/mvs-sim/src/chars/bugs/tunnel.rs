@@ -478,6 +478,9 @@ fn spawn_object(w: &mut World, f: FighterId, at: V2, facing_left: bool, duration
         warn_text(w, &format!("{TUNNEL}: no class defaults: no tunnel"));
         return;
     };
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return;
+    }
     let max_tunnels = num(&c, "MaxTunnels").unwrap_or_else(|| {
         warn_text(w, &format!("{COMP} data missing: MaxTunnels"));
         0.0

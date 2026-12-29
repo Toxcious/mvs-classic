@@ -68,7 +68,7 @@ const PERK_CATEGORY: [&str; 4] = ["Offense", "Defense", "Utility", "CharacterSpe
 // The texts the graphs set (Game.locres keys of the classes' EX_TextConst, namespace "").
 /// UI_Perks_Sublist: "offense", "defense", "utility", "signature" and "No {category} perks available for this
 /// character yet."
-pub(super) const T_CATEGORY: [&str; 4] = [
+pub(in crate::menu) const T_CATEGORY: [&str; 4] = [
     "5EA9FDBC463F44C8B3F719930B936C95",
     "802A5E1F4EFF4A72D99E75BF5DD7B185",
     "FE96651842C90BDABE82BB950CB034AC",

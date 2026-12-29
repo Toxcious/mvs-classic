@@ -136,8 +136,10 @@ pub struct Tracer {
 impl Default for Tracer {
     fn default() -> Self {
         Tracer {
-            vx: vec![0.0; 8],
-            vy: vec![0.0; 8],
+            // Both chains can temporarily hold a copy of each point, just as
+            // in the larger polygon buffers. The closing vertex also needs room.
+            vx: vec![0.0; 2 * 8],
+            vy: vec![0.0; 2 * 8],
             nv: 0,
             px: vec![0.0; 8],
             py: vec![0.0; 8],
@@ -504,4 +506,14 @@ impl Tracer {
             ..Hit::default()
         })
     }
+}
+
+#[test]
+fn an_eight_point_hull_has_room_for_its_closing_vertex() {
+    let mut tracer = Tracer::default();
+    for (x, y) in [(0., 1.), (1., 0.), (2., 0.), (3., 1.), (3., 2.), (2., 3.), (1., 3.), (0., 2.)] {
+        tracer.put(x, y);
+    }
+    tracer.chain(tracer.np);
+    assert_eq!(tracer.nv, 8);
 }

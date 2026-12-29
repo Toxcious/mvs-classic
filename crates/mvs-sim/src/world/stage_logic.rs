@@ -229,6 +229,24 @@ pub(super) fn bind(stage: &mvs_data::stage::StageData, seed: i32) -> Result<Acti
     Ok(ActiveStage { binding: Some(Arc::new(binding)), ..ActiveStage::default() })
 }
 
+pub(crate) fn has_hazards(w: &World) -> bool {
+    w.stage_logic.binding.as_ref().is_some_and(|b| {
+        b.program.is_some() || b.logic.objects.iter().any(|o| o.hazard || o.item.is_some() || o.projectile.is_some())
+    })
+}
+
+/// Restart authored hazard objects through the usual clearance test. Other
+/// objects and the stage program retain their live state.
+pub(crate) fn sandbox_hazards(w: &mut World, enabled: bool) {
+    let Some(binding) = &w.stage_logic.binding else { return };
+    let Some(run) = &mut w.stage_logic.run else { return };
+    for (spec, state) in binding.logic.objects.iter().zip(&mut run.objects) {
+        if spec.hazard {
+            state.set_active(enabled && !spec.disabled);
+        }
+    }
+}
+
 pub(super) fn drives_platform(w: &World, i: usize) -> bool {
     w.stage_logic
         .binding

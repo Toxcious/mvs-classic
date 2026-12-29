@@ -1,6 +1,7 @@
 //! The renderer: one frame from a FrameInput, offscreen into the scene targets and out to a texture, with its CPU
 //! and GPU times.
 
+mod build;
 pub(crate) mod pbr;
 mod surfaces;
 use std::collections::HashMap;
@@ -143,6 +144,10 @@ pub(crate) enum Owner {
     Static(u32),
     Fighter(u32, u32),
     Actor(u32, u32),
+    /// One shared material for all of the Lab editor's grid cubes.
+    Build,
+    /// A visible ability prop placed in the Lab.
+    BuildProp(u32),
     /// A landscape component, by its place in the stage's landscape (actors' components in order).
     Landscape(u32),
     /// A part of the blast box's drawn edge.
@@ -1363,7 +1368,12 @@ impl Renderer {
         if stage {
             self.add_surfaces(surfaces::time(f))?;
         }
-        self.add_fighters(f)?;
+        let (blocks, actors) = match f.actors.split_first() {
+            Some((batch, rest)) if batch.is_build_batch() => (batch.meshes.as_slice(), rest),
+            _ => (&[][..], f.actors),
+        };
+        let (props, actors) = actors.split_at(actors.partition_point(|a| a.build_bounds.is_some()));
+        self.add_fighters(&FrameInput { actors, ..*f })?;
         self.add_components()?;
         if stage {
             self.add_statics_under_fighters()?;
@@ -1376,6 +1386,9 @@ impl Renderer {
             Ok::<(), Error>(())
         })();
         r?;
+        if !blocks.is_empty() || !props.is_empty() {
+            self.add_build(f.camera, blocks, props)?;
+        }
         self.draw_items(f, vfx, out, start, ViewOf::Stage { scenery })
     }
 

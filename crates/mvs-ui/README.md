@@ -42,8 +42,8 @@ through `MenuScreen`, `Hud`, `element::Ui` and the launcher's `Model` / `Action`
    dialogs, notifications, timers and level transitions.
 9. `menu/screen.rs`: `MenuScreen`, a view plus its input and pads; `frame` is the menus' frame.
 10. `hud.rs`: `Hud`, the match HUD. Its parts are in `hud/`.
-    `hud/lab_review.rs` draws the Analysis Mode prompts, results and replay timeline for the Lab.
-    It shares the time pin, type and device prompts in `hud/replay_ui.rs` with saved matches in `hud/replay_bar.rs`.
+    `hud/replay_bar.rs` draws saved matches' playback controls using the timeline and
+    device prompts in `hud/replay_ui.rs`.
 11. `launcher/mod.rs`: the launcher's `Model` (what to show), `Action` (what the player chose), `LauncherUi`.
 
 The menu folders: `menu/widgets/` holds the controllers of widget classes used across screens (the home screen,
@@ -52,6 +52,10 @@ toggles, tooltips, the interactor every focusable control is), and `menu/screens
 their own widgets (the Lab, the pre-match screen, results, the stage select screen). `menu/lobby/` is the custom
 lobby's state. The rest of `menu/` is the services the controllers share (`session.rs` what the menus keep between
 screens, `scene.rs` and `online.rs` the commands they send the program, `prefs.rs` the settings pages' rules).
+
+The [Lab Tools editor](src/menu/screens/sandbox/mod.rs) builds its rows from the offline Lab world.
+Each row has a control used by pointer, keyboard and pad navigation. `paint.rs` owns drawing and hit
+geometry. The app applies the selected actions. The menu's words are in `menu/custom_text/sandbox.rs`.
 
 [Package HUD settings](src/hud/package.rs) bind pictures and meters to a fighter's
 ability slots. The selected package's atlas stays with the match through a reload.
@@ -118,8 +122,9 @@ A lobby option is shared state, so most of it lives outside this crate:
 2. Its wire name, in `mvs-protocol` `OptionKey::wire_name` (the game and the host both read it there), and the key
    in `OptionKey::ALL`.
 3. `menu/lobby/mod.rs` `LocalLobby::match_setup`: copy the new `LobbySetup` field into the `MatchSetup`.
-4. The row: `widgets/custom_settings.rs` `experimental_page` (and `lab_experimental_page` if the Lab offers it),
-   for an on/off rule `on_off_row(OptionKey::X, text::X)`, with a section header if it starts a group.
+4. Add the row to `experimental_page` in `menu/widgets/custom_settings.rs`. For an on/off rule use
+   `on_off_row(OptionKey::X, text::X)` with a section header if it starts a group. For rules available
+   in Lab Tools, add the live control in `menu/screens/sandbox/match_rules.rs` as well.
 5. The label in `menu/custom_text.rs`; the rule itself is described in `docs/experimental.md`.
 
 ### Add a HUD element

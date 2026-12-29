@@ -417,6 +417,9 @@ pub fn spawn_evidence_actor(
         warn_text(w, &msg);
         return None;
     };
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return None;
+    }
     actor_spawn_ability(w, f, &ap);
     let mut d = Props::new();
     d.insert("X".to_owned(), Value::Num(f64::from(dx)));

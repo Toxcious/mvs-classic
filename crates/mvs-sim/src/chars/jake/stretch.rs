@@ -1204,7 +1204,8 @@ fn step(w: &mut World, id: ActorId) {
         let mut a = std::mem::take(state_mut(w, id));
         tick(w, f, &mut a);
         *state_mut(w, id) = a;
-    } else if playing && w.flow.tick > act_tick {
+    } else if playing && w.flow.tick > act_tick && !(w.sandbox.is_some() && crate::sandbox::powers::hold_stretch(w, f))
+    {
         let mut a = std::mem::take(state_mut(w, id));
         a.tl += DELTA_SECONDS;
         if a.tl >= RETURN_LEN {

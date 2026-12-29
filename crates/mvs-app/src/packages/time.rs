@@ -155,8 +155,8 @@ impl Pulses {
         show
     }
 
-    pub(crate) fn flash(&mut self, w: &mvs_sim::World, c: &mut mvs_ui::canvas::Canvas<'_>, reviewing: bool) {
-        if self.take(cues(w)) && !reviewing {
+    pub(crate) fn flash(&mut self, w: &mvs_sim::World, c: &mut mvs_ui::canvas::Canvas<'_>) {
+        if self.take(cues(w)) {
             c.rect_fill([0.; 2], c.size.map(f64::from), [0.76, 0.94, 1., 0.46]);
         }
     }

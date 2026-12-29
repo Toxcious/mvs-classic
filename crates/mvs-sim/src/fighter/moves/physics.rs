@@ -505,6 +505,7 @@ fn flying_velocity(w: &mut World, f: FighterId, dt: Real, inp: Option<[Real; 2]>
         (ix, iy)
     };
     let a = max_accel(w, f); // GetMaxAcceleration outside Falling: CMC MaxAcceleration
+    let a = if w.sandbox.is_some() { a * crate::sandbox::settings(w, f).speed } else { a };
     let ax = ix * a;
     let ay = iy * a;
     // ComputeAnalogInputModifier.
@@ -527,6 +528,7 @@ fn flying_velocity(w: &mut World, f: FighterId, dt: Real, inp: Option<[Real; 2]>
     let b = fly.map_or(0.0, |s| s.braking_decel_flying);
     let zero_acc = ax == 0.0 && ay == 0.0;
     let mx = fly.map_or_else(|| crate::math::narrow(body::def(w, f).max_fly_speed), |s| s.max_fly_speed) * analog;
+    let mx = if w.sandbox.is_some() { mx * crate::sandbox::settings(w, f).speed } else { mx };
     let fx = w.fighter_mut(f);
     let (vx0, vy0) = (fx.body.vx, fx.body.vy);
     let over = ue::is_exceeding_max_speed([0.0, vx0, vy0], mx);
@@ -1076,6 +1078,7 @@ pub fn falling_lateral_accel(w: &World, f: FighterId, x: Real) -> Real {
     let a = max_accel_air(w, f); // FallingAccelerationMultiplier x BaseAirAcceleration
     #[cfg(feature = "custom-fighters")]
     let a = a * crate::package::full::travel::air_speed(w, f);
+    let a = if w.sandbox.is_some() { a * crate::sandbox::settings(w, f).speed } else { a };
     max(-a, min(a, x * a * ctl))
 }
 
@@ -1607,11 +1610,13 @@ pub fn walk_delta(w: &mut World, f: FighterId, x: Real, h: Real, stunned: bool) 
 /// `walkVel`: walking CalcVelocity over dt (stock PhysWalking 14293b840 -> CalcVelocity 1429217d0).
 pub fn walk_vel(w: &mut World, f: FighterId, dt: Real) {
     let fi = w.fighter(f);
+    let accel = max_accel(w, f);
+    let accel = if w.sandbox.is_some() { accel * crate::sandbox::settings(w, f).speed } else { accel };
     let mx = if fi.capsule.cmc_crouched {
         let speed = body::def(w, f).max_walk_crouched;
         #[cfg(feature = "custom-fighters")]
         let speed = speed * f64::from(crate::package::script::speed(w, f));
-        speed
+        if w.sandbox.is_some() { speed * f64::from(crate::sandbox::settings(w, f).speed) } else { speed }
     } else {
         f64::from(crate::fighter::max_walk(w, f))
     };
@@ -1620,7 +1625,7 @@ pub fn walk_vel(w: &mut World, f: FighterId, dt: Real) {
         fi.air.move_in,
         crate::math::narrow(mx),
         ground_friction(w, f),
-        max_accel(w, f),
+        accel,
         walk_braking_friction(w, f),
         braking_decel_walking(w, f),
         dt,

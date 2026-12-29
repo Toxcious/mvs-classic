@@ -47,10 +47,9 @@ The port also has a few features of its own. None of them change the characters 
 - **[Mods](docs/mods.md).** Drop fighters, cosmetics, stages and custom rules into `data/mods/` or
   drag a ZIP onto the launcher. Each mod has its own switch. Open **Modding guide** at the bottom
   of any Mods tab for [examples, format references and testing tools](docs/mods.md#creator-resources).
-- **Lab Tools.** A training panel in the Lab, opened with F1 or the right stick button. It shows collision shapes,
-  projectiles, stage bounds and each character's current state, and changes the game speed. It can also set or lock
-  a character's damage, make it invulnerable, give it unlimited air moves or hold it in place, and hide the HUD or
-  visual effects.
+- **[Lab Tools](docs/lab-sandbox.md).** Turn it on in the offline 2D Lab, resume, and tap F1 or press the
+  right stick to open the editor. Place bots and items, change attacks, inspect hitboxes, record inputs,
+  load checkpoints, and save setups. Turn Lab Tools off and resume to return to the original fight.
 - **Experimental settings.** Optional rules for custom lobbies, off by default and set by the lobby leader for
   everyone in it. Stock Mode gives each player a number of lives, and the last player or team with lives left wins.
   Mutators apply one of the beta's own mutators, such as Big Head or Low Gravity, to the whole match.
@@ -73,14 +72,11 @@ The port also has a few features of its own. None of them change the characters 
 </p>
 <p>
   <a href="docs/images/lab.jpg"><img src="docs/images/lab.jpg" alt="The Lab" width="24%"></a>
-  <a href="docs/images/lab-display.jpg"><img src="docs/images/lab-display.jpg" alt="Lab Tools showing hitboxes, hurtboxes and stage bounds" width="24%"></a>
-  <a href="docs/images/lab-settings.jpg"><img src="docs/images/lab-settings.jpg" alt="Lab Tools settings" width="24%"></a>
-  <a href="docs/images/lab-fighters.jpg"><img src="docs/images/lab-fighters.jpg" alt="Lab Tools fighter options" width="24%"></a>
-</p>
-<p>
   <a href="docs/images/custom-lobby.jpg"><img src="docs/images/custom-lobby.jpg" alt="A custom game lobby" width="24%"></a>
   <a href="docs/images/launcher.jpg"><img src="docs/images/launcher.jpg" alt="The launcher" width="24%"></a>
   <a href="docs/images/launcher-setup.jpg"><img src="docs/images/launcher-setup.jpg" alt="Locating the open beta" width="24%"></a>
+</p>
+<p>
   <a href="docs/images/launcher-build.jpg"><img src="docs/images/launcher-build.jpg" alt="Building the game" width="24%"></a>
 </p>
 

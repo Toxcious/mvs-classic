@@ -43,7 +43,7 @@ use crate::world::World;
 use crate::world::pawns::match_fighters;
 use crate::world::spawn_spot::spawn_spot;
 use crate::world::spawning::{SpawnSpotA, SpawnSpotR};
-use crate::world::spawning::{add_projectile, comp_spawn_item, request_props, spawned_moved};
+use crate::world::spawning::{add_aimed, comp_spawn_item, request_props, spawned_moved};
 use mvs_data::value::{Props, Value};
 use std::sync::Arc;
 
@@ -128,7 +128,10 @@ fn enemies(w: &World, owner: FighterId) -> Vec<FighterId> {
 /// For the pawn's press handler (pawn.rs) to call; true when the bolts were asked for.
 pub fn eye_laser(w: &mut World, f: FighterId) -> bool {
     if has_buff(w, f, name!("Buff_C017_Ally_Pilot_C"))
-        || (giant(w, f).is_max_rage && grounded(w, f) && !in_hitstun(w, f))
+        || (giant(w, f).is_max_rage
+            && grounded(w, f)
+            && !in_hitstun(w, f)
+            && !(w.sandbox.is_some() && crate::sandbox::powers::bolt_gate(w, f)))
     {
         return false;
     }
@@ -744,8 +747,7 @@ fn turret_fire(w: &mut World, id: ActorId) {
     np.insert("MaxSpeed".to_owned(), Value::Num(5000.0));
     let attack = w.fighter(f).decay.attack_count;
     let pr = make_projectile(w, cls, ProjectileClass::C017CannonShot, Some(f), attack, &np, None, MakeOpts::default());
-    let pid = w.actors.projectiles.insert(pr);
-    add_projectile(w, pid, None);
+    add_aimed(w, pr, None);
 }
 
 // ---- C017_ShockwaveActor ----

@@ -37,8 +37,8 @@ fn sub() -> ItemExt {
 
 /// `end`: the sound at the Capsule, posted for the owner (none: -1).
 fn end(w: &mut World, it: ItemId) {
-    if reset_pass(w) {
-        return; // the Lab reset's end pass
+    if reset_pass(w) || crate::sandbox::shots::clearing(w) {
+        return; // Skip the impact sound during Lab cleanup.
     }
     let i = w.actors.items.get(it).expect("a live item");
     let (x, y, owner) = (i.x, i.y, i.owner);

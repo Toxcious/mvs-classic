@@ -1,0 +1,63 @@
+//! Names for fighter powers in Lab Tools.
+pub fn name(key: &str) -> &str {
+    match key {
+        "rage" => "Always enraged",
+        "sandwich" => "Infinite sandwiches",
+        "wallet" => "Keep 10,000 gold",
+        "coins" => "Add 100 gold",
+        "spend" => "Remove 100 gold",
+        "verse" => "Cycle song stacks",
+        "bracer_step" => "Cycle meter by 20%",
+        "shop" => "All shop upgrades",
+        "batarang" => "Unlimited Batarangs",
+        "bomb" => "Always armed with a bomb",
+        "bugs" => "Unlimited safes and rockets",
+        "giant_rage" => "Full rage",
+        "bolts" => "Full bolts",
+        "bolt_gate" => "Use bolts at full rage",
+        "ball" => "Give ball",
+        "return_ball" => "Get ball back after throws",
+        "grenades" => "Infinite grenades",
+        "volley" => "Five grenades per throw",
+        "jerry" => "Recall Jerry",
+        "tom_ammo" => "Full ammo",
+        "reindog" => "Unlimited crystals and fireballs",
+        "dagger" => "Recall dagger",
+        "field" => "Restore force field",
+        "song" => "Full song stacks",
+        "arrows" => "Infinite arrows",
+        "popcorn" => "Unlimited popcorn",
+        "harley" => "Unlimited boxes and bombs",
+        "stretch" => "Hold stretch",
+        "ufo" => "Call UFO",
+        "meeseeks" => "Send out Meeseeks",
+        "shields" => "Full shield charges",
+        "gun" => "Infinite bullets",
+        "ice" => "Ice breath on all enemies",
+        "tasty" => "Make all enemies Tasty",
+        "evidence" => "Fill evidence meter",
+        "bracer" => "Full bracer charge",
+        "resources" => "Full ability charges",
+        _ => key,
+    }
+}
+
+/// Instant powers run once, so they have no checkmark to show what changed.
+pub(super) fn applied(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "coins" => "Added up to 100 gold.",
+        "spend" => "Removed up to 100 gold.",
+        "verse" => "Cycled the song stacks.",
+        "bracer_step" => "Cycled the bracer meter.",
+        "ball" => "The ball is back in hand.",
+        "jerry" => "Recalled Jerry.",
+        "dagger" => "Recalled the dagger.",
+        "field" => "Restored the force field.",
+        "ufo" => "Called in a UFO.",
+        "meeseeks" => "Sent out a Meeseeks.",
+        "ice" => "Used ice breath on all enemies.",
+        "tasty" => "Made all enemies Tasty.",
+        "evidence" => "Filled the evidence meter.",
+        _ => return None,
+    })
+}

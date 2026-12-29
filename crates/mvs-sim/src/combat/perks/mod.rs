@@ -299,6 +299,9 @@ pub fn add_perks(w: &mut World, f: FighterId, first: bool) {
         give_perk(w, f, id, f, false);
     }
     teammate_perks(w, f, fid, team, first);
+    if w.sandbox.is_some() {
+        crate::sandbox::effects::respawn(w, f);
+    }
 }
 
 /// The most copies of one perk a fighter takes from itself and its teammates (`teammate_perks`).

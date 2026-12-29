@@ -438,6 +438,9 @@ fn shockwave_actor_hits(w: &mut World, id: ActorId, shape: Option<HitShape>) {
 fn spawn_shockwave(w: &mut World, f: FighterId, x: Real, y: Real) {
     let data = w.data.clone();
     let Some(a) = actor_data(w, &data, ActorRef::Fighter(f), name!("Finn_HighFive_Shockwave_C")) else { return };
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return;
+    }
     let none = Props::new();
     let sphere = obj(&a.components, "Shockwave");
     let r = sphere.and_then(|s| num(s, "SphereRadius")).unwrap_or(32.0)

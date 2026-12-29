@@ -32,6 +32,8 @@ use crate::skins::{self, FighterColour, FighterDraws, Skin};
 use crate::view::{CharView, Loco, MixArg, PropAttach, ViewKey};
 use crate::{Error, Result};
 
+mod build;
+pub use build::build_turn;
 #[cfg(feature = "custom-fighters")]
 mod mesh_events;
 #[cfg(feature = "custom-fighters")]
@@ -654,6 +656,10 @@ pub struct ViewPoser {
     meshes: MeshMap,
     recs: Vec<Rec>,
     colours: Vec<FighterColour>,
+    /// A spawned bot needs the same preferences as the initial players.
+    sandbox_prefs: Option<(bool, skins::OutlinePrefs)>,
+    hidden_build_block: Option<usize>,
+    build_models: build::Models,
     /// The views were placed once (by `place`, or by the first `present`).
     placed: bool,
     /// SetupPlayerUI's Delay(1.0) before the materials' set-up, ticks.
@@ -700,6 +706,15 @@ impl ViewPoser {
     #[cfg(feature = "custom-fighters")]
     pub fn fighter_colour(&self, slot: usize) -> Option<&FighterColour> {
         self.colours.get(slot)
+    }
+
+    /// The candidates for mid-match spawns. Sandbox can start on a played frame,
+    /// without changing the Lab's mode, player slots or costume picks.
+    fn cast(w: &World) -> Option<std::borrow::Cow<'_, [String]>> {
+        if w.sandbox.is_some() {
+            return Some(std::borrow::Cow::Owned(mvs_sim::sandbox::crowd::roster(w)));
+        }
+        w.setup.mode.as_ref().map(|m| std::borrow::Cow::Borrowed(m.cast()))
     }
 
     /// The views of `world`'s fighters, their data read from `store`, for player 0 of an offline match (a replay, a
@@ -753,6 +768,9 @@ impl ViewPoser {
             meshes: HashMap::new(),
             recs: Vec::new(),
             colours,
+            sandbox_prefs: world.sandbox.is_some().then_some((prefs.team_skins, prefs.outlines)),
+            hidden_build_block: None,
+            build_models: build::Models::default(),
             placed: false,
             camera: None,
             setup_left: f64::from(latent(1.0)),
@@ -786,6 +804,11 @@ impl ViewPoser {
         }
         p.mesh(store, SANDWICH)?;
         for f in world.all_ids() {
+            // A frozen Lab frame can already have live minions. Their views
+            // belong to the creators, as they do after the first step.
+            if world.sandbox.is_some() && world.fighter(f).life.is_minion {
+                continue;
+            }
             #[cfg(feature = "custom-fighters")]
             if p.separate_view(world, f) {
                 // The Lab draws this pawn separately. No mesh record to retry on sync.
@@ -797,14 +820,26 @@ impl ViewPoser {
         p.players = p.recs.iter().map(|r| r.id).collect();
         // (a mode's cast, held with the match as a fighter's is: the characters whose assets its
         // actors draw with, Rick's for Tutorial_Meeseeks, are never a pawn's)
-        if let Some(cast) = world.setup.mode.as_ref().map(mvs_sim::setup::MatchMode::cast) {
+        if let Some(cast) = Self::cast(world) {
             for k in cast.iter().filter(|k| world.data.chars.contains_key(k.as_str())) {
                 p.load_char(store, world, k)?;
+                if world.sandbox.is_some() {
+                    for m in render_of(k).minions {
+                        if world.data.chars.contains_key(m.key) {
+                            p.load_char(store, world, m.key)?;
+                        }
+                    }
+                }
             }
         }
-        p.seconds = Seconds::new(&mut p, store, world)?;
+        if world.sandbox.is_none() {
+            p.seconds = Seconds::new(&mut p, store, world)?;
+        }
         // the minion views of the fighters' modules (made with the match, hidden until a minion lives)
         for f in world.all_ids() {
+            if world.sandbox.is_some() && world.fighter(f).life.is_minion {
+                continue;
+            }
             for m in render_of(world.names.str(world.fighter(f).ch)).minions {
                 if !world.data.chars.contains_key(m.key) {
                     eprintln!("warning: the match holds no {} (a minion's character): its view is not drawn", m.key);
@@ -902,6 +937,12 @@ impl ViewPoser {
         // one.
         let slot = usize::try_from(mvs_sim::world::pawns::slot_of(w, f)).ok().and_then(|i| self.colours.get(i));
         let mut colour = *slot.or(self.colours.get(1)).unwrap_or(&self.colours[0]);
+        if let Some((teams, outlines)) = self.sandbox_prefs
+            && let Some(bot) = skins::sandbox_colour(w, f, self.me, teams)
+        {
+            colour = bot;
+            colour.outline = skins::outline_shown(bot.stencil, outlines);
+        }
         if let Some(m) = minion {
             // ForcedColorIndex = the creator's GetColorIndex; GetColorIndex then reports IsLocalOnlinePlayer false
             let ci = usize::from(colour.color_index == 1);
@@ -1252,6 +1293,12 @@ impl ViewPoser {
         self.handle_events(world);
         self.place_montage_meshes(world);
         self.place_components(world);
+        if self.sandbox_prefs.is_some() {
+            let mut seconds = std::mem::take(&mut self.seconds);
+            let store = self.store.clone();
+            seconds.sandbox(self, &store, world);
+            self.seconds = seconds;
+        }
         self.seconds.place(world, &mut self.clips, self.items.as_mut().map(|i| &mut i.clips));
         let ViewPoser {
             meshes,
@@ -1288,6 +1335,22 @@ impl ViewPoser {
     /// The Lab's reset (new pawns on the same views): each character's pose hook anew
     /// (PoseHook::reset), and its pawn components' state (PawnComponents::reset).
     pub fn reset(&mut self) {
+        self.hidden_build_block = None;
+        if self.sandbox_prefs.is_some() {
+            self.actors.reset_sandbox();
+            self.seconds = Seconds::default();
+            self.priority.retain(|id| self.players.contains(id));
+            // An earlier checkpoint can reuse a pawn and its summons with a
+            // different kit or team. Keep the original lineup's poses only.
+            let keep: Vec<_> = self
+                .recs
+                .iter()
+                .filter(|r| r.minion.is_none() && self.players.contains(&r.id))
+                .map(|r| r.fid)
+                .collect();
+            self.recs.retain(|r| keep.contains(&r.minion.as_ref().map_or(r.fid, |m| m.creator)));
+            self.bodies.retain(|b| self.players.contains(&b.id));
+        }
         self.seconds.reset();
         self.heads.clear();
         for r in &mut self.recs {
@@ -1309,12 +1372,36 @@ impl ViewPoser {
         }
     }
 
+    /// Hide the original piece while the Build editor previews its replacement.
+    /// The index is in the committed layout. Pass None on commit or cancellation.
+    pub fn hide_build_block(&mut self, index: Option<usize>) {
+        self.hidden_build_block = index;
+    }
+
+    /// Show moving pieces at their editable anchors while the editor is open.
+    pub fn editing_build(&mut self, editing: bool) {
+        self.build_models.editing = editing;
+    }
+
+    pub fn is_editing_build(&self) -> bool {
+        self.build_models.editing
+    }
+
+    /// Suppress effects attached to the piece being edited.
+    pub fn hidden_build_block(&self) -> Option<usize> {
+        self.hidden_build_block
+    }
+
     /// One frame: every view drawn between the last tick (`alpha` 0) and the latest (`alpha`
-    /// 1), blending only. `fighters` and `actors` are cleared and filled: the vectors keep their capacity, the poses
-    /// in them are new each frame. Before any `place`, the views are placed at the World's tick first, with no events
+    /// 1), blending only. `fighters` and `actors` are cleared and filled: the vectors keep their capacity, the first
+    /// actor may retain the Lab block meshes. Before any `place`, the views are placed at the World's tick first, with no events
     /// (the match's first frame).
     pub fn present(&mut self, world: &World, alpha: f32, fighters: &mut Vec<FighterPose>, actors: &mut Vec<ActorPose>) {
-        actors.clear();
+        if world.sandbox.is_some() {
+            build::present(mvs_sim::sandbox::build::blocks(world), self.hidden_build_block, actors);
+        } else {
+            actors.clear();
+        }
         if !self.placed {
             self.sync_pawns(world);
             self.place_views(world);
@@ -1323,7 +1410,6 @@ impl ViewPoser {
         }
         let mut minions = Vec::new();
         self.present_views(f64::from(alpha), fighters, &mut minions);
-        self.seconds.present(f64::from(alpha), actors);
         let ViewPoser {
             meshes,
             draws,
@@ -1355,6 +1441,10 @@ impl ViewPoser {
             online: *online,
             items: items.as_mut(),
         };
+        if world.sandbox.is_some() {
+            self.build_models.present(&mut host, world, self.hidden_build_block, actors);
+        }
+        self.seconds.present(f64::from(alpha), actors);
         views.present(&mut host, world, f64::from(alpha), actors);
         #[cfg(feature = "custom-fighters")]
         views.route_held(world, recs, fighters, actors);
@@ -1542,11 +1632,33 @@ impl ViewPoser {
     /// materials (`recs` owns them). The pawn stays in the priority stack, as the build's destroy paths leave it.
     fn sync_pawns(&mut self, w: &World) {
         // (the players' views are made with the poser: only a mode's pawns come and go)
-        let Some(ps) = &w.pawns else { return };
+        let ps = match &w.pawns {
+            Some(ps) => ps,
+            None if w.sandbox.is_some() => &w.players,
+            None => return,
+        };
         let here = |id: i32| ps.iter().any(|&f| !w.fighter(f).life.is_minion && w.fighter(f).id == id);
-        while let Some((fid, id)) = self.recs.iter().find(|r| r.minion.is_none() && !here(r.id)).map(|r| (r.fid, r.id))
-        {
-            self.recs.retain(|r| r.id != id && !(r.minion.is_some() && r.fid == fid));
+        // A Sandbox checkpoint can reuse a pawn number for another arena slot
+        // or character. Discard its old pose before any hook reads that slot.
+        let gone = |r: &&Rec| {
+            if r.minion.is_some() {
+                return false;
+            }
+            if w.sandbox.is_none() {
+                return !here(r.id);
+            }
+            !ps.contains(&r.fid)
+                || w.fighter(r.fid).life.is_minion
+                || w.fighter(r.fid).id != r.id
+                || w.names.str(w.fighter(r.fid).ch) != r.key
+        };
+        while let Some((fid, id)) = self.recs.iter().find(gone).map(|r| (r.fid, r.id)) {
+            if w.sandbox.is_some() {
+                self.recs.retain(|r| r.id != id && r.minion.as_ref().is_none_or(|m| m.creator != fid));
+                self.priority.retain(|&other| other != id);
+            } else {
+                self.recs.retain(|r| r.id != id && !(r.minion.is_some() && r.fid == fid));
+            }
             // (its bones go with it, or an id taken by another character keeps the old names)
             self.bodies.retain(|b| b.id != id);
         }
@@ -1765,7 +1877,12 @@ impl ViewPoser {
             let body = match bodies.iter().position(|b| b.id == r.id) {
                 Some(i) => &mut bodies[i],
                 None => {
-                    bodies.push(FighterBones { id: r.id, names: r.view.rig.names.clone(), ..FighterBones::default() });
+                    bodies.push(FighterBones {
+                        id: r.id,
+                        colour: self.sandbox_prefs.map(|_| r.colour),
+                        names: r.view.rig.names.clone(),
+                        ..FighterBones::default()
+                    });
                     bodies.last_mut().expect("the body just pushed")
                 }
             };

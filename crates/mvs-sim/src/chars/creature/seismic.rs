@@ -642,6 +642,19 @@ fn step(w: &mut World, id: ProjectileId) -> bool {
 }
 
 fn activate(w: &mut World, id: ProjectileId) {
+    // Throwing a new crystal normally destroys the old one before the spawn notify.
+    // The dedicated detonation still works when stacking crystals in the Lab.
+    if w.sandbox.is_some()
+        && let Some(f) = pr(w, id).owner
+        && crate::sandbox::powers::extra_objects(w, f)
+        && w.fighter(f)
+            .montages
+            .montage
+            .as_ref()
+            .is_some_and(|m| w.names.str(m.montage.name) == "Creature_Throw_Seismic_Montage")
+    {
+        return;
+    }
     if !pr(w, id).dead {
         destroy_projectile(w, id, false);
     }

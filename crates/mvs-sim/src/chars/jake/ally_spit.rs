@@ -529,6 +529,9 @@ pub fn spawn_ally_aim(w: &mut World, f: FighterId, ally: FighterId) {
         warn_text(w, &format!("{ALLY_AIM} not exported"));
         return;
     };
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return;
+    }
     let v = obj(&d.p, "ArrowAimVector");
     let none = Props::new();
     let (ax, ay) = (v.map_or(1.0, |v| num(v, "Y").unwrap_or(0.0)), v.map_or(0.0, |v| num(v, "Z").unwrap_or(0.0)));
@@ -608,6 +611,9 @@ fn spawn_hit_box(w: &mut World, ally: FighterId, y: Real, z: Real) {
         warn_text(w, &format!("{ALLY_HITBOX} not exported"));
         return;
     };
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return;
+    }
     let none = Props::new();
     let s = JakeSpitAllyHitBox {
         attack_id: num(&d.p, "AttackID").map_or(-1, to_int32),

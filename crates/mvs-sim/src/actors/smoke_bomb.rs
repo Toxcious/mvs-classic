@@ -1078,6 +1078,9 @@ pub fn spawn_zone(w: &mut World, f: FighterId, x: Real, y: Real, attack_id: i32)
         warn_text(w, &format!("spawned actor not exported ({ZONE})"));
         return;
     };
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return;
+    }
     let pc = obj(&a.components, "PlayerCollision");
     let mut z = SmokeZone {
         x,

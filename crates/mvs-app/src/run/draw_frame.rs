@@ -10,7 +10,7 @@ impl MatchLoop {
         !settings.graphics.motion_smoothing
             && self.highlight.is_none()
             && self.world.ko_zoom().is_none()
-            && self.time_scale(settings) >= 1.0
+            && self.time_scale() >= 1.0
     }
 
     /// The frame drawn on the back buffer: the views and camera at the step's alpha, the renderer, the HUD or the
@@ -25,8 +25,7 @@ impl MatchLoop {
         let t0 = Instant::now();
         self.label_types(&sh.devices);
         // (a filmed frame between two ticks is drawn that far before the latest)
-        let reviewing = self.attempts.as_ref().is_some_and(|a| a.reviewing());
-        let alpha = if reviewing {
+        let alpha = if self.sandbox.as_deref().is_some_and(sandbox::Session::paused) {
             1.
         } else if self.fixed() {
             (1.0 + self.film_back / STEP) as f32
@@ -74,17 +73,25 @@ impl MatchLoop {
                     camera
                 }
                 None => {
-                    #[cfg(feature = "custom-fighters")]
-                    if (self.lab.is_some() || self.packages.active()) && zoom.is_none() && self.cam.free.is_none() {
-                        self.cam.free = crate::packages::time::camera(&self.world, alpha);
-                        let camera = self.cam.camera(alpha);
-                        self.cam.free = None;
+                    let follow = self
+                        .sandbox
+                        .as_deref()
+                        .and_then(|tools| tools.follow_camera(&self.world, &self.poser, &mut self.cam, alpha));
+                    if let Some(camera) = follow {
                         camera
                     } else {
+                        #[cfg(feature = "custom-fighters")]
+                        if (self.lab.is_some() || self.packages.active()) && zoom.is_none() && self.cam.free.is_none() {
+                            self.cam.free = crate::packages::time::camera(&self.world, alpha);
+                            let camera = self.cam.camera(alpha);
+                            self.cam.free = None;
+                            camera
+                        } else {
+                            self.cam.camera(alpha)
+                        }
+                        #[cfg(not(feature = "custom-fighters"))]
                         self.cam.camera(alpha)
                     }
-                    #[cfg(not(feature = "custom-fighters"))]
-                    self.cam.camera(alpha)
                 }
             },
         };
@@ -151,10 +158,7 @@ impl MatchLoop {
         if let (Some(u), Some(s)) = (&mut self.ui, ui.as_mut()) {
             u.widgets.paint(renderer, &mut s.ui, &mut u.hud_fonts)?;
         }
-        let duck = !reviewing
-            && burst.is_some()
-            && age * 60.0 < mvs_sim::world::KoZoom::RELEASE as f32
-            && self.match_audio.is_some();
+        let duck = burst.is_some() && age * 60.0 < mvs_sim::world::KoZoom::RELEASE as f32 && self.match_audio.is_some();
         if self.zoom_ducked != duck {
             self.zoom_ducked = duck;
             if duck && let Some(a) = audio {
@@ -164,12 +168,13 @@ impl MatchLoop {
             MatchAudio::zoom_music(self.world.flow.tick, settings.audio.music, duck, &mut self.calls);
             play(audio, &mut self.calls);
         }
+        self.fx.editing_build(self.poser.is_editing_build());
+        self.fx.hide_build_block(self.poser.hidden_build_block());
         self.fx.frame(&self.world, f64::from(alpha));
         // (the modules' frame posts, the scenery's, then the listener at the camera as drawn; none in the KO cam's
         // re-run, which is muted)
         if let Some(m) = &mut self.match_audio
             && self.highlight.is_none()
-            && !reviewing
         {
             m.frame(self.world.flow.tick, &self.cam.rig.pov, &mut self.fx, &mut self.calls);
             play(audio, &mut self.calls);
@@ -177,9 +182,10 @@ impl MatchLoop {
         self.fx.sounds.clear();
         // (the Lab Tools' Hide Effects: the effects' particles, floor decals and component meshes not drawn, the
         // effects group; a stage's placed decals stay with its scenery)
-        let hide_fx = settings.lab.tools_on && self.lab_tools().is_some_and(|t| t.hide_fx);
+        let hide_fx = self.sandbox.as_deref().is_some_and(sandbox::Session::hide_fx);
+        self.fx.player.lab_objects_only = hide_fx;
         if hide_fx {
-            renderer.floor_decals.clear();
+            renderer.floor_decals = self.fx.build_decals().to_vec();
             renderer.set_component_meshes(&mvs_render::cmesh::ComponentMeshes::default());
         } else {
             renderer.floor_decals = self.fx.decals().to_vec();
@@ -285,7 +291,7 @@ impl MatchLoop {
             events: &self.events,
         };
         let back = swap.back_buffer();
-        let particles = if hide_fx { None } else { Some(&mut self.fx.player) };
+        let particles = Some(&mut self.fx.player);
         // (the port's own) a watcher catching up draws its cover alone (over the HUD's place)
         let covered = match &self.ticks {
             Ticks::Online(o) => o.catching_up(),
@@ -382,7 +388,6 @@ impl MatchLoop {
                             &mut s.list,
                         );
                     }
-                    None if reviewing => {}
                     None => u.hud.draw(&frame, &mut u.hud_fonts, &mut s.list),
                 },
             }
@@ -427,8 +432,7 @@ impl MatchLoop {
         if zoom.is_some_and(|z| z.age < mvs_sim::world::KoZoom::CONTACT) {
             s.list.clear();
         }
-        let tools_on = self.lab.is_some() && settings.lab.tools_on;
-        let hide_hud = tools_on && self.lab.as_ref().and_then(|l| l.menu.tools.as_ref()).is_some_and(|t| t.hide_hud);
+        let hide_hud = self.sandbox.as_deref().is_some_and(sandbox::Session::hide_hud);
         if hide_hud {
             s.list.clear();
         }
@@ -458,11 +462,11 @@ impl MatchLoop {
             if !dim.elements.is_empty() {
                 s.ui.draw(gpu, assets, canvas.fonts, &dim, back)?;
             }
-            self.pulses.flash(&self.world, &mut canvas, reviewing);
+            self.pulses.flash(&self.world, &mut canvas);
             if let Some(log) = &self.inspector {
-                log.draw(&mut canvas, &self.world, reviewing);
+                log.draw(&mut canvas, &self.world);
             }
-            if !reviewing && let Some(lab) = &self.lab {
+            if let Some(lab) = &self.lab {
                 crate::packages::inspector::notices(
                     &mut canvas,
                     &self.world,
@@ -472,23 +476,25 @@ impl MatchLoop {
                 );
             }
         }
-        if tools_on {
-            let at: Vec<_> = self.world.players.iter().map(|&f| self.poser.hud_point(&self.world, f, alpha)).collect();
-            if let Some(t) = self.lab.as_mut().and_then(|l| l.menu.tools.as_mut()) {
-                let mut o = crate::shapes::Overlay {
-                    canvas: mvs_ui::canvas::Canvas {
-                        camera: &camera,
-                        size,
-                        list: &mut s.list,
-                        fonts: &mut *fonts,
-                        layer: TOP_LAYER - 1,
-                    },
-                    at: &at,
-                    alpha: f64::from(alpha),
-                };
-                let show = t.show;
-                crate::shapes::draw(&mut o, &mut t.shapes, &mut self.world, &show);
-            }
+        if let Some((shapes, show)) = self.sandbox.as_deref_mut().map(sandbox::Session::shapes)
+            && show != crate::shapes::LabShow::default()
+        {
+            let at: Vec<_> = mvs_sim::sandbox::fighters(&self.world)
+                .into_iter()
+                .map(|f| (f, self.poser.hud_point(&self.world, f, alpha)))
+                .collect();
+            let mut o = crate::shapes::Overlay {
+                canvas: mvs_ui::canvas::Canvas {
+                    camera: &camera,
+                    size,
+                    list: &mut s.list,
+                    fonts: &mut *fonts,
+                    layer: TOP_LAYER - 1,
+                },
+                at: &at,
+                alpha: f64::from(alpha),
+            };
+            crate::shapes::draw(&mut o, shapes, &mut self.world, &show);
         }
         // (the port's own) a Gauntlet run's held screen over the HUD: the blurred World, the draft or the end text
         if let Some(g) = &self.gauntlet
@@ -554,30 +560,17 @@ impl MatchLoop {
             let at = crate::fps::LAYER;
             crate::fps::draw(&mut self.menu_list, &mut s.menu_fonts, size, at, fps.as_ref(), ping.as_ref());
         }
-        if let Some(a) = &self.attempts
-            && let Some(lab) = &self.lab
-            && let Some(overlay) = a.overlay(
-                self.real,
-                lab.active()
-                    || (settings.lab.tools_on
-                        && lab.menu.tools.as_ref().is_some_and(|t| t.pad_claimed() || t.hide_hud)),
-                &self.world,
-                lab.review_key,
-                lab.review_pad,
-                sh.devices
-                    .label_device(0, self.me, false)
-                    .filter(|d| d.last_interaction == 0 || (!reviewing && lab.review_key.is_none() && lab.review_pad))
-                    .map(|_| {
-                        use mvs_ui::hud::lab_review::PadNames;
-                        if sh.devices.sony_pad(0) { PadNames::PlayStation } else { PadNames::Xbox }
-                    }),
-            )
+        if !self.lab.as_ref().is_some_and(LabHost::active)
+            && let Some(session) = self.sandbox.as_deref_mut()
         {
-            if self.menu_list.elements.is_empty() {
-                mvs_ui::hud::lab_review::draw(overlay, size, &s.menu, fonts, &mut s.list);
-            } else {
-                mvs_ui::hud::lab_review::draw(overlay, size, &s.menu, &mut s.menu_fonts, &mut self.menu_list);
-            }
+            let canvas = mvs_ui::canvas::Canvas {
+                camera: &camera,
+                size,
+                list: &mut self.menu_list,
+                fonts: &mut s.menu_fonts,
+                layer: 0,
+            };
+            session.draw(&self.world, &self.poser, alpha, &s.menu, canvas);
         }
         let t3 = Instant::now();
         perf.section("hud", ms(t2, t3));

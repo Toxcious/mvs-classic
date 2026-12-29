@@ -83,7 +83,7 @@ fn char_index(w: &World, f: FighterId) -> Option<usize> {
 
 /// `itemsDataOf(w)`: the items part a match reads, only in a match with items.
 fn items_part(w: &World) -> Option<&ItemsData> {
-    if crate::setup::items_data_on(&w.setup) { w.data.items.as_ref() } else { None }
+    crate::world::flow::items_data_of(w)
 }
 
 fn idx(i: usize) -> u32 {
@@ -113,10 +113,15 @@ pub fn resolve_def(w: &World, own: Option<FighterId>, cls: &str) -> Option<DefSr
     if let Some(a) = items_part(w).and_then(|d| d.actors.get_index_of(cls)) {
         return Some(DefSrc::Items(idx(a)));
     }
-    chars.iter().find_map(|&c| {
+    let perk = chars.iter().find_map(|&c| {
         let t = w.data.chars[c].perks.as_ref()?.actors.as_ref()?;
         t.get_index_of(cls).map(|a| DefSrc::Perk(idx(c), idx(a)))
-    })
+    });
+    if w.sandbox.is_some() && perk.is_none() {
+        // A Sandbox projectile can drop an item belonging to a fighter outside this match.
+        return (0..w.data.chars.len()).filter(|&c| !mvs_data::is_package_key(&w.data.chars[c].key)).find_map(in_char);
+    }
+    perk
 }
 
 /// The class's registered item variant (`ACTORS.get(cls)?.item`), `None` for a class with no item entry.
@@ -385,7 +390,22 @@ pub fn items_pass(w: &mut World) {
         let it = w.actors.items.get_mut(id).expect("a live item id");
         let d = it.def(&data);
         let list = if platforms_off(it) { &nav } else { &boxes };
+        let gravity = it.grav_scale;
+        if let Some(s) = &w.sandbox {
+            // The flight reads ProjectileGravityScale. A loose item's body instead uses
+            // world gravity directly, so supply just the extra impulse before its step.
+            if it.flying {
+                it.grav_scale *= s.environment.gravity;
+            } else if it.mobility.is_none() && !(it.late && it.age == 0) {
+                it.vy += (1.0 - s.environment.gravity) * crate::consts::GRAVITY_Z * crate::consts::DT;
+            }
+            it.vx = crate::sandbox::shots::speed(it.vx);
+            it.vy = crate::sandbox::shots::speed(it.vy);
+        }
         let st = it.step(id, d, &ground, list, &mut contacts, accel, &mut w.scratch.throw_hits);
+        if w.sandbox.is_some() {
+            it.grav_scale = gravity;
+        }
         if pinned {
             crate::chars::creature::fastball::pin(w, id);
         }
@@ -577,6 +597,10 @@ pub fn item_throw_hits(w: &mut World) {
             return;
         }
         for c in std::mem::take(&mut buf) {
+            if w.sandbox.is_some() && !crate::sandbox::shots::pair(w) {
+                take_throw_hits(w, &mut buf);
+                return;
+            }
             if let Some(th) =
                 w.actors.items.get(c.it).and_then(|i| item_hooks(w.registry, i.class)).and_then(|h| h.throw_hit)
             {
@@ -1024,6 +1048,9 @@ fn equip_on_spawn(w: &mut World, f: FighterId, it: ItemId) {
 /// place and pitch, facing its flight, with the death spawn's (0, 200) plus half the owner's velocity as
 /// HandleActorPostSpawn's impulse, the rest as `spawn_item`'s. late: in the world's timer tick.
 pub fn spawn_item_at_death(w: &mut World, pr: ProjectileId, cls: Name, late: bool) -> Option<ItemId> {
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_item(w) {
+        return None;
+    }
     let p = w.actors.projectiles.get(pr).expect("a live projectile");
     let cls_s = w.names.str(cls).to_owned();
     let o = p.owner;
@@ -1085,6 +1112,9 @@ pub fn spawn_item(
     late: bool,
     charge: Option<ChargeVals>,
 ) -> Option<ItemId> {
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_item(w) {
+        return None;
+    }
     let cls_s = w.names.str(cls).to_owned();
     let (Some(src), Some(class)) = (resolve_def(w, Some(f), &cls_s), item_class(w, &cls_s)) else {
         warn_text(w, &format!("spawned actor not implemented ({cls_s})"));
@@ -1123,6 +1153,9 @@ pub fn spawn_item(
 /// SpawnedActors lists it, no charge comes, no NumberOfActorsAllowed count. Unverified: the facing of an identity
 /// rotation is taken as 1.
 pub fn spawn_stage_item(w: &mut World, cls: Name, x: Real, y: Real) -> Option<ItemId> {
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_item(w) {
+        return None;
+    }
     let cls_s = w.names.str(cls).to_owned();
     let src = w.data.stage.actors.as_ref().and_then(|m| m.get_index_of(&cls_s)).map(|a| DefSrc::Stage(idx(a)));
     let (Some(src), Some(class)) = (src, item_class(w, &cls_s)) else {
@@ -1151,6 +1184,9 @@ pub fn spawn_stage_item(w: &mut World, cls: Name, x: Real, y: Real) -> Option<It
 /// `None` then. Unverified: the facing of the area's zero rotation is taken as 1. Deviation: FindTeleportSpot's try
 /// while spawning (8 permutations) is the begun-play one (findTeleportSpotAt), as `push_out_item`'s.
 pub fn spawn_world_item(w: &mut World, cls: Name, src: DefSrc, x: Real, y: Real) -> Option<ItemId> {
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_item(w) {
+        return None;
+    }
     let cls_s = w.names.str(cls).to_owned();
     let class = item_class(w, &cls_s)?;
     let data = Arc::clone(&w.data);
@@ -1271,6 +1307,9 @@ fn push_out_item(w: &mut World, it: ItemId) {
 /// Unverified: collision handling 0 (Undefined) is taken as the class default AlwaysSpawn (no FindTeleportSpot). The
 /// facing is f's.
 pub fn spawn_and_equip_item(w: &mut World, f: FighterId, cls: Name) -> Option<ItemId> {
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_item(w) {
+        return None;
+    }
     if w.fighter(f).items.held_item.is_some() {
         drop_held_item(w, f);
     }
@@ -1560,6 +1599,9 @@ pub fn spawn_center_actor(w: &mut World, area: &MapSpawnArea, cls: Name) {
         let y = area.root[1] + bx;
         let z = area.root[2] + area.extent[2];
         // (sim x = -UE Y; 0 - y keeps +0)
+        if w.sandbox.is_some() && !crate::sandbox::shots::reserve_shot(w) {
+            break;
+        }
         let pr = crate::actors::projectile::make_world_at_rest(w, cls, look, 0.0 - y, z);
         crate::world::spawning::spawn_world_projectile(w, pr, area.root[0]);
     }

@@ -1693,6 +1693,9 @@ pub fn spawn_rocket_explosion(
         warn_text(w, &format!("spawned actor not exported ({})", w.names.str(cls)));
         return None;
     };
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return None;
+    }
     let none = Props::new();
     let hb = obj(&d.components, "HitBox");
     let class = if cls == name!("C018PerkRocketExplosion_C") {

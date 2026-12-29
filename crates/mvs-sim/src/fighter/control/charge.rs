@@ -259,6 +259,9 @@ pub fn charge_release_input(w: &mut World, f: FighterId) {
 /// `chargeHeld`: BPI_IsButtonPressed(ActiveButton); `None` without a button the port
 /// tracks.
 pub fn charge_held(w: &World, f: FighterId) -> Option<bool> {
+    if w.sandbox.is_some() && crate::sandbox::settings(w, f).full_charge {
+        return Some(false);
+    }
     let me = w.fighter(f);
     let inp = &me.controls.inp;
     Some(match me.branching.charge_btn? {
@@ -344,12 +347,13 @@ pub fn update_charge_values(w: &mut World, f: FighterId, n: NotifyRef) {
     let dur = nd.map_or(0.0, |nd| nd.dur);
     let max = |k: &str| nd.and_then(|nd| nd.p.get(k)?.as_f64()).unwrap_or(1.0);
     let (kb, dmg, buff) = (max("MaxKnockBackMultiplier"), max("MaxDamageMultiplier"), max("MaxBuffStackMultiplier"));
+    let full = w.sandbox.is_some() && crate::sandbox::settings(w, f).full_charge;
     let total = charge_total(w, f, crate::math::narrow(dur));
     let me = w.fighter_mut(f);
-    let elapsed = me.clock.time - me.charge.charge_start_time;
+    let elapsed = if full { total } else { me.clock.time - me.charge.charge_start_time };
     let c = &mut me.charge;
     c.total_charged_time = elapsed;
-    let frac = js::min(elapsed / total, 1.0);
+    let frac = if full { 1.0 } else { js::min(elapsed / total, 1.0) };
     c.charge_pct = frac;
     c.charge_mult = crate::math::narrow(1.0 + (kb - 1.0) * f64::from(frac));
     c.charge_dmg_mult = crate::math::narrow(1.0 + (dmg - 1.0) * f64::from(frac));

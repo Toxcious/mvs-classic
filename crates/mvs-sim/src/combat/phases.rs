@@ -110,6 +110,9 @@ pub fn dodge_ticks(w: &mut World) {
         if crate::package::script::clocks::held(w, f) {
             continue;
         }
+        if w.sandbox.is_some() && crate::sandbox::physics::frozen(w, f) {
+            continue;
+        }
         dodge_tick(w, ActorRef::Fighter(f), tick, &mut events);
     }
     // Each live actor of a family, by place: a pass makes nothing, so none is added while it runs.
@@ -649,7 +652,8 @@ pub(crate) fn can_be_hit_by_fighter(w: &World, att: FighterId, vic: FighterId) -
 // for a Hitframe, none for most spawned actors' HitBoxDamage) and each class's own overlap, not read per class. The
 // rule spares the dealing fighter what he deals, as without it.
 pub(crate) fn friendly(w: &World, team: i32, owner: Option<FighterId>, vic: FighterId) -> bool {
-    w.setup.friendly_fire && owner != Some(vic) && w.fighter(vic).team.team == team
+    let enabled = w.sandbox.as_ref().map_or(w.setup.friendly_fire, |s| s.environment.friendly_fire);
+    enabled && owner != Some(vic) && w.fighter(vic).team.team == team
 }
 
 /// [`friendly`] of what the fighter `att` deals.
@@ -766,6 +770,9 @@ pub(crate) fn take_actives(w: &mut World, f: FighterId) -> Actives {
     // windows resume on its next local tick, including actor contacts.
     #[cfg(feature = "custom-fighters")]
     if crate::package::script::clocks::held(w, f) {
+        return a;
+    }
+    if w.sandbox.is_some() && crate::sandbox::physics::frozen(w, f) {
         return a;
     }
     for (&key, h) in &w.fighter(f).montages.active_hits {

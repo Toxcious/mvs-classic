@@ -620,6 +620,9 @@ pub fn max_walk(w: &World, f: FighterId) -> Real {
     if fm.moves.speed_override.is_none() {
         v *= crate::package::script::speed(w, f);
     }
+    if w.sandbox.is_some() {
+        v *= crate::sandbox::settings(w, f).speed;
+    }
     let mut gliding = false;
     if crate::chars::iron_giant::giant_of(w, f).is_some() {
         if crate::chars::iron_giant::giant_blocking(w, f) {
@@ -826,6 +829,11 @@ pub fn invulnerable(w: &World, f: FighterId) -> bool {
 
 /// `weight`: Comp_Actor_Damage Weight (what a graph wrote, the pawn's, BaseFighter's).
 pub fn weight(w: &World, f: FighterId) -> Real {
+    let v = base_weight(w, f);
+    if w.sandbox.is_some() { v * crate::sandbox::settings(w, f).weight } else { v }
+}
+
+fn base_weight(w: &World, f: FighterId) -> Real {
     if let Some(v) = w.fighter(f).body.weight_set {
         return v;
     }

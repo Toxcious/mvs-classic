@@ -1051,6 +1051,9 @@ fn spawn_ally_saw(w: &mut World, owner: FighterId, ally: FighterId) {
         return;
     };
     // The parent's NumberOfActorsAllowed (the oldest of the owner's past the count goes): add_actor.
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return;
+    }
     actor_spawn_ability(w, owner, &d.p);
     let radius = obj(&d.components, "HitBox2D")
         .and_then(|c| num(c, "CapsuleRadius"))

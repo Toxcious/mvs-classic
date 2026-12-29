@@ -17,7 +17,7 @@ use mvs_sim::World;
 use mvs_sim::fighter::common::latent_frames;
 use mvs_ui::menu::MenuScreen;
 use mvs_ui::menu::training_config::{
-    LabConfig, LabPlayerConfig, LabSession, LabToggles, empty_lab_player, lab_players_equal,
+    LabConfig, LabGuest, LabPlayerConfig, LabSession, LabToggles, SandboxBlock, empty_lab_player, lab_players_equal,
 };
 use mvs_ui::slate::WidgetId;
 
@@ -46,7 +46,15 @@ pub struct LabState {
     pub matchmaking: bool,
     /// The quit dialog's OK while matchmaking (TrainGameMode Back To Matchmaking), taken by the host.
     back_request: bool,
-    pub analysis: bool,
+    /// The host offers one available device at a time for a new local guest.
+    pub(crate) available_guest_device: Option<LabGuest>,
+    /// Resume Training opens Lab Tools after any pending roster or stage change.
+    pub sandbox: bool,
+    /// Separate the requested state from the active fork. Unchecking still allows Cancel or a save.
+    pub(crate) sandbox_running: bool,
+    pub(crate) sandbox_loading: bool,
+    pub(crate) sandbox_quit: bool,
+    sandbox_block: Option<SandboxBlock>,
 }
 
 impl LabState {
@@ -64,7 +72,26 @@ impl LabState {
             config_changed: true,
             matchmaking: false,
             back_request: false,
-            analysis: false,
+            available_guest_device: None,
+            sandbox: false,
+            sandbox_running: false,
+            sandbox_loading: false,
+            sandbox_quit: false,
+            sandbox_block: None,
+        }
+    }
+
+    /// A queued Lab remains online during the handoff after a match is found.
+    pub(crate) fn set_sandbox_access(&mut self, queued: bool, depth3d: bool) {
+        self.sandbox_block = if queued {
+            Some(SandboxBlock::Queue)
+        } else if depth3d {
+            Some(SandboxBlock::Depth3d)
+        } else {
+            None
+        };
+        if self.sandbox_block.is_some() {
+            self.set_sandbox(false);
         }
     }
 
@@ -75,12 +102,47 @@ impl LabState {
 
     /// The pause the menu asked for since the last call.
     pub fn take_pause_request(&mut self) -> Option<bool> {
+        if self.sandbox_waiting() {
+            // Keep the existing menu responsive until the prepared fork can take over.
+            return None;
+        }
         self.pause_request.take()
     }
 
     /// Whether the config changed since the last call (the loop copies it into the World).
     pub fn take_config_changed(&mut self) -> bool {
         std::mem::take(&mut self.config_changed)
+    }
+
+    pub(crate) fn guest_devices(&self) -> impl Iterator<Item = LabGuest> + '_ {
+        self.config.players.iter().filter_map(LabPlayerConfig::guest_device)
+    }
+
+    /// Keep a disconnected guest's seat. Only a new seat needs the host's current
+    /// offer, and only one panel can take that device on the same update.
+    fn guests_allowed(&self, next: &LabConfig) -> bool {
+        let mut offer = self.guest_device();
+        for (slot, player) in next.players.iter().enumerate() {
+            let Some(device) = player.guest_device() else { continue };
+            if slot == 0 || slot >= mvs_protocol::lobby_rules::BUILD_MAX_PLAYERS {
+                return false;
+            }
+            if self.config.players.get(slot).and_then(LabPlayerConfig::guest_device) != Some(device)
+                && offer.take() != Some(device)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// A fresh edit cancels a queued Resume while the previous setup is still loading.
+    fn edited(&mut self) {
+        if self.sandbox_waiting() {
+            self.pause_request = None;
+        }
+        self.config_changed = true;
+        self.broadcast();
     }
 
     /// The menu's handling of the last broadcast is over (the frame's end).
@@ -116,9 +178,26 @@ impl LabSession for LabState {
         if self.responding {
             return;
         }
-        self.config = config;
-        self.config_changed = true;
-        self.broadcast();
+        if !self.guests_allowed(&config) {
+            self.broadcast();
+            return;
+        }
+        // The ordinary Lab owns the slots and stage. Lab Tools still owns its rule edits.
+        if self.sandbox_running {
+            if config.players == self.config.players && config.selected_map == self.config.selected_map {
+                self.broadcast();
+                return;
+            }
+            self.config.players = config.players;
+            self.config.selected_map = config.selected_map;
+        } else {
+            if config == self.config {
+                self.broadcast();
+                return;
+            }
+            self.config = config;
+        }
+        self.edited();
     }
 
     fn request_authority_config(&mut self) {
@@ -131,17 +210,48 @@ impl LabSession for LabState {
             return;
         };
         self.config.players[i] = empty_lab_player();
-        self.broadcast();
+        self.edited();
     }
 
-    fn analysis_on(&self) -> bool {
-        self.analysis
+    fn guest_device(&self) -> Option<LabGuest> {
+        if self.sandbox_block() == Some(SandboxBlock::Queue) {
+            return None;
+        }
+        self.available_guest_device.filter(|&k| !self.guest_devices().any(|p| p == k))
     }
-    fn set_analysis(&mut self, on: bool) {
-        self.analysis = on;
+
+    fn sandbox_block(&self) -> Option<SandboxBlock> {
+        self.matchmaking.then_some(SandboxBlock::Queue).or(self.sandbox_block)
+    }
+    fn sandbox_on(&self) -> bool {
+        self.sandbox
+    }
+    fn set_sandbox(&mut self, on: bool) {
+        self.sandbox = on && self.sandbox_block().is_none();
+        if !self.sandbox && self.sandbox_loading {
+            self.pause_request = None;
+        }
+    }
+    fn sandbox_running(&self) -> bool {
+        self.sandbox_running
+    }
+    fn sandbox_loading(&self) -> bool {
+        self.sandbox_loading
+    }
+    fn quit_sandbox(&mut self) -> bool {
+        if !self.sandbox_running {
+            return false;
+        }
+        self.sandbox_quit = true;
+        self.pause(false);
+        true
+    }
+    fn sandbox_waiting(&self) -> bool {
+        self.sandbox && self.sandbox_loading && self.pause_request == Some(false)
     }
     fn pause(&mut self, on: bool) {
-        self.pause_request = Some(on);
+        // Pressing Resume again during preparation cancels only the queued resume.
+        self.pause_request = if !on && self.sandbox_waiting() { None } else { Some(on) };
     }
 
     fn take_config(&mut self) -> Option<LabConfig> {
@@ -167,13 +277,11 @@ pub struct LabMenu {
     pub screen: MenuScreen,
     /// UI_LAB_PauseMenu.
     pub pause_menu: WidgetId,
-    /// The Lab Tools' panel and what they hold (lab_tools.rs); None without the UI.
-    pub tools: Option<crate::lab_tools::LabTools>,
     /// UI_Lab_MatchmakingTimer over the collapsed menu while the queue searches (kept with the menu over a restart).
     pub queue_timer: Option<mvs_ui::menu::screens::lab_timer::LabTimerHandle>,
-    /// The menu's clock at its last frame, s: the next match's goes on from it (a wall clock, the
-    /// browser's, which a restart does not set back), so the times its managers keep (the last modal's dismissal, the
-    /// navigation timers, the Lab Tools' refresh) stay behind it.
+    /// Lab Tools settings to restore after a change of regular player slots or stage.
+    pub(crate) tools_resume: Option<Box<crate::run::sandbox::Resume>>,
+    /// The clock continues across restarts so modal and navigation timers remain valid.
     pub clock: f64,
 }
 
@@ -252,6 +360,46 @@ impl LabControl {
         self.level_taken || c.selected_map != self.map_at_pause || c.allow_hazards != self.hazards_at_pause
     }
 
+    /// ArePlayerConfigsEqual per slot, the new config's first.
+    fn needs_respawn(&self, c: &LabConfig) -> bool {
+        c.players
+            .iter()
+            .enumerate()
+            .any(|(n, p)| self.config_at_pause.get(n).is_none_or(|old| !lab_players_equal(p, old)))
+            || c.mutators != self.mutators_at_pause
+            || c.wheel != self.wheel_at_pause
+            || c.parry != self.parry_at_pause
+            || c.ko_zoom != self.ko_zoom_at_pause
+            || c.dodge != self.dodge_at_pause
+    }
+
+    /// The fork's stage and player slots are drafts until Resume. The caller must restore
+    /// the parked Lab before applying a new roll, so this never starts a spawn delay.
+    pub(crate) fn sandbox_roster_change(&self, st: &LabState, i: &mut LabInputs<'_>) -> Option<LabRoll> {
+        if !st.sandbox_running || !self.unpaused_this_frame {
+            return None;
+        }
+        let players = &st.config.players;
+        // A shorter list can remove a player or their last perk. The Lab's comparison
+        // walks just its first argument, so compare both ways for this restart.
+        let changed = st.config.selected_map != self.map_at_pause
+            || players.len() != self.config_at_pause.len()
+            || players
+                .iter()
+                .zip(&self.config_at_pause)
+                .any(|(new, old)| !lab_players_equal(new, old) || !lab_players_equal(old, new));
+        changed.then(|| lab_roll(i, &st.config))
+    }
+
+    pub(crate) fn can_prepare_sandbox(&self, st: &LabState) -> bool {
+        self.paused
+            && st.sandbox
+            && !st.sandbox_running
+            && !self.spawning()
+            && !self.needs_map_load(&st.config)
+            && !self.needs_respawn(&st.config)
+    }
+
     /// The paused menu needs a fresh stage: the config and roll its unpause will load
     /// (what a load ahead of the map load is made for). The roll is made once per config.
     // Deviation: the build streams the map's levels from the unpause (OnMapLoadRequested); the port begins its load
@@ -306,7 +454,7 @@ impl LabControl {
     // changed slot -> Spawn All Players: AbductPlayer on every fighter (effect and sound), then
     // HandleAllPlayerDataAcked's Delay(1.0), then every slot is spawned as at the Lab's start, with its starting
     // damage. Of the config, starting damage is applied in place; a change of the slots' fighters, skins, teams, bots
-    // or perks restarts the match (`lab_roster_skins`).
+    // or perks, or a reassigned guest device, restarts the match (`lab_roster_skins`).
     pub fn set_pause(&mut self, st: &LabState, on: bool, i: &mut LabInputs<'_>) -> Vec<LabEffect> {
         let mut out = Vec::new();
         if on == self.paused || self.unpaused_this_frame {
@@ -327,6 +475,10 @@ impl LabControl {
             return out;
         }
         out.push(LabEffect::Paused(false));
+        if st.sandbox_running {
+            self.unpaused_this_frame = true;
+            return out;
+        }
         // UnpauseConfigChangeCheck: another map first, and then nothing else: GameMode.OnMapLoadRequested
         // (TrainingContainer @3435).
         if self.needs_map_load(&st.config) {
@@ -338,19 +490,7 @@ impl LabControl {
             return out;
         }
         self.map_roll = None;
-        // ArePlayerConfigsEqual per slot, the new config's first.
-        let changed = st
-            .config
-            .players
-            .iter()
-            .enumerate()
-            .any(|(n, p)| self.config_at_pause.get(n).is_none_or(|old| !lab_players_equal(p, old)))
-            || st.config.mutators != self.mutators_at_pause
-            || st.config.wheel != self.wheel_at_pause
-            || st.config.parry != self.parry_at_pause
-            || st.config.ko_zoom != self.ko_zoom_at_pause
-            || st.config.dodge != self.dodge_at_pause;
-        if changed {
+        if self.needs_respawn(&st.config) {
             self.respawn(st, i, &mut out);
         }
         self.unpaused_this_frame = true;
@@ -642,6 +782,186 @@ mod tests {
     }
 
     #[test]
+    fn sandbox_prepares_only_the_unchanged_paused_lab_and_holds_resume_until_ready() {
+        with_inputs(|i| {
+            let mut st = LabState::new(config(), None);
+            let mut c = LabControl::new(String::new(), LabRoll::default());
+            c.set_pause(&st, true, i);
+            assert!(!c.can_prepare_sandbox(&st));
+            st.set_sandbox(true);
+            assert!(c.can_prepare_sandbox(&st));
+            let mut add = config();
+            add.players[2] = add.players[1].clone();
+            add.players[2].account_id = "Bot2".into();
+            st.sandbox_loading = true;
+            st.pause(false);
+            assert!(st.sandbox_waiting());
+            st.request_config_update(add.clone());
+            assert_eq!(st.config, add);
+            assert!(!c.can_prepare_sandbox(&st));
+            assert!(!st.sandbox_waiting());
+            assert_eq!(st.take_pause_request(), None);
+            st.request_kick_player("Bot2");
+            assert!(c.can_prepare_sandbox(&st));
+            st.pause(false);
+            st.request_kick_player("Bot1");
+            assert!(!st.sandbox_waiting());
+            assert_eq!(st.take_pause_request(), None);
+            assert!(!c.can_prepare_sandbox(&st));
+            st.request_config_update(config());
+            st.pause(false);
+            st.request_config_update(LabConfig { allow_hazards: !st.config.allow_hazards, ..st.config.clone() });
+            assert!(!st.sandbox_waiting());
+            st.request_config_update(config());
+            st.pause(false);
+            assert_eq!(st.take_pause_request(), None);
+            st.set_sandbox(false);
+            st.sandbox_loading = false;
+            assert_eq!(st.take_pause_request(), None);
+            st.request_config_update(add.clone());
+            assert_eq!(st.config, add);
+            st.request_kick_player("Bot2");
+            assert_eq!(st.config, config());
+
+            st.set_sandbox(true);
+            st.sandbox_loading = true;
+            st.pause(false);
+            assert_eq!(st.take_pause_request(), None);
+            assert!(st.sandbox_waiting());
+            st.pause(false);
+            assert!(!st.sandbox_waiting() && st.sandbox_on());
+            st.pause(false);
+            st.sandbox_loading = false;
+            assert_eq!(st.take_pause_request(), Some(false));
+            assert_eq!(st.take_pause_request(), None);
+            st.config.players[0].skin = "new".into();
+            assert!(!c.can_prepare_sandbox(&st));
+            st.config = config();
+            st.config.allow_hazards = !st.config.allow_hazards;
+            assert!(!c.can_prepare_sandbox(&st));
+        });
+    }
+
+    #[test]
+    fn sandbox_commits_a_stage_pick_on_resume_and_leaves_a_reverted_pick_alone() {
+        with_inputs(|i| {
+            for checked in [true, false] {
+                let mut st = LabState::new(config(), None);
+                st.sandbox_running = true;
+                st.set_sandbox(checked);
+                let mut c = LabControl::new(String::new(), LabRoll::default());
+                let next = LabConfig { selected_map: "other".into(), ..st.config.clone() };
+                for revert in [true, false] {
+                    c.frame();
+                    c.set_pause(&st, true, i);
+                    st.request_config_update(LabConfig { allow_hazards: !next.allow_hazards, ..next.clone() });
+                    assert_eq!(st.config, next);
+                    assert!(c.sandbox_roster_change(&st, i).is_none());
+                    if revert {
+                        st.request_config_update(config());
+                    }
+                    assert_eq!(c.set_pause(&st, false, i), [LabEffect::Paused(false)]);
+                    assert_eq!(c.sandbox_roster_change(&st, i).is_some(), !revert);
+                    assert_eq!(st.sandbox_on(), checked);
+                    assert!(!c.spawning());
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn sandbox_applies_regular_slots_on_resume_and_keeps_other_rules_locked() {
+        with_inputs(|i| {
+            let mut st = LabState::new(config(), None);
+            st.sandbox_running = true;
+            st.set_sandbox(true);
+            let mut c = LabControl::new(String::new(), LabRoll::default());
+            for checked in [true, false] {
+                c.frame();
+                assert_eq!(c.set_pause(&st, true, i), [LabEffect::Paused(true)]);
+                st.set_sandbox(checked);
+                let mut next = config();
+                next.players[0].character = Some("finn".into());
+                next.players[0].skin = "alternate".into();
+                next.players[0].perks[0] = Some("perk".into());
+                next.players[1].bot_difficulty = 7;
+                next.players[1].starting_damage = 34.;
+                next.players[2] = next.players[1].clone();
+                next.players[2].account_id = "Bot2".into();
+                next.players[2].team_index = 2;
+                next.players[3] = next.players[0].clone();
+                st.available_guest_device = Some(LabGuest::Pad(0));
+                next.players[3].account_id = LabGuest::Pad(0).account_id();
+                st.request_config_update(next.clone());
+                assert_eq!(st.config, next);
+                st.request_config_update(LabConfig { instant_cooldowns: true, ..next.clone() });
+                assert_eq!(st.config, next);
+                assert!(c.sandbox_roster_change(&st, i).is_none());
+                assert_eq!(c.set_pause(&st, false, i), [LabEffect::Paused(false)]);
+                let roll = c.sandbox_roster_change(&st, i).expect("new Lab setup");
+                assert_eq!(roll.characters.len(), 4);
+                assert_eq!(st.sandbox_on(), checked);
+                assert!(!c.spawning());
+
+                // An unchanged or reverted pause keeps the experiment running.
+                c.frame();
+                c.set_pause(&st, true, i);
+                st.request_kick_player("Bot2");
+                assert_eq!(lab_slots(&st.config), [0, 1, 3]);
+                st.request_config_update(next);
+                c.set_pause(&st, false, i);
+                assert!(c.sandbox_roster_change(&st, i).is_none());
+
+                // A bot behaviour change keeps the same fighters and still needs a new controller.
+                c.frame();
+                c.set_pause(&st, true, i);
+                let mut changed = st.config.clone();
+                changed.players[1].bot_difficulty = 2;
+                st.request_config_update(changed);
+                c.set_pause(&st, false, i);
+                assert!(c.sandbox_roster_change(&st, i).is_some());
+
+                c.frame();
+                c.set_pause(&st, true, i);
+                let mut changed = st.config.clone();
+                changed.players[0].perks.clear();
+                st.request_config_update(changed);
+                c.set_pause(&st, false, i);
+                assert!(c.sandbox_roster_change(&st, i).is_some());
+
+                c.frame();
+                c.set_pause(&st, true, i);
+                st.request_kick_player("Bot1");
+                c.set_pause(&st, false, i);
+                assert!(c.sandbox_roster_change(&st, i).is_some());
+                st.request_config_update(config());
+            }
+            assert!(st.quit_sandbox() && st.sandbox_quit);
+            assert_eq!(st.take_pause_request(), Some(false));
+        });
+    }
+
+    #[test]
+    fn sandbox_drops_a_pending_request_in_a_queue_or_in_3d() {
+        let mut st = LabState::new(config(), None);
+        assert!(!st.sandbox_on());
+        for (queued, reason) in [(true, SandboxBlock::Queue), (false, SandboxBlock::Depth3d)] {
+            st.set_sandbox(true);
+            assert!(st.sandbox_on());
+            st.sandbox_loading = true;
+            st.pause(false);
+            assert!(st.sandbox_waiting());
+            st.set_sandbox_access(queued, !queued);
+            assert_eq!(st.take_pause_request(), None);
+            assert_eq!(st.sandbox_block(), Some(reason));
+            assert!(!st.sandbox_on());
+            st.set_sandbox(true);
+            st.set_sandbox_access(false, false);
+            assert!(!st.sandbox_on());
+        }
+    }
+
+    #[test]
     fn a_broadcast_taken_blocks_updates_until_the_frame_ends() {
         let mut st = LabState::new(config(), None);
         st.request_authority_config();
@@ -656,9 +976,8 @@ mod tests {
         assert!(st.take_config().is_some());
     }
 
-    /// The Lab Tools' Instant Cooldowns and Same Attack Penalty (the panel's write is the session's config update)
-    /// reach the World the loop copies them into, a reset (Spawn All Players) keeps them, and a slot on its cooldown
-    /// triggers for the player and not for the bot (needs the dev store).
+    /// The Lab's Instant Cooldowns and Same Attack Penalty survive a reset. Only the player
+    /// can trigger a slot that is on cooldown (needs the dev store).
     #[test]
     fn the_rules_reach_the_world() {
         use mvs_sim::fighter::control::{
@@ -675,7 +994,7 @@ mod tests {
         config_to_world(&mut h.w, &st.config);
         assert!(h.w.flow.same_attack_penalty == st.config.same_attack_penalty);
         assert!(!game_mode_cooldown_disabled(&h.w, me));
-        // the panel's toggles: LabTools::apply's writes
+        // Toggle both rules through the regular Lab menu.
         let c = LabConfig { instant_cooldowns: true, ..st.config.clone() };
         st.request_config_update(c);
         let c = LabConfig { same_attack_penalty: false, ..st.config.clone() };
@@ -704,6 +1023,56 @@ mod tests {
         config_to_world(&mut h.w, &st.config);
         assert!(h.w.flow.same_attack_penalty);
         assert!(!trigger_ability_check(&mut h.w, me, slot));
+    }
+
+    #[test]
+    fn only_a_free_local_pad_can_join_and_keep_its_slot() {
+        for tools in [false, true] {
+            let mut st = LabState::new(config(), None);
+            st.sandbox_running = tools;
+            st.set_sandbox(tools);
+            let mut next = config();
+            next.players[2] = LabPlayerConfig { account_id: LabGuest::Pad(1).account_id(), ..next.players[0].clone() };
+            st.available_guest_device = Some(LabGuest::Pad(0));
+            st.request_config_update(next.clone());
+            assert_eq!(st.config, config(), "the reserved pad is unavailable");
+            st.available_guest_device = Some(LabGuest::Pad(1));
+            st.set_sandbox_access(true, false);
+            assert_eq!(st.guest_device(), None);
+            st.request_config_update(next.clone());
+            assert_eq!(st.config, config(), "a queued Lab is not a local guest game");
+            st.set_sandbox_access(false, false);
+            st.set_sandbox(tools);
+            let mut duplicate = next.clone();
+            duplicate.players[3] = duplicate.players[2].clone();
+            st.request_config_update(duplicate);
+            assert_eq!(st.config, config(), "a pad belongs to only one guest");
+            st.request_config_update(next.clone());
+            assert_eq!(st.config, next);
+            assert_eq!(st.guest_device(), None);
+            st.available_guest_device = None;
+            next.players[2].skin = "alternate".into();
+            st.request_config_update(next.clone());
+            assert_eq!(st.config, next, "unplugging does not remove a seat");
+            // The same guest switching controllers must rebuild the match's devices.
+            with_inputs(|i| {
+                let roster = lab_roster_skins(i, &st.config, &LabRoll::default());
+                let mut control = LabControl::new(roster, LabRoll::default());
+                control.set_pause(&st, true, i);
+                st.available_guest_device = Some(LabGuest::Pad(0));
+                next.players[2].account_id = LabGuest::Pad(0).account_id();
+                st.request_config_update(next);
+                control.set_pause(&st, false, i);
+                if tools {
+                    assert!(control.sandbox_roster_change(&st, i).is_some());
+                } else {
+                    let spawn = (0..100).find_map(|_| control.tick(&st, i));
+                    assert!(matches!(spawn, Some(LabEffect::Restart(_))));
+                }
+            });
+            st.request_kick_player(&LabGuest::Pad(0).account_id());
+            assert_eq!(st.config, config());
+        }
     }
 
     #[test]

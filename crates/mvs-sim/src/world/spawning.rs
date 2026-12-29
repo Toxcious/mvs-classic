@@ -23,6 +23,7 @@ use crate::names::Name;
 use crate::registry::ActorEntry;
 use crate::registry::entries::{ActorHooks, ItemHooks, ProjectileHooks, WorldActorHooks};
 use crate::registry::signals::{BuffSignal, BuffSignalArg};
+use crate::sandbox::shots;
 use crate::world::World;
 use crate::world::flow::{ActorList, DelegateCall, DelegateList, PawnList, broadcast_bound};
 use crate::world::spawn_spot::{num, obj, truthy};
@@ -269,6 +270,10 @@ pub fn serve_requests(w: &mut World, f: FighterId) {
     // (a request a spawn's BeginPlay adds joins the list, as a `for of` over it does)
     let mut i = 0;
     while let Some(r) = w.fighter(f).requests.spawn_requests.get(i).cloned() {
+        if w.sandbox.is_some() && i >= crate::sandbox::BATCH_LIMIT {
+            crate::sandbox::notice(w, "Spawn queue full");
+            break;
+        }
         i += 1;
         // (an aimer's shot comes from its activation, a literal request from no notify)
         let n = Some(r.n).filter(|n| r.aim.is_none() && n.montage != Name::NONE);
@@ -335,6 +340,9 @@ impl OwnerAt {
 /// the call (a notify's inside the owner's mesh tick, engine facts "Comp_Spawner's spawn against the fighters'
 /// meshes"), ahead of what the later fighters' ticks do to the owner in the frame (a hit, its montage stop).
 pub fn request_spawn(w: &mut World, f: FighterId, r: SpawnRequest) {
+    if w.sandbox.is_some() && !shots::queued(w, f) {
+        return;
+    }
     #[cfg(feature = "custom-fighters")]
     if crate::package::full::probes::refuse_request(w, f, &r) {
         return;
@@ -516,6 +524,14 @@ fn serve_spawn(w: &mut World, f: FighterId, r: &SpawnRequest) {
         warn_text(w, &msg);
         return;
     };
+    // Plain items reserve their own slot in spawn_item. A custom item constructor inserts
+    // directly, so reserve here just like a projectile or a world actor.
+    if w.sandbox.is_some()
+        && item_hooks(w, r.cls).is_none_or(|h| h.make.is_some())
+        && !shots::reserve_actor(w, ent.map(|e| e.class))
+    {
+        return;
+    }
     crate::fighter::control::actor_spawn_ability(w, f, &ap);
     // Each actor's SpawnedActorParent BeginPlay copies the owner's charge values of the notify (receiveCharge),
     // ahead of its first hit test. C019_Ship, C019AimPunch and ProjectileAccelerator deal no hit: the port keeps no
@@ -669,7 +685,37 @@ fn serve_spawn(w: &mut World, f: FighterId, r: &SpawnRequest) {
             (p.x, p.prev_x, p.y, p.prev_y) = (x, x, y, y);
         }
     }
+    if w.sandbox.is_some() {
+        let (count, spread) = shots::volley(w, r, &p);
+        if count > 1 {
+            // Clone only the constructed, unlisted value. BeginPlay, buffs, IDs and hit
+            // tests are independent. None of their follow-ups re-enters this expansion.
+            for i in 0..count {
+                if i != 0 && !shots::reserve_shot(w) {
+                    break;
+                }
+                let mut copy = p.clone();
+                shots::fan(&mut copy, i, count, spread);
+                finish_notify(w, f, r, copy, hooks, true);
+            }
+            return;
+        }
+    }
+    finish_notify(w, f, r, p, hooks, false);
+}
+
+fn finish_notify(
+    w: &mut World,
+    f: FighterId,
+    r: &SpawnRequest,
+    p: Projectile,
+    hooks: Option<ProjectileHooks>,
+    extra: bool,
+) {
     let pr = w.actors.projectiles.insert(p);
+    if extra {
+        shots::extra(w, pr);
+    }
     pm(w, pr).seq = next_seq(w);
     elem::receive_charge(w, ActorRef::Projectile(pr), r.charge);
     w.fighter_mut(f).items.spawned_actors.push(ActorRef::Projectile(pr));
@@ -1036,6 +1082,9 @@ pub fn projectiles_pass(w: &mut World) {
     let mut i = 0;
     while let Some(pr) = w.actors.projectiles.nth(i) {
         i += 1;
+        if w.sandbox.is_some() && shots::frozen(w, pr) {
+            continue;
+        }
         // Its own hit pause (CustomTimeDilation 0.005): the actor and its components held, its buff children not.
         if crate::combat::spawned_hits::projectile_pause_tick(w, pr) {
             if !pm_ref(w, pr).dead && pm_ref(w, pr).elem.is_some() {
@@ -1146,6 +1195,9 @@ pub fn projectiles_pass(w: &mut World) {
     let mut i = born;
     while let Some(fu) = w.actors.projectiles.nth(i) {
         i += 1;
+        if w.sandbox.is_some() && shots::frozen(w, fu) {
+            continue;
+        }
         let plats = Blockers { all: &all, statics: &statics, polys: &polys, static_polys: &static_polys };
         match projectile::step(w, fu, &ground, &blast, &plats, true, None) {
             Some(why) => destroy_projectile(w, fu, why != StepEnd::Env),
@@ -1615,6 +1667,23 @@ fn destroy_spawned_of(w: &mut World, f: FighterId, every: bool) {
 /// BPI_SetDestroySpawnedActorBlocked (Buff_C015HitProjectile's eat). Inside the Lab reset's pass no roll and no
 /// spawn, nested destroys too (destroyAllSpawned). `in_timer_tick`: the death falls in the world's timer tick.
 pub fn destroy_projectile(w: &mut World, pr: ProjectileId, in_timer_tick: bool) {
+    if w.sandbox.is_some() {
+        if !shots::enter(w) {
+            if let Some(p) = w.actors.projectiles.get_mut(pr) {
+                shots::disarm(p);
+                p.dead = true;
+            }
+            elem::end_actor_children(w, ActorRef::Projectile(pr));
+            return;
+        }
+        destroy_projectile_inner(w, pr, in_timer_tick);
+        shots::leave(w);
+    } else {
+        destroy_projectile_inner(w, pr, in_timer_tick);
+    }
+}
+
+fn destroy_projectile_inner(w: &mut World, pr: ProjectileId, in_timer_tick: bool) {
     let Some(p) = w.actors.projectiles.get_mut(pr) else { return };
     p.dead = true;
     let cls = p.cls;
@@ -1697,7 +1766,7 @@ pub fn projectile_end(w: &mut World, pr: ProjectileId) {
     for s in p.solids.iter_mut().flatten() {
         s.dead = true;
     }
-    if p.plasma {
+    if p.plasma || (w.sandbox.is_some() && p.grenade && !p.detonated) {
         let (fighter, seq) = (p.owner_id, p.seq);
         w.events.push(Event::SoundStop {
             fighter,
@@ -2026,6 +2095,9 @@ pub fn comp_spawn_actor(w: &mut World, a: ActorId, charge: Option<ChargeVals>, f
 /// and the class's own BeginPlay; no AfterSpawnedActor. `f` stands for the owner the port's actor needs. `None` for
 /// a class with no world actor kind (warned).
 pub fn spawn_world_actor(w: &mut World, f: FighterId, r: &SpawnRequest) -> Option<ActorId> {
+    if w.sandbox.is_some() && !shots::reserve_actor(w, None) {
+        return None;
+    }
     let e = entry(w, r.cls);
     let (Some(e), Some(h)) = (e, world_hooks(w, r.cls)) else {
         let msg = format!("spawned actor not implemented ({})", w.names.str(r.cls));
@@ -2096,6 +2168,9 @@ pub fn item_spawned(w: &mut World, it: Option<ItemId>, f: FighterId) {
 /// released actor still counts in the FilterArray, and a reused one comes back through InitFromPool (Comp_Spawner
 /// @3399) with no BeginPlay, so its spawn runs no limit; here every spawn is limited.
 pub fn actors_allowed(w: &mut World, a: ActorRef, f: FighterId) {
+    if w.sandbox.is_some() && shots::lift_limit(w, f, a) {
+        return;
+    }
     let max = num(actor_p(w, a), "NumberOfActorsAllowed").unwrap_or(0.0);
     if max <= 0.0 {
         return;
@@ -2256,11 +2331,52 @@ pub fn projectile_bounce(w: &mut World, pr: ProjectileId, nx: Real, ny: Real, iv
     }
 }
 
+/// Directly aimed attacks bypass the montage notify. Their graph has already created the
+/// projectile and spent the ability. Keep the same single decision about volley size.
+pub(crate) fn add_aimed(w: &mut World, p: Projectile, begin: Option<fn(&mut World, ProjectileId)>) {
+    if w.sandbox.is_some() {
+        if !shots::reserve_shot(w) {
+            return;
+        }
+        let (count, spread) = shots::aimed_volley(w, &p);
+        if count > 1 {
+            for i in 0..count {
+                if i != 0 && !shots::reserve_shot(w) {
+                    break;
+                }
+                let mut copy = p.clone();
+                shots::fan(&mut copy, i, count, spread);
+                let id = w.actors.projectiles.insert(copy);
+                shots::extra(w, id);
+                add_projectile(w, id, begin);
+            }
+            return;
+        }
+    }
+    let id = w.actors.projectiles.insert(p);
+    add_projectile(w, id, begin);
+}
+
 /// `addProjectile`: a projectile an actor's graph spawns through its owner's Comp_Spawner (the caller has made it and
 /// put it in the list), moved out of what its root blocks (`push_out_root`), tested where it spawns
 /// (`spawn_overlap`). `begin`: what the class's ReceiveBeginPlay sends (its sounds), run once the actor has its number
 /// and before the test, as FinishSpawningActor @9396 comes before BPI_UpdateHitbox @12653.
 pub fn add_projectile(w: &mut World, pr: ProjectileId, begin: Option<fn(&mut World, ProjectileId)>) {
+    if w.sandbox.is_none() {
+        return add_projectile_inner(w, pr, begin);
+    }
+    // BeginPlay and its immediate overlaps can themselves spawn a projectile.
+    if shots::enter(w) {
+        add_projectile_inner(w, pr, begin);
+        shots::leave(w);
+    } else {
+        let p = pm(w, pr);
+        shots::disarm(p);
+        p.dead = true;
+    }
+}
+
+fn add_projectile_inner(w: &mut World, pr: ProjectileId, begin: Option<fn(&mut World, ProjectileId)>) {
     // PostActorConstruction's FindTeleportSpot, ahead of BeginPlay
     push_out_root(w, pr);
     pm(w, pr).seq = next_seq(w);
@@ -2341,6 +2457,41 @@ pub(crate) fn comp_spawn_projectile_from(
     attack_id: Option<i32>,
     initialize: impl FnOnce(&mut crate::actors::projectile::Projectile),
 ) -> Option<ProjectileId> {
+    launch_projectile(w, f, creator, cls, x, y, dir, speed, max, attack_id, false, initialize)
+}
+
+/// The editor's world-point spawn still runs the class's normal constructor and BeginPlay.
+/// Its creator is the selected fighter. It does not spend the fighter's ability.
+pub(crate) fn sandbox_projectile(
+    w: &mut World,
+    f: FighterId,
+    cls: Name,
+    [x, y]: [Real; 2],
+    [dx, dy]: [Real; 2],
+    speed: Real,
+) -> Option<ProjectileId> {
+    let dir = [Some(0.0), Some(dx), Some(dy)];
+    launch_projectile(w, f, f, cls, x, y, dir, speed, speed, None, true, shots::independent)
+}
+
+#[allow(clippy::too_many_arguments, reason = "same spawner parameters plus the editor's ability policy")]
+fn launch_projectile(
+    w: &mut World,
+    f: FighterId,
+    creator: FighterId,
+    cls: Name,
+    x: Real,
+    y: Real,
+    dir: [Option<Real>; 3],
+    speed: Real,
+    max: Real,
+    attack_id: Option<i32>,
+    manual: bool,
+    initialize: impl FnOnce(&mut crate::actors::projectile::Projectile),
+) -> Option<ProjectileId> {
+    if w.sandbox.is_some() && !shots::reserve_shot(w) {
+        return None;
+    }
     let attack_id = match attack_id {
         None | Some(0) => w.fighter(f).decay.attack_count,
         Some(a) => a,
@@ -2357,7 +2508,7 @@ pub(crate) fn comp_spawn_projectile_from(
     if !crate::package::full::payload::allowed(w, f, creator, cls, &ap) {
         return None;
     }
-    if creator == f {
+    if creator == f && !manual {
         crate::fighter::control::actor_spawn_ability(w, f, &ap);
     }
     let mut p = Props::new();
@@ -2403,6 +2554,9 @@ pub(crate) fn comp_spawn_projectile_from(
     }
     initialize(&mut made);
     let pr = w.actors.projectiles.insert(made);
+    if manual {
+        shots::extra(w, pr);
+    }
     add_projectile(w, pr, kind.begin);
     Some(pr)
 }

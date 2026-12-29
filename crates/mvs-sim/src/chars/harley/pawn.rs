@@ -72,6 +72,10 @@ fn idle_anim(w: &World, f: FighterId) -> Name {
 /// attached or not (the list is the spawner's own: `Items::spawned_actors`, which the world appends to at the
 /// spawn and sweeps of dead actors).
 fn bomb_enabled(w: &mut World, f: FighterId) -> bool {
+    // Select another satchel instead of remote detonation while stacking bombs.
+    if w.sandbox.is_some() && crate::sandbox::powers::extra_objects(w, f) {
+        return false;
+    }
     w.fighter(f).items.spawned_actors.iter().any(|&a| match a {
         ActorRef::Actor(id) => {
             w.actors.actors.get(id).is_some_and(|x| matches!(x.state, WorldActorState::HarleyBomb(_)) && !x.dead)

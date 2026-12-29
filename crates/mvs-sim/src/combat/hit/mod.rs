@@ -303,6 +303,8 @@ pub fn record_damage(w: &mut World, f: FighterId, damage: Real, dealer: Option<F
 // Unverified: APawn::TakeDamage's ShouldTakeDamage 142c7df20 (its tests are not decoded) is left out, as in every
 // other ApplyDamage of the port: a fighter is taken to accept the damage.
 pub fn apply_direct_damage(w: &mut World, f: FighterId, amount: Real, dealer: Option<FighterId>) -> Real {
+    let amount =
+        if w.sandbox.is_some() && amount > 0.0 { crate::sandbox::combat::damage(w, dealer, f, amount) } else { amount };
     if amount == 0.0 {
         return 0.0;
     }
@@ -506,7 +508,11 @@ pub fn hit_stun_decay(w: &mut World, f: FighterId, att: Option<FighterId>, h: &D
         return COMBO_RES_DECAY_MOD;
     }
     let Some(att) = att else { return 1.0 };
-    if !enabled || h.decay_type == 4 || h.decay_type == 5 {
+    if !enabled
+        || h.decay_type == 4
+        || h.decay_type == 5
+        || (w.sandbox.is_some() && crate::sandbox::settings(w, att).no_decay)
+    {
         return 1.0;
     }
     let vals = ATTACK_DECAY_VALUES;

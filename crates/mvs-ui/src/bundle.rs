@@ -17,7 +17,7 @@ pub use mvs_view::skins::{CENTRAL_PALETTE, CENTRAL_PALETTE_VECTORS};
 /// A UI bundle.
 #[derive(Debug, Default)]
 pub struct Bundle {
-    /// Full-size post-match banners and stat icons, by object name.
+    /// Full-size post-match art and Sandbox portraits and icons, by object name.
     pub result_art: IndexMap<String, String>,
     /// The widget classes by name.
     pub widgets: IndexMap<String, ClassData>,
@@ -973,11 +973,71 @@ impl Bundle {
                 }
                 b.add_custom_maps(std::slice::from_ref(layout));
             }
+            // Sandbox uses UI_IGv3_State icons. Their textures by themselves are packed masks.
+            if let Ok(pack) = store.kind("material") {
+                for state in [
+                    "Armor",
+                    "Block",
+                    "Chicken",
+                    "ChillRadial",
+                    "Confetti",
+                    "DodgeBurst",
+                    "Ignite",
+                    "ProjectileArmor",
+                    "Silenced",
+                    "Smell",
+                    "Thorn",
+                    "Weak",
+                ] {
+                    let name = format!("MI_State_{state}");
+                    let path = format!("/Game/Panda_Main/UI/In-Game/States/{name}.{name}");
+                    if pack.has(&path) {
+                        b.materials.entry(name).or_insert(path);
+                    }
+                }
+            }
             if let Ok(pack) = store.kind("texture") {
                 for path in pack.paths() {
                     if let Some((_, name)) = path.rsplit_once('.')
                         && ((name.starts_with("UI_Banner_") && name.ends_with("_Full"))
                             || name.starts_with("FullPortrait_")
+                            || name.starts_with("UI_AbilityIcons_")
+                            || name.starts_with("portrait_mastery_")
+                            || name.ends_with("_EoGMastery_Icon")
+                            || name.starts_with("XB-Icon-")
+                            || name.starts_with("PS_DualSense_Icon_")
+                            || matches!(
+                                name,
+                                "PS-Icon-X"
+                                    | "PS-Icon-CIRCLE"
+                                    | "PS-Icon-SQUARE"
+                                    | "PS-Icon-LEFT-STICK"
+                                    | "PS-Icon-L1"
+                                    | "PS-Icon-R1"
+                                    | "PS_Dualsense_Icon_Touchpad"
+                            )
+                            || matches!(
+                                name,
+                                "ui_icons_arrowsingle"
+                                    | "ui_icons_beaker"
+                                    | "ui_icons_botpc"
+                                    | "ui_icons_checkmark"
+                                    | "ui_icons_controller"
+                                    | "ui_icons_custom"
+                                    | "ui_icons_dice"
+                                    | "ui_icons_downarrow"
+                                    | "ui_icons_party"
+                                    | "ui_icons_perks"
+                                    | "ui_icons_sliders"
+                                    | "ui_icons_star"
+                                    | "ui_icons_warning"
+                                    | "ui_icons_box"
+                                    | "ui_icons_minus"
+                                    | "C017_Plasma_UI"
+                                    | "T_ArrowUP_01"
+                                    | "T_ShaggySandwich02"
+                                    | "sandwich2"
+                            )
                             || (name.starts_with("UI_Stat_") && name.ends_with("_Icon"))
                             || matches!(
                                 name,

@@ -7,7 +7,6 @@
 
 use std::any::Any;
 
-use mvs_protocol::lobby_rules::{LobbyOptions, OptionKey, OptionValue};
 use serde_json::json;
 
 use crate::bundle::{MapInfo, Rgba, RosterEntry, SkinInfo};
@@ -21,19 +20,18 @@ use crate::menu::screens::lab_selectors::{
 };
 use crate::menu::screens::move_list::toggle_movelist;
 use crate::menu::screens::stage_select::{self, StagePick, StageSelect, StageSpec};
-use crate::menu::training_config::{LAB_EXPERT, LabConfig, LabPlayerConfig, empty_lab_player};
+use crate::menu::training_config::{LAB_EXPERT, LabConfig, LabGuest, LabPlayerConfig, SandboxBlock, empty_lab_player};
 use crate::menu::view::MenuView;
 use crate::menu::widgets::common::{self, Quadrilateral, fill_page, palette_entry};
 use crate::menu::widgets::controls::buttons::{
     ButtonMain, ButtonSecondary, ButtonSecondaryVertical, IconButton, ToggleSwitch,
 };
 use crate::menu::widgets::controls::drop_menu::DropMenu;
-use crate::menu::widgets::controls::interactor::{FocusedCommon, batch_set_context, set_focused, set_interactable};
+use crate::menu::widgets::controls::interactor::{
+    FocusedCommon, batch_set_context, set_focused, set_interactable, set_is_enabled,
+};
 use crate::menu::widgets::controls::tooltip::close_all_tooltips;
 use crate::menu::widgets::controls::{bind, find, prop, prop_f64, quad_color, wd};
-use crate::menu::widgets::custom_settings::{
-    CustomGameSettings, LobbyView, OptionRequest, SettingsPage, lab_experimental_page,
-};
 use crate::menu::widgets::nav::GlobalNav;
 use crate::menu::widgets::perks::{
     LoadoutPick, Perk, PerksEquipper, PerksLoadout, PerksSaved, perk_data, perk_list_pictures, perk_pictures,
@@ -482,12 +480,13 @@ const PP_KICK: u32 = 8;
 const PP_DAMAGE: u32 = 9;
 /// OnClosed of BEHAVIOR_MENUS[i] is PP_MENU_CLOSED + i.
 const PP_MENU_CLOSED: u32 = 10;
+const PP_ADD_PLAYER: u32 = PP_MENU_CLOSED + BEHAVIOR_MENUS.len() as u32;
 
 /// EditPerksEvent(Player Index, Player Panel, Perk Slot, the panel's fighter, its perks).
 pub type EditPerks = (i32, WidgetId, i32, Option<String>, Vec<Option<String>>);
 
-/// Deviation: Invite Player, Promote To Leader and the kick dialog of a human slot need other players (no online
-/// Lab); the purchase box stays collapsed.
+/// Deviation: Add Player seats a local guest on a spare device. The host can edit
+/// or remove them directly, with no online invitation, promote action or kick dialog.
 #[derive(Debug, Default)]
 pub struct LabPlayerPanel {
     /// PlayerRemovedEvent(panel, its account).
@@ -498,6 +497,7 @@ pub struct LabPlayerPanel {
     pub is_leader: bool,
     pub is_occupied: bool,
     pub is_bot: bool,
+    is_guest: bool,
     character: Option<String>,
     skin: String,
     team_index: i32,
@@ -580,16 +580,42 @@ impl LabPlayerPanel {
         self.update_appearance(cx);
     }
 
-    /// btn_InviteBot OnClick @8532 -> @6692: the slot becomes "Bot<index>" on the team of its index, with the
-    /// panel's fighter (none, i.e. Random, once the panel was filled from an empty slot) and behaviour.
-    fn populate_with_bot(&mut self, cx: &mut Cx<'_>) {
-        self.toggle_invite_menu(cx, false);
-        if !local_leads(cx) {
+    fn guest_device(&self, cx: &Cx<'_>) -> Option<LabGuest> {
+        let session = cx.lab.as_ref()?;
+        if self.is_occupied || !self.account_id.is_empty() || !local_leads(cx) || session.is_matchmaking() {
+            return None;
+        }
+        let device = session.guest_device()?;
+        // A second click can arrive before the next controller poll.
+        (!session.config().players.iter().any(|p| p.guest_device() == Some(device))).then_some(device)
+    }
+
+    fn update_guest_button(&self, cx: &mut Cx<'_>) {
+        let can_add = self.guest_device(cx).is_some();
+        let i = inter(cx, "btn_InvitePlayer");
+        set_interactable(cx, i, can_add);
+        set_vis(cx, "btn_InvitePlayer", if can_add { Vis::SelfHitTestInvisible } else { Vis::Collapsed });
+        // The build's label under the plus says Add Bot. Hide it when focus reveals two choices.
+        let bot_only = !can_add && local_leads(cx);
+        set_vis(cx, "addPlayerLabel", if bot_only { Vis::SelfHitTestInvisible } else { Vis::Collapsed });
+    }
+
+    /// btn_InviteBot OnClick @8532 -> @6692: the bot takes its slot's team and fighter (Random for an empty
+    /// slot). A local guest starts with the same choices, controlled by the device in their account ID.
+    fn populate_slot(&mut self, cx: &mut Cx<'_>, guest_device: Option<LabGuest>) {
+        if self.is_occupied || !self.account_id.is_empty() || !local_leads(cx) {
             return;
         }
-        self.is_bot = true;
+        self.toggle_invite_menu(cx, false);
         let idx = Self::player_index(cx);
-        self.account_id = format!("Bot{idx}");
+        self.is_guest = guest_device.is_some();
+        self.is_bot = !self.is_guest;
+        self.account_id = if let Some(device) = guest_device {
+            set_text(cx, "nameLabel", &format!("{} {}", custom_text::LOCAL_PLAYER_NAME, idx + 1));
+            device.account_id()
+        } else {
+            format!("Bot{idx}")
+        };
         self.set_occupied(cx, true);
         self.team_index = idx as i32;
         self.update_server_config(cx);
@@ -709,9 +735,11 @@ impl LabPlayerPanel {
     pub fn populate_panel_from_config(&mut self, cx: &mut Cx<'_>, c: &LabPlayerConfig, leader: &str) {
         self.account_id = c.account_id.clone();
         self.is_leader = c.account_id == leader;
+        self.is_guest = c.guest_device().is_some();
         #[cfg(feature = "custom-fighters")]
         {
-            let mine = c.bot_difficulty == 0 && cx.lab.as_ref().is_some_and(|s| s.me() == c.account_id);
+            let mine =
+                self.is_guest || (c.bot_difficulty == 0 && cx.lab.as_ref().is_some_and(|s| s.me() == c.account_id));
             let card = find(cx, "UI_LAB_PlayerPanel_Character");
             run_on::<LabPlayerPanelCharacter>(cx, card, move |p, _| p.local_human = mine);
         }
@@ -770,7 +798,7 @@ impl LabPlayerPanel {
             };
             set_text(cx, "nameLabel", &t);
         }
-        self.enable_interactors(cx, local, self.is_bot, leads);
+        self.enable_interactors(cx, local, self.is_bot || self.is_guest, leads);
         self.toggle_invite_menu(cx, false);
         set_vis(cx, "emptyContainer", if self.is_occupied { Vis::Hidden } else { Vis::SelfHitTestInvisible });
         set_vis(cx, "contentContainer", if self.is_occupied { Vis::SelfHitTestInvisible } else { Vis::Hidden });
@@ -786,11 +814,15 @@ impl LabPlayerPanel {
         set_vis(
             cx,
             "Btn_MakeLeader",
-            if self.is_leader || self.is_bot || !leads { Vis::Collapsed } else { Vis::SelfHitTestInvisible },
+            if self.is_leader || self.is_bot || self.is_guest || !leads {
+                Vis::Collapsed
+            } else {
+                Vis::SelfHitTestInvisible
+            },
         );
         set_vis(cx, "MeHeader", Vis::Hidden);
         let kick = find(cx, "UI_ButtonSecondary");
-        let icon = if self.is_bot { "ui_icons_x" } else { "ui_icons_kick" }.to_string();
+        let icon = if self.is_bot || self.is_guest { "ui_icons_x" } else { "ui_icons_kick" }.to_string();
         cx.visit::<ButtonSecondary, _>(kick, |b, cx| b.set_icon(cx, Some(icon)));
         let team = team_color(cx, self.team_index);
         set_color(cx, "teamHeaderBG", team);
@@ -804,15 +836,15 @@ impl LabPlayerPanel {
     }
 
     /// EnableInteractors(bIsLocalPlayer, bIsBot, bAmILeader).
-    fn enable_interactors(&mut self, cx: &mut Cx<'_>, local: bool, bot: bool, leads: bool) {
-        for n in ["UI_ButtonSecondary", "btn_InvitePlayer", "btn_InviteBot", "Btn_MakeLeader"] {
+    fn enable_interactors(&mut self, cx: &mut Cx<'_>, local: bool, bot_or_guest: bool, leads: bool) {
+        self.update_guest_button(cx);
+        for n in ["UI_ButtonSecondary", "btn_InviteBot", "Btn_MakeLeader"] {
             let i = inter(cx, n);
             set_interactable(cx, i, leads);
         }
         set_color(cx, "addIcon", if leads { ADD_ICON } else { ADD_ICON_OFF });
-        set_vis(cx, "addPlayerLabel", if leads { Vis::SelfHitTestInvisible } else { Vis::Collapsed });
         set_opacity(cx, "emptyContainer", if leads { 1.0 } else { 0.5 });
-        let edit = local || (bot && leads);
+        let edit = local || (bot_or_guest && leads);
         for n in ["buttonTeamDecrement", "buttonTeamIncrement"] {
             let i = inter(cx, n);
             set_interactable(cx, i, edit);
@@ -908,12 +940,24 @@ impl Controller for LabPlayerPanel {
         // the row's EditPerksEvent @7422
         let perks = find(cx, "UI_LAB_PlayerPanel_Perks");
         cx.visit::<LabPlayerPanelPerks, _>(perks, |p, _| p.edit_perks_event.add(Handler { owner: me, id: PP_PERKS }));
+        let add = find(cx, "btn_InvitePlayer");
+        // The build disables this whole button in Slate. The child interactor
+        // now controls availability as local controllers connect or disconnect.
+        set_is_enabled(cx, add, true);
+        cx.view.tree_mut().set_prop(
+            add,
+            "buttonLabel",
+            json!({ "CultureInvariantString": custom_text::LAB_ADD_PLAYER }),
+        );
+        let label = cx.view.tree().find_in(add, "label");
+        wd(cx, label).text = custom_text::LAB_ADD_PLAYER.into();
+        on_click_of::<ButtonSecondaryVertical>(cx, "btn_InvitePlayer", |b| &mut b.on_click, PP_ADD_PLAYER);
         // btn_InviteBot @8660
         on_click_of::<ButtonSecondaryVertical>(cx, "btn_InviteBot", |b| &mut b.on_click, PP_ADD_BOT);
         // buttonTeamIncrement @6522, buttonTeamDecrement @6542
         on_click_of::<IconButton>(cx, "buttonTeamIncrement", |b| &mut b.on_click, PP_TEAM_UP);
         on_click_of::<IconButton>(cx, "buttonTeamDecrement", |b| &mut b.on_click, PP_TEAM_DOWN);
-        // UI_ButtonSecondary (kick) @11774: a bot goes without the dialog
+        // UI_ButtonSecondary (kick) @11774: bots and local guests go without the dialog
         on_click_of::<ButtonSecondary>(cx, "UI_ButtonSecondary", |b| &mut b.on_click, PP_KICK);
         // settingStartingDamage OnValueChanged @9617
         let dmg = find(cx, "settingStartingDamage");
@@ -933,6 +977,10 @@ impl Controller for LabPlayerPanel {
     /// SizeBoxes around the sub menus (SizeBox, SizeBox_4, SizeBox_2, SizeBox_5), which are the Fill slots of
     /// settingsContainer: a collapsed box takes no share, so the one that shows sits right under menuBehavior.
     fn tick(&mut self, cx: &mut Cx<'_>, _dt: f64) {
+        // Controllers can connect or disconnect while the Lab menu stays open.
+        if !self.is_occupied {
+            self.update_guest_button(cx);
+        }
         let id = self.menu_id(cx, "menuBehavior");
         let vis = |on: bool| if on { Vis::Visible } else { Vis::Collapsed };
         let rows = [
@@ -969,11 +1017,16 @@ impl Controller for LabPlayerPanel {
                     self.update_server_config(cx);
                 }
             }
-            PP_ADD_BOT => self.populate_with_bot(cx),
+            PP_ADD_BOT => self.populate_slot(cx, None),
+            PP_ADD_PLAYER => {
+                if let Some(device) = self.guest_device(cx) {
+                    self.populate_slot(cx, Some(device));
+                }
+            }
             PP_TEAM_UP => self.switch_team(cx, 1),
             PP_TEAM_DOWN => self.switch_team(cx, -1),
             PP_KICK => {
-                if self.is_bot {
+                if self.is_bot || self.is_guest {
                     let me = cx.w;
                     let ev = (me, self.account_id.clone());
                     cx.emit(self, |c| &c.player_removed, &ev);
@@ -1052,8 +1105,9 @@ impl LabMapInfo {
             maps: cx.view.multiplayer_maps(),
             picked: self.selected_map.iter().map(|m| m.name.clone()).collect(),
             rules: custom_text::RULES_LAB.to_string(),
-            // (the port's own: the live stage in the match's place, the program's `lab_backdrop`)
-            backdrop: true,
+            // The live backdrop takes the match's level even when the picker is cancelled.
+            // Keep the experiment in the renderer until Resume commits a different stage.
+            backdrop: !cx.lab.as_ref().is_some_and(|s| s.sandbox_running()),
             weather: true,
             ..StageSpec::default()
         };
@@ -1157,17 +1211,12 @@ const LP_QUIT_CONFIRM: u32 = 14;
 const LP_HIDE_PERKS: u32 = 15;
 const LP_PERKS_SAVED: u32 = 16;
 const LP_PERKS_EXITED: u32 = 17;
-const LP_ANALYSIS: u32 = 20;
-const LP_EXPERIMENTAL: u32 = 18;
-const LP_MUTATORS: u32 = 19;
 
-/// (the port's own) The Lab's Experimental Settings page: its sections Defense and Mutators (`lab_experimental_page`).
-pub const LAB_EXPERIMENTAL_MODAL: &str = "labExperimental";
-
-/// Deviation: Move List and the online session button are not wired; Show Hitstun Combo, Show Juggle Combo, Instant
-/// Cooldowns and Hazards Enabled keep their state but the port has no such feature yet.
+/// The Lab pause panel keeps the current lineup, stage and settings between visits.
 #[derive(Debug, Default)]
 pub struct LabPanel {
+    /// Preserve the player's localized Resume Training label while preparing Lab Tools.
+    resume_text: Option<String>,
     current_perks_player_index: i32,
     quitting: bool,
     /// The page has been opened once (the build's lazy equipper is built then: the dismisser answers from then on).
@@ -1189,18 +1238,47 @@ impl LabPanel {
         cx.visit::<ToggleSwitch, _>(t, move |t, cx| t.set_on(cx, on));
     }
 
-    /// (the port's own) Analysis Mode's switch says why the match its menu goes back to cannot run it.
-    fn label_analysis(cx: &mut Cx<'_>) {
+    /// Keep the switch in sync while the tools prepare or the Lab joins a queue.
+    fn update_lab_tools(&mut self, cx: &mut Cx<'_>) {
         let Some(s) = cx.lab.as_ref() else { return };
-        let label = if s.is_matchmaking() {
-            custom_text::ANALYSIS_QUEUE
-        } else if s.config().players.iter().filter(|p| !p.account_id.is_empty()).count() != 2 {
-            custom_text::ANALYSIS_TWO
-        } else {
-            custom_text::ANALYSIS_MODE
+        let block = s.sandbox_block();
+        let sandbox = s.sandbox_on();
+        let running = s.sandbox_running();
+        let mut waiting = s.sandbox_waiting();
+        if waiting
+            && (!self.can_exit(cx) || Manager::is_dialog_active(cx.view) || cx.view.manager.has_active_context_menus())
+            && let Some(s) = cx.lab.as_mut()
+        {
+            // Opening another page or dialog should not resume a fight behind it.
+            s.pause(false);
+            waiting = false;
+        }
+        if waiting != self.resume_text.is_some() {
+            let button = find(cx, "buttonResume");
+            let label = cx.view.tree().find_in(button, "label");
+            if let Some(text) = self.resume_text.take() {
+                wd(cx, label).text = text;
+            } else {
+                self.resume_text =
+                    Some(std::mem::replace(&mut wd(cx, label).text, custom_text::LAB_TOOLS_CANCEL_WAIT.into()));
+            }
+        }
+        let label = match block {
+            Some(SandboxBlock::Queue) => custom_text::LAB_TOOLS_QUEUE,
+            Some(SandboxBlock::Depth3d) => custom_text::LAB_TOOLS_2D,
+            None if running && !sandbox => custom_text::LAB_TOOLS_LEAVE,
+            None => custom_text::LAB_TOOLS_LABEL,
         };
-        let t = find(cx, "toggleAnalysis");
-        cx.visit::<ToggleSwitch, _>(t, |t, cx| t.set_label(cx, label));
+        let t = find(cx, "toggleSandbox");
+        cx.visit::<ToggleSwitch, _>(t, |t, cx| {
+            t.set_label(cx, label);
+            if t.is_on != sandbox {
+                t.set_on(cx, sandbox);
+            }
+        });
+        let i = inter(cx, "toggleSandbox");
+        set_interactable(cx, i, block.is_none());
+        set_opacity(cx, "toggleSandbox", if block.is_none() { 1. } else { 0.55 });
     }
 
     fn panels(cx: &Cx<'_>) -> Vec<WidgetId> {
@@ -1224,13 +1302,8 @@ impl LabPanel {
         if let Some(s) = cx.lab.as_mut() {
             s.request_authority_config();
         }
-        // (the port's own) the Lab Tools switch as its store holds it
-        let on = cx.prefs.lab.tools_on;
-        Self::set_toggle(cx, "toggleLabTools", on);
-        let analysis = cx.lab.as_ref().is_some_and(|s| s.analysis_on());
-        Self::set_toggle(cx, "toggleAnalysis", analysis);
         self.poll_config(cx);
-        Self::label_analysis(cx);
+        self.update_lab_tools(cx);
     }
 
     /// TrainingGameState.OnTrainingConfigUpdateFromServer -> HandleServerUpdateConfig.
@@ -1247,12 +1320,13 @@ impl LabPanel {
         }
         let map_info = Self::map_info(cx);
         // @488-689: the map and the three match toggles are the leader's
+        let running = cx.lab.as_ref().is_some_and(|s| s.sandbox_running());
         let leader = cx.lab.as_ref().is_some_and(|s| c.leader_account_id == s.me());
         let mi = LabMapInfo::interactor_of(cx, map_info);
         set_interactable(cx, mi, leader);
         for n in ["toggleNoCooldowns", "toggleSameAttack", "toggleHazardsEnabled"] {
             let i = inter(cx, n);
-            set_interactable(cx, i, leader);
+            set_interactable(cx, i, leader && !running);
         }
         let count = Self::player_count(cx);
         // @12381 SetMap(Server Config.SelectedMap)
@@ -1265,80 +1339,8 @@ impl LabPanel {
         });
         Self::set_toggle(cx, "toggleNoCooldowns", c.instant_cooldowns);
         Self::set_toggle(cx, "toggleSameAttack", c.same_attack_penalty);
-        // (the port's own) the Experimental Settings page and its section pages, while up
-        if let Some(m) = cx.view.manager.get_modal(LAB_EXPERIMENTAL_MODAL) {
-            let view = Self::experimental_view(c, leader);
-            cx.visit::<CustomGameSettings, _>(m, |s, cx| s.refresh(cx, Some(view)));
-        }
         // @12543-12640: the active match config's AllowHazards
         Self::set_toggle(cx, "toggleHazardsEnabled", c.allow_hazards);
-    }
-
-    /// (the port's own) What the Experimental Settings and Chaos Wheel pages read of the Lab: its KO Zoom, Parry,
-    /// mutators and wheel, the leader's to change.
-    fn experimental_view(c: &LabConfig, leader: bool) -> LobbyView {
-        let options = LobbyOptions {
-            mutators: c.mutators,
-            wheel: c.wheel,
-            parry: c.parry,
-            ko_zoom: c.ko_zoom,
-            dodge: c.dodge,
-            ..LobbyOptions::default()
-        };
-        LobbyView { leader, team_style: 0, options, online: false }
-    }
-
-    /// (the port's own) Experimental Settings or the Chaos Wheel: a page over the menu; a change goes to the config
-    /// at once and restarts the match at the unpause.
-    fn show_page(cx: &mut Cx<'_>, modal: &str, page: SettingsPage) {
-        let Some(s) = cx.lab.as_ref() else { return };
-        let view = Self::experimental_view(s.config(), s.config().leader_account_id == s.me());
-        let Some(m) = Manager::show_modal(cx, "CustomGameSettings", modal, "", "") else { return };
-        let me = cx.w;
-        cx.visit::<CustomGameSettings, _>(m, |s, cx| {
-            s.on_option.add(Handler { owner: me, id: LP_MUTATORS });
-            s.bind(cx, view, page);
-        });
-    }
-
-    /// (the port's own) A button of `like`'s kind (Btn_MovesList's) under it, named `name` with the label `label`, its
-    /// click the handler `id`.
-    fn button_under(cx: &mut Cx<'_>, like: WidgetId, name: &str, label: &str, id: u32) -> Option<WidgetId> {
-        let me = cx.w;
-        let (user, props, parent, at) = {
-            let t = cx.view.tree();
-            let parent = t.widget(like).parent;
-            let at = parent.and_then(|p| t.widget(p).children.iter().position(|c| *c == like));
-            (t.user_class(like).map(str::to_string), t.props(like).clone(), parent, at)
-        };
-        let (Some(user), Some(parent)) = (user, parent) else { return None };
-        let b = MenuView::create(cx, &user);
-        {
-            let (pad, ha, va, fill) = {
-                let m = cx.view.tree().widget(like);
-                (m.pad, m.h_align, m.v_align, m.fill)
-            };
-            let t = cx.view.tree_mut();
-            if let Some(o) = props.as_object() {
-                for (k, v) in o {
-                    t.set_prop(b, k, v.clone());
-                }
-            }
-            // (Move List's icon is a list's: none here)
-            t.set_prop(b, "icon", serde_json::Value::Null);
-            let w = t.widget_mut(b);
-            w.name = name.into();
-            w.pad = pad;
-            w.h_align = ha;
-            w.v_align = va;
-            w.fill = fill;
-        }
-        MenuView::add_child(cx, parent, b, at.map(|a| a + 1));
-        cx.visit::<ButtonSecondary, _>(b, |x, cx| {
-            x.init(cx, label);
-            x.on_click.add(Handler { owner: me, id });
-        });
-        Some(b)
     }
 
     /// SetFocused @6867.
@@ -1357,13 +1359,11 @@ impl LabPanel {
             "toggleJuggleCombo",
             "toggleHitboxes",
             "toggleHurtboxes",
-            "toggleLabTools",
-            "toggleAnalysis",
+            "toggleSandbox",
         ];
         let mut l = vec![inter(cx, "buttonResume")];
         l.extend(toggles.iter().map(|n| inter(cx, n)));
         l.push(inter(cx, "Btn_MovesList"));
-        l.push(inter(cx, "Btn_Experimental"));
         batch_set_context(cx, &l, ctx);
         for p in Self::panels(cx) {
             let c = ctx.to_string();
@@ -1519,9 +1519,6 @@ impl Controller for LabPanel {
         on_click_of::<ButtonMain>(cx, "buttonResume", |b| &mut b.on_click, LP_RESUME);
         // Btn_MovesList OnClick @15747: TrainingGameState.ToggleMovelist
         on_click_of::<ButtonSecondary>(cx, "Btn_MovesList", |b| &mut b.on_click, LP_MOVES);
-        // (the port's own) Experimental Settings and the Chaos Wheel, buttons of Btn_MovesList's kind under it
-        let moves = find(cx, "Btn_MovesList");
-        Self::button_under(cx, moves, "Btn_Experimental", custom_text::EXPERIMENTAL_BUTTON, LP_EXPERIMENTAL);
         // PlayerRemovedEvent -> OnPlayerRemoved @10040; EditPerksEvent -> OnEditPerks (@5347 / @5429)
         for p in Self::panels(cx) {
             cx.visit::<LabPlayerPanel, _>(p, |p, _| {
@@ -1538,43 +1535,37 @@ impl Controller for LabPanel {
             e.perks_saved_event.add(Handler { owner: me, id: LP_PERKS_SAVED });
             e.exited_event.add(Handler { owner: me, id: LP_PERKS_EXITED });
         });
-        // Both switches use the layout of Hazards Enabled. Analysis belongs to the current Lab session.
+        // The extra switch belongs to this Lab session. Match the Hazards Enabled row.
         let hazards = find(cx, "toggleHazardsEnabled");
-        let analysis = cx.lab.as_ref().is_some_and(|s| s.analysis_on());
-        for (name, label, on, id) in [
-            ("toggleLabTools", custom_text::LAB_TOOLS_LABEL, cx.prefs.lab.tools_on, LP_TOOLS),
-            ("toggleAnalysis", custom_text::ANALYSIS_MODE, analysis, LP_ANALYSIS),
-        ] {
-            let tw = MenuView::create(cx, "UI_ToggleSwitchRework");
-            {
-                let props = cx.view.tree().props(hazards).clone();
-                let t = cx.view.tree_mut();
-                t.widget_mut(tw).name = name.into();
-                if let Some(o) = props.as_object() {
-                    for (k, v) in o {
-                        t.set_prop(tw, k, v.clone());
-                    }
-                }
-                t.set_prop(tw, "LabelText", json!({ "CultureInvariantString": label }));
-                t.set_prop(tw, "Tooltip", serde_json::Value::Null);
-                let h = t.widget(hazards);
-                let (pad, ha, va, fill, parent) = (h.pad, h.h_align, h.v_align, h.fill, h.parent);
-                let w = t.widget_mut(tw);
-                w.pad = pad;
-                w.h_align = ha;
-                w.v_align = va;
-                w.fill = fill;
-                if let Some(p) = parent {
-                    MenuView::add_child(cx, p, tw, None);
+        let tools = MenuView::create(cx, "UI_ToggleSwitchRework");
+        {
+            let props = cx.view.tree().props(hazards).clone();
+            let t = cx.view.tree_mut();
+            t.widget_mut(tools).name = "toggleSandbox".into();
+            if let Some(o) = props.as_object() {
+                for (k, v) in o {
+                    t.set_prop(tools, k, v.clone());
                 }
             }
-            cx.visit::<ToggleSwitch, _>(tw, |t, cx| {
-                t.set_on(cx, on);
-                t.on_toggle_changed.add(Handler { owner: me, id });
-            });
+            t.set_prop(tools, "LabelText", json!({ "CultureInvariantString": custom_text::LAB_TOOLS_LABEL }));
+            t.set_prop(tools, "Tooltip", serde_json::Value::Null);
+            let h = t.widget(hazards);
+            let (pad, ha, va, fill, parent) = (h.pad, h.h_align, h.v_align, h.fill, h.parent);
+            let w = t.widget_mut(tools);
+            w.pad = pad;
+            w.h_align = ha;
+            w.v_align = va;
+            w.fill = fill;
+            if let Some(p) = parent {
+                MenuView::add_child(cx, p, tools, None);
+            }
         }
-        // (the port's own) the other settings but Hazards Enabled are on the Lab Tools panel's Settings page:
-        // collapsed here
+        let on = cx.lab.as_ref().is_some_and(|s| s.sandbox_on());
+        cx.visit::<ToggleSwitch, _>(tools, |t, cx| {
+            t.set_on(cx, on);
+            t.on_toggle_changed.add(Handler { owner: me, id: LP_TOOLS });
+        });
+        // Deviation: Lab Tools groups the combo and combat switches in the full editor.
         for n in ["toggleHitstunCombo", "toggleJuggleCombo", "toggleNoCooldowns", "toggleSameAttack"] {
             set_vis(cx, n, Vis::Collapsed);
         }
@@ -1614,7 +1605,7 @@ impl Controller for LabPanel {
 
     fn tick(&mut self, cx: &mut Cx<'_>, _dt: f64) {
         self.poll_config(cx);
-        Self::label_analysis(cx);
+        self.update_lab_tools(cx);
     }
 
     fn handle(&mut self, cx: &mut Cx<'_>, id: u32, arg: &dyn Any) {
@@ -1627,26 +1618,9 @@ impl Controller for LabPanel {
             }
             LP_RESUME => self.resume(cx),
             LP_MOVES => toggle_movelist(cx),
-            LP_ANALYSIS => {
+            LP_TOOLS => {
                 if let (Some(s), Some(&on)) = (cx.lab.as_mut(), arg.downcast_ref::<bool>()) {
-                    s.set_analysis(on);
-                }
-            }
-            LP_EXPERIMENTAL => Self::show_page(cx, LAB_EXPERIMENTAL_MODAL, lab_experimental_page()),
-            LP_MUTATORS => {
-                if let Some(&(key, value)) = arg.downcast_ref::<OptionRequest>()
-                    && let Some(s) = cx.lab.as_mut()
-                {
-                    let mut c = s.config().clone();
-                    match (key, value) {
-                        (_, OptionValue::Set(m)) => c.mutators = m,
-                        (_, OptionValue::Wheel(o)) => c.wheel = o,
-                        (_, OptionValue::Dodge(o)) => c.dodge = o,
-                        (OptionKey::Parry, OptionValue::Bool(b)) => c.parry = b,
-                        (OptionKey::KoZoom, OptionValue::Bool(b)) => c.ko_zoom = b,
-                        (_, OptionValue::Bool(_) | OptionValue::Count(_)) => return,
-                    }
-                    s.request_config_update(c);
+                    s.set_sandbox(on);
                 }
             }
             LP_REMOVED => {
@@ -1673,10 +1647,6 @@ impl Controller for LabPanel {
                     let eq = find(cx, "UI_Perks_Equipper");
                     run_on::<PerksEquipper>(cx, eq, |e, cx| e.ready(cx, false));
                 }
-            }
-            LP_TOOLS => {
-                let Some(&on) = arg.downcast_ref::<bool>() else { return };
-                cx.prefs.lab.tools_on = on;
             }
             LP_MAP => {
                 if let (Some(m), Some(s)) = (arg.downcast_ref::<MapInfo>(), cx.lab.as_mut()) {
@@ -1706,6 +1676,9 @@ impl Controller for LabPanel {
             }
             // OnQuitConfirm @12690
             LP_QUIT_CONFIRM => {
+                if cx.lab.as_mut().is_some_and(|s| s.quit_sandbox()) {
+                    return;
+                }
                 self.quitting = true;
                 if cx.lab.as_ref().is_some_and(|s| s.is_matchmaking()) {
                     if let Some(s) = cx.lab.as_mut() {

@@ -603,7 +603,7 @@ fn drop_view(fx: &mut Fx, v: Option<ActorView>) {
 /// The zone decal (and Velma's grenade decal; `default` the material where the component names none): UE world
 /// (X depth, Y = -sim x, Z = sim y): the root, plus the relative location through the actor's rotation; DecalSize x
 /// RelativeScale3D x the root scale as the half extents; Team the owner's colour index.
-pub(super) fn zone_decal(
+pub(in crate::fx) fn zone_decal(
     dc: &Props,
     default: &str,
     seq: i32,

@@ -22,6 +22,7 @@ use mvs_sim::input::{AttackBtn, Btn, Order, canon_input};
 use mvs_ui::bindings::{Bindings, PAD_BUTTONS};
 use mvs_ui::menu::input::{LEFT_STICK_DEAD_ZONE, RIGHT_STICK_DEAD_ZONE, STICK_MOUSE_GRACE, Touch};
 use mvs_ui::menu::local_play_match::{InputSource, keyboard_source, local_player_of};
+use mvs_ui::menu::training_config::LabGuest;
 use pad::{PadState, Pads};
 use stick::{DirKey, MoveStick, massage_axis};
 
@@ -91,9 +92,10 @@ impl Action {
 pub enum DeviceKind {
     /// The keyboard and the mouse alone.
     Kbm,
-    /// The build's device 0: the keyboard, the mouse and the main pad (`Devices::main_pad`; the one human of every
-    /// match but Local Play).
+    /// The build's device 0: the keyboard, the mouse and the main pad. The Lab starts here.
     KbmPad0,
+    /// The Lab host after the keyboard and mouse have been assigned to a guest.
+    MainPad,
     /// Controller id n's pad alone.
     Pad(usize),
     /// (the port's own) Keyboard n (the window's numbering) alone: a Local Play player on a keyboard of its own.
@@ -346,19 +348,6 @@ impl InputDevice {
             self.held.add(k);
             if let Action::Dir(d) = k {
                 self.stick.dir_action(d, true);
-            }
-        }
-    }
-
-    /// A mouse press taken back before any read saw it (a click the Lab Tools' panel took:
-    /// the panel's capture listener stops it before the game's): its actions neither held nor tapped.
-    pub fn take_back(&mut self, ks: &[Action]) {
-        for &k in ks {
-            self.tapped.delete(k);
-            if self.held.delete(k)
-                && let Action::Dir(d) = k
-            {
-                self.stick.dir_action(d, false);
             }
         }
     }
@@ -640,6 +629,54 @@ impl InputDevice {
     }
 }
 
+/// The buttons and sticks down when Lab Tools gives play back to the main pad.
+/// Leave the raw sample intact for menus. Release each control independently.
+#[derive(Debug)]
+struct SandboxPad {
+    slot: usize,
+    buttons: u16,
+    left: bool,
+    right: bool,
+}
+
+impl SandboxPad {
+    fn held(slot: usize, p: PadState) -> Self {
+        Self {
+            slot,
+            buttons: p.buttons,
+            left: p.lx.abs().max(p.ly.abs()) > LEFT_STICK_DEAD_ZONE,
+            right: p.rx.abs().max(p.ry.abs()) > RIGHT_STICK_DEAD_ZONE,
+        }
+    }
+
+    fn filter(&mut self, p: &mut PadState) {
+        let now = Self::held(self.slot, *p);
+        self.buttons &= now.buttons;
+        self.left &= now.left;
+        self.right &= now.right;
+        p.buttons &= !self.buttons;
+        if self.left {
+            p.lx = 0.;
+            p.ly = 0.;
+            p.stick_up = false;
+        }
+        if self.right {
+            p.rx = 0.;
+            p.ry = 0.;
+        }
+    }
+}
+
+/// The Lab's menu changes before the roster swap completes. During the swap, neither the
+/// newly selected guests nor those still playing should drive the host's menus or fighter.
+#[derive(Debug)]
+struct LabDevices {
+    keyboard_selected: bool,
+    keyboard_reserved: bool,
+    selected: [bool; pad::SLOTS],
+    reserved: [bool; pad::SLOTS],
+}
+
 /// The match's humans' devices and the raw events the window hands them.
 #[derive(Debug, Default)]
 pub struct Devices {
@@ -649,6 +686,8 @@ pub struct Devices {
     /// The keyboards' keys down, by keyboard (the window's numbering; a repeat is a key already down on its
     /// keyboard).
     keys_down: Vec<(usize, &'static str)>,
+    sandbox_keys: Vec<(usize, &'static str)>,
+    sandbox_pad: Option<SandboxPad>,
     /// The mouse pointer in client pixels of the window (WM_MOUSEMOVE); None while it is outside the window.
     pub pointer: Option<(f32, f32)>,
     /// The wheel's notches since the last `take_wheel` (up positive).
@@ -666,6 +705,7 @@ pub struct Devices {
     /// 'kbm+pad0''s pad (`main_pad`), and when it was last in use (None: not since it became the main one).
     main: Option<usize>,
     main_used: Option<std::time::Instant>,
+    lab_guests: Option<LabDevices>,
     /// A scripted run's pads (`script_pads`): Some, the poll gives controller id 0 this state (None: no pad) and
     /// reads no hardware.
     scripted: Option<Option<PadState>>,
@@ -732,17 +772,33 @@ impl Devices {
         std::mem::take(&mut self.touches)
     }
 
-    /// The mouse button `name`'s press taken back from the mouse's device (`InputDevice::take_back`).
-    pub fn take_back_mouse(&mut self, name: &str) {
-        if let Some(d) = self.mouse_device() {
-            let ks = d.key_actions(name);
-            d.take_back(&ks);
-        }
-    }
-
     /// Every device's `InputDevice::resume`.
     pub fn resume_all(&mut self) {
         for d in self.slots.iter_mut().flatten() {
+            d.resume();
+        }
+    }
+
+    /// Lab Tools may resume on a held attack or jump binding. Neither an OS repeat
+    /// nor a later gamepad poll should turn the held control into another press.
+    pub(crate) fn resume_sandbox(&mut self) {
+        if !self.lab_keyboard_reserved() {
+            self.sandbox_keys.clone_from(&self.keys_down);
+        }
+        self.sandbox_pad = match self.scripted {
+            Some(p) => p.map(|p| SandboxPad::held(0, p)),
+            None => self.main.and_then(|k| self.pads.state[k].map(|p| SandboxPad::held(k, p))),
+        };
+        for d in self.slots.iter_mut().flatten().filter(|d| matches!(d.kind, DeviceKind::KbmPad0 | DeviceKind::MainPad))
+        {
+            // Only the host used the menu. Keep the guests' inputs, including any held attacks.
+            // The next poll supplies the filtered sample. Keep no delayed stick jump or tilt.
+            d.pad = None;
+            d.rs_tilted = false;
+            d.rsx = 0.;
+            d.rsy = 0.;
+            d.stick_up_prev = false;
+            d.up_jump = UpToJump::default();
             d.resume();
         }
     }
@@ -763,6 +819,14 @@ impl Devices {
 
     /// Whether `s`'s input is menu player 0's: the one whose last device the menus keep.
     fn player_0s(&self, s: InputSource) -> bool {
+        if self.lab_guests.is_some() {
+            if let InputSource::Pad(k) = s {
+                return Some(k) == self.main;
+            }
+            if self.lab_keyboard_reserved() {
+                return false;
+            }
+        }
         let main = self.main.map_or(-1, |k| k as i64);
         local_player_of(s, main) == Some(0)
     }
@@ -837,6 +901,12 @@ impl Devices {
         } else {
             self.keys_down.retain(|k| *k != (n, name));
         }
+        if let Some(i) = self.sandbox_keys.iter().position(|k| *k == (n, name)) {
+            if !down {
+                self.sandbox_keys.swap_remove(i);
+            }
+            return;
+        }
         if down && !repeat && self.player_0s(keyboard_source(n)) {
             self.touches.push(Touch::Key(name));
         }
@@ -890,6 +960,7 @@ impl Devices {
     /// The window lost the keyboard: every held key of every keyboard let go.
     pub fn blur(&mut self) {
         self.keys_down.clear();
+        self.sandbox_keys.clear();
         for d in self.slots.iter_mut().flatten().filter(|d| d.keyboard()) {
             d.blur();
         }
@@ -933,7 +1004,94 @@ impl Devices {
         self.give_pads();
     }
 
-    /// 'kbm+pad0''s pad: the controller id of the pad the one human plays with, None with no pad.
+    /// Update the menu's reservations before polling or returning to play. A newly assigned guest
+    /// stops driving the host immediately, even during the delay before spawning.
+    pub(crate) fn reserve_lab_devices(&mut self, guests: impl IntoIterator<Item = LabGuest>) {
+        let mut selected = [false; pad::SLOTS];
+        let mut keyboard_selected = false;
+        for guest in guests {
+            match guest {
+                LabGuest::Pad(k) if k < pad::SLOTS => selected[k] = true,
+                LabGuest::Pad(_) => {}
+                LabGuest::KeyboardMouse => keyboard_selected = true,
+            }
+        }
+        let mut keyboard_reserved = keyboard_selected;
+        let mut reserved = selected;
+        for d in self.slots.iter().flatten() {
+            keyboard_reserved |= d.kind == DeviceKind::Kbm;
+            if let DeviceKind::Pad(k) = d.kind
+                && let Some(slot) = reserved.get_mut(k)
+            {
+                *slot = true;
+            }
+        }
+        self.lab_guests = Some(LabDevices { selected, reserved, keyboard_selected, keyboard_reserved });
+        if let Some(k) = self.main
+            && reserved[k]
+        {
+            self.pads.rumble(k, 0., 0.);
+            self.main = None;
+            self.main_used = None;
+            self.stick_at = None;
+            self.sandbox_pad = None;
+            if let Some(host) = self.device(0) {
+                host.pad = None;
+            }
+        }
+        // A new keyboard-and-pad device starts with gamepad labels, even if a guest took the only pad.
+        if self.main.is_none()
+            && reserved.contains(&true)
+            && let Some(host) = self.device(0)
+            && host.kind == DeviceKind::KbmPad0
+            && host.last_interaction == 0
+        {
+            host.last_interaction = 1;
+        }
+    }
+
+    /// The script feeds its own menu samples, so it must also skip the active and pending guests.
+    pub(crate) fn lab_pad_reserved(&self, id: usize) -> bool {
+        self.lab_guests.as_ref().is_some_and(|g| g.reserved.get(id) == Some(&true))
+    }
+
+    /// A disconnected host can still get back to the menu and remove a keyboard guest.
+    pub(crate) fn lab_keyboard_reserved(&self) -> bool {
+        self.main.is_some() && self.lab_guests.as_ref().is_some_and(|g| g.keyboard_reserved)
+    }
+
+    /// Prefer a spare pad. With one controller, split the host's default pair,
+    /// keeping the device they used to play. A removed guest can change seats.
+    pub(crate) fn lab_guest_device(&self, keyboard_host: bool) -> Option<LabGuest> {
+        let g = self.lab_guests.as_ref()?;
+        if let Some(k) =
+            (0..pad::SLOTS).find(|&k| self.pads.state[k].is_some() && !g.selected[k] && Some(k) != self.main)
+        {
+            return Some(LabGuest::Pad(k));
+        }
+        let main = self.main?;
+        if g.keyboard_selected {
+            return None;
+        }
+        Some(if keyboard_host && !g.keyboard_reserved { LabGuest::Pad(main) } else { LabGuest::KeyboardMouse })
+    }
+
+    /// After leaving the Lab the menus can use any connected pad again, even before the next match seats players.
+    pub(crate) fn release_lab_pads(&mut self) {
+        if self.lab_guests.take().is_some() {
+            for slot in &mut self.slots {
+                if let Some(d) = slot {
+                    match d.kind {
+                        DeviceKind::Pad(_) | DeviceKind::Kbm => *slot = None,
+                        DeviceKind::MainPad => d.kind = DeviceKind::KbmPad0,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    /// The keyboard and mouse player's pad, if one is available.
     pub fn main_pad(&self) -> Option<usize> {
         self.main
     }
@@ -946,7 +1104,15 @@ impl Devices {
     // Deviation: the build's player 0 reads controller id 0 alone, so a virtual or unused pad that took id 0 leaves
     // the player's own pad unread.
     fn choose_main(&mut self, now: std::time::Instant) {
-        let state = self.pads.state;
+        let mut state = self.pads.state;
+        if let Some(guests) = &self.lab_guests {
+            // Only the host's candidate list changes. Guest devices still read the raw states.
+            for (pad, reserved) in state.iter_mut().zip(guests.reserved) {
+                if reserved {
+                    *pad = None;
+                }
+            }
+        }
         if self.main.is_none_or(|k| state[k].is_none()) {
             self.main = state.iter().position(Option::is_some);
             self.main_used = None;
@@ -962,7 +1128,7 @@ impl Devices {
             return;
         }
         if self.main_used.is_some_and(|t| now.duration_since(t) < MAIN_PAD_IDLE)
-            || self.slots.iter().flatten().any(|d| matches!(d.kind, DeviceKind::Pad(_)))
+            || (self.lab_guests.is_none() && self.slots.iter().flatten().any(|d| matches!(d.kind, DeviceKind::Pad(_))))
         {
             return;
         }
@@ -977,11 +1143,20 @@ impl Devices {
 
     fn give_pads(&mut self) {
         self.choose_main(std::time::Instant::now());
-        let main = self.main;
+        let mut main = self.main.and_then(|k| self.pads.state[k]);
+        if let Some(mut held) = self.sandbox_pad.take()
+            && Some(held.slot) == self.main
+            && let Some(p) = &mut main
+        {
+            held.filter(p);
+            if held.buttons != 0 || held.left || held.right {
+                self.sandbox_pad = Some(held);
+            }
+        }
         for d in self.slots.iter_mut().flatten() {
             d.pad = match d.kind {
                 DeviceKind::Kbm | DeviceKind::Keyboard(_) => None,
-                DeviceKind::KbmPad0 => main.and_then(|k| self.pads.state[k]),
+                DeviceKind::KbmPad0 | DeviceKind::MainPad => main,
                 DeviceKind::Pad(k) => self.pads.state.get(k).copied().flatten(),
             };
         }
@@ -1035,7 +1210,7 @@ impl Devices {
         let d = self.slots.get(slot)?.as_ref()?;
         match d.kind {
             DeviceKind::Kbm | DeviceKind::Keyboard(_) => None,
-            DeviceKind::KbmPad0 => self.main,
+            DeviceKind::KbmPad0 | DeviceKind::MainPad => self.main,
             DeviceKind::Pad(k) => self.pads.state.get(k)?.map(|_| k),
         }
     }
@@ -1170,7 +1345,7 @@ mod tests {
         // (the menus' cursor mode as a mouse move in a menu left it)
         p.interaction = mvs_ui::menu::manager::Interaction { last_type: 2, input_type: 2, cursor_mode: true };
         p.touched(&touches);
-        // play writes the device type alone: the Lab Tools' panel F1 opens still shows the cursor
+        // Play changes the device type alone. Opening Lab Tools with F1 still shows the cursor.
         assert_eq!(
             p.interaction,
             mvs_ui::menu::manager::Interaction { last_type: 1, input_type: 2, cursor_mode: true }
@@ -1341,6 +1516,96 @@ mod tests {
     }
 
     #[test]
+    fn lab_keyboard_guest_keeps_gameplay_input_without_taking_over_the_host_pad() {
+        let mut d = devices();
+        d.reserve_lab_devices([]);
+        d.set_pads([None, pressed(0), None, None]);
+        assert_eq!(d.lab_guest_device(false), Some(LabGuest::KeyboardMouse));
+        d.reserve_lab_devices([LabGuest::KeyboardMouse]);
+        assert_eq!(d.lab_guest_device(true), None);
+        assert!(d.lab_keyboard_reserved());
+        let bindings = (*d.get(0).unwrap().bindings).clone();
+        d.seat(bindings, &[(0, DeviceKind::MainPad, 0), (2, DeviceKind::Kbm, 3)]);
+        d.reserve_lab_devices([LabGuest::KeyboardMouse]);
+        d.key("A", true);
+        d.mouse("LeftMouseButton", true);
+        assert!(d.take_touches().is_empty());
+        d.set_pads([None, pressed(1), None, None]);
+        assert_eq!(d.pad_slot(0), Some(1));
+        assert_eq!(d.keyboard_slot(0), Some(2));
+        assert!(!d.take_touches().is_empty());
+        let host = d.device(0).unwrap().read();
+        assert!(host.jump && !host.attack && host.x == 0.);
+        d.resume_sandbox();
+        let guest = d.device(2).unwrap().read();
+        assert!(!guest.jump && guest.attack && guest.x < 0.);
+        d.set_pads([None; pad::SLOTS]);
+        assert!(!d.lab_keyboard_reserved(), "escape route when the host pad disconnects");
+        d.set_pads([None, pressed(0), None, pressed(0)]);
+        assert!(d.lab_keyboard_reserved());
+        assert_eq!(d.lab_guest_device(false), Some(LabGuest::Pad(3)));
+        d.release_lab_pads();
+        assert_eq!(d.keyboard_slot(0), Some(0));
+        assert!(d.get(2).is_none());
+    }
+
+    #[test]
+    fn lab_guests_can_take_the_keyboard_hosts_only_pad_without_controlling_the_menu() {
+        let mut d = devices();
+        d.reserve_lab_devices([]);
+        d.set_pads([None, pressed(0), None, None]);
+        assert_eq!(d.lab_guest_device(false), Some(LabGuest::KeyboardMouse));
+        assert_eq!(d.lab_guest_device(true), Some(LabGuest::Pad(1)));
+        d.reserve_lab_devices([LabGuest::Pad(1)]);
+        assert_eq!(d.pad_slot(0), None);
+        assert_eq!(d.get(0).unwrap().last_interaction, 1, "keyboard labels for the host");
+        assert!(d.get(0).unwrap().pad.is_none());
+        d.set_pads([None, Some(PadState { buttons: 4, lx: 0.9, ..Default::default() }), None, None]);
+        assert!(d.take_touches().is_empty());
+        assert!(d.mouse_moved(30.));
+        assert_eq!(d.lab_guest_device(true), None);
+        assert_eq!(d.main_pad(), None);
+        let host = d.device(0).unwrap().read();
+        assert!(!host.attack && host.x == 0.);
+        d.set_pads([pressed(0), pressed(0), None, pressed(0)]);
+        assert_eq!(d.main_pad(), Some(0));
+        assert_eq!(d.lab_guest_device(true), Some(LabGuest::Pad(3)), "prefer a spare pad");
+        assert_eq!(d.lab_guest_device(false), Some(LabGuest::Pad(3)));
+        d.reserve_lab_devices([LabGuest::Pad(1), LabGuest::Pad(3)]);
+        d.set_pads([pressed(0), pressed(0), None, pressed(1)]);
+        assert_eq!(d.main_pad(), Some(0), "a pending guest never takes over an idle host");
+    }
+
+    #[test]
+    fn lab_guests_keep_their_pads_across_disconnects_and_roster_changes() {
+        let mut d = devices();
+        d.set_pads([pressed(0), pressed(0), None, None]);
+        let seats = [(0, DeviceKind::KbmPad0, 0), (2, DeviceKind::Pad(0), 1)];
+        d.seat(Bindings::default(), &seats);
+        d.reserve_lab_devices([]);
+        assert_eq!(d.main_pad(), None, "the remembered main is now a guest");
+        d.reserve_lab_devices([LabGuest::Pad(0)]);
+        d.set_pads([pressed(4), pressed(0), None, None]);
+        assert_eq!((d.pad_slot(0), d.pad_slot(2)), (Some(1), Some(0)));
+        assert_eq!(d.get(2).unwrap().pad, pressed(4));
+        d.set_pads([pressed(0), None, None, None]);
+        assert_eq!((d.pad_slot(0), d.pad_slot(2)), (None, Some(0)));
+        d.set_pads([None, pressed(0), None, None]);
+        assert_eq!((d.pad_slot(0), d.pad_slot(2)), (Some(1), None));
+        d.set_pads([pressed(1), pressed(0), None, None]);
+        assert_eq!((d.pad_slot(0), d.pad_slot(2)), (Some(1), Some(0)));
+        d.reserve_lab_devices([]);
+        assert_eq!(d.lab_guest_device(false), Some(LabGuest::Pad(0)), "can change the guest's seat");
+        assert!(d.lab_pad_reserved(0), "a script's guest stays out of the host's menus until the swap");
+        d.set_pads([pressed(1), None, None, None]);
+        assert_eq!(d.main_pad(), None, "the previous guest still plays until the roster swap");
+        d.release_lab_pads();
+        assert!(!d.lab_pad_reserved(0));
+        d.set_pads([pressed(0), None, None, None]);
+        assert_eq!((d.main_pad(), d.pad_slot(2)), (Some(0), None));
+    }
+
+    #[test]
     fn a_press_on_the_pause_menu_is_no_game_press_after_the_resume() {
         let mut d = devices();
         // a click on Resume (the left button is Attack's) and a key, while the match is paused (no read)
@@ -1358,13 +1623,81 @@ mod tests {
     }
 
     #[test]
+    fn sandbox_ignores_held_menu_keys_until_release() {
+        let mut d = devices();
+        d.key_on(2, "J", true);
+        d.key("SpaceBar", true);
+        d.resume_sandbox();
+        assert!(d.key_held("SpaceBar"), "the menu still sees the hold");
+        d.key_on(2, "J", true);
+        d.key("SpaceBar", true);
+        d.key("A", true);
+        let i = d.device(0).unwrap().read();
+        assert!(!i.jump && !i.attack && i.x < 0., "repeats stay out, a fresh direction works");
+
+        d.key("J", true);
+        d.key_on(2, "J", false);
+        let i = d.device(0).unwrap().read();
+        assert!(i.attack && i.force_release.is_none(), "the menu key cannot release a new attack");
+        d.key("SpaceBar", false);
+        d.key("SpaceBar", true);
+        assert!(d.device(0).unwrap().read().jump);
+        d.resume_sandbox();
+        d.blur();
+        d.key("J", true);
+        assert!(d.device(0).unwrap().read().attack);
+    }
+
+    #[test]
+    fn sandbox_holds_only_the_menu_buttons_and_sticks() {
+        let mut d = devices();
+        d.set_pads(pad(1, -1.));
+        d.resume_sandbox();
+        d.set_pads(pad(1 | 4, -1.));
+        let i = d.device(0).unwrap().read();
+        assert!(!i.jump && i.attack && i.x == 0.);
+        assert_eq!(d.pads.state, pad(1 | 4, -1.), "menus still see the physical pad");
+        d.set_pads(pad(0, 0.));
+        d.set_pads(pad(1, -1.));
+        let i = d.device(0).unwrap().read();
+        assert!(i.jump && i.x < 0.);
+
+        // A scripted menu may hand off before the game's first poll.
+        let mut d = devices();
+        d.script_pads(Some(PadState::of_page([0., -1., 1., 0.], 1)));
+        d.resume_sandbox();
+        d.poll();
+        let i = d.device(0).unwrap().read();
+        assert!(!i.jump && !i.attack && i.y == 0.);
+        d.script_pads(None);
+        d.poll();
+        d.script_pads(pressed(1));
+        d.poll();
+        assert!(d.device(0).unwrap().read().jump, "reconnecting clears the mask");
+    }
+
+    #[test]
+    fn lab_tools_capture_only_the_hosts_pad() {
+        let mut d = seated(&[(0, DeviceKind::KbmPad0, 0), (1, DeviceKind::Pad(1), 0)]);
+        d.reserve_lab_devices([LabGuest::Pad(1)]);
+        d.set_pads([pressed(1), pressed(4), None, None]);
+        d.resume_sandbox();
+        assert_eq!(d.get(1).unwrap().pad, pressed(4));
+        d.set_pads([pressed(1), pressed(4), None, None]);
+        assert!(!d.device(0).unwrap().read().jump);
+        assert!(d.device(1).unwrap().read().attack);
+    }
+
+    #[test]
     fn a_click_the_lab_tools_took_is_no_game_press() {
         let mut d = devices();
         d.mouse("LeftMouseButton", true);
-        d.take_back_mouse("LeftMouseButton");
+        d.resume_sandbox();
         assert!(!d.device(0).unwrap().read().attack);
         d.mouse("LeftMouseButton", false);
         assert!(!d.device(0).unwrap().read().attack);
+        d.mouse("LeftMouseButton", true);
+        assert!(d.device(0).unwrap().read().attack);
     }
 
     #[test]

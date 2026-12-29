@@ -193,6 +193,9 @@ fn spawn_bmo(w: &mut World, f: FighterId) {
         return;
     };
     // Comp_Spawner's socket None, relative identity: the owner's location less 100 in Z (as the port's notify spawns).
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return;
+    }
     let hh = capsule_half(w, f);
     let (cap_u, cap) = (w.fighter(f).capsule.cap_half_u, cap_half(w, f));
     let scale = if cap_u > 0.0 { cap / cap_u } else { 1.0 };

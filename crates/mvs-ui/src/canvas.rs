@@ -8,7 +8,6 @@
 use mvs_view::Camera;
 
 use crate::element::{BoxEl, DrawEffects, Element, ElementList, LineEl, PaintGeometry, TextEl};
-use crate::menu::screens::lab_tools::linear;
 use crate::text::{FontInfo, Fonts};
 
 /// A colour (a CSS hex colour's bytes).
@@ -108,8 +107,11 @@ fn clip(a: [f64; 2], b: [f64; 2], area: [f64; 4]) -> Option<([f64; 2], [f64; 2])
 impl Canvas<'_> {
     /// A hex colour at `a` alpha, linear.
     pub fn color(c: Hex, a: f64) -> [f64; 4] {
-        let l = linear(c);
-        [l[0], l[1], l[2], a]
+        let linear = |b: u8| {
+            let v = f64::from(b) / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        [linear(c[0]), linear(c[1]), linear(c[2]), a]
     }
 
     /// A polyline of pixel points.
@@ -364,6 +366,15 @@ mod tests {
     use super::*;
 
     const AREA: [f64; 4] = [-100.0, -100.0, 200.0, 200.0];
+
+    #[test]
+    fn a_hex_colour_is_made_linear() {
+        let c = Canvas::color([255, 0, 128], 0.5);
+        assert_eq!(c[0], 1.0);
+        assert_eq!(c[1], 0.0);
+        assert!((c[2] - 0.2158605).abs() < 1e-6);
+        assert_eq!(c[3], 0.5);
+    }
 
     #[test]
     fn a_segment_inside_is_kept_whole() {

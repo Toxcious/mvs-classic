@@ -1756,6 +1756,18 @@ fn the_mutators_list_ticks_more_than_one() {
     l.click(open);
     l.frames(30, &[]);
     let _ = l.screen.view.take_online_cmds();
+    // The mutator checklist scrolls after its first eight entries.
+    {
+        let t = l.screen.view.tree();
+        let list = t
+            .ids()
+            .find(|&w| t.user_class(w) == Some("UI_ContextMenu") && t.widget(w).parent.is_some())
+            .expect("the list is up");
+        let first = t.widget(t.find_in(list, "Container")).children[0];
+        let row_h = t.arranged_size(first)[1];
+        let h = t.widget(t.find_in(list, "SizeBox")).h_override;
+        assert!(row_h > 0.0 && (h - row_h * 8.0).abs() < 0.01, "the list is 8 rows of {row_h} high, not {h}");
+    }
     let rows = |l: &Lobby| -> Vec<(WidgetId, String)> {
         let t = l.screen.view.tree();
         t.ids()

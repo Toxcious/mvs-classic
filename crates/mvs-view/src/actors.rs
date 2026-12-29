@@ -302,6 +302,8 @@ pub fn actor_place(w: &World, a: ActorRef) -> Option<ActorPlace> {
 #[derive(Debug, Default)]
 pub struct FighterBones {
     pub id: i32,
+    /// A Sandbox pawn has no setup slot for its projectiles to look up.
+    pub colour: Option<FighterColour>,
     pub names: Vec<String>,
     pub model: Mat4,
     pub cs: Vec<Mat4>,
@@ -393,6 +395,11 @@ impl ActorHost<'_> {
 
     /// Fighter `f`'s colours (its pawn id's slot; a pawn of no slot takes the second's, as the views).
     pub fn colour(&self, w: &World, f: FighterId) -> FighterColour {
+        if w.sandbox.is_some()
+            && let Some(c) = self.fighters.iter().find(|b| b.id == w.fighter(f).id).and_then(|b| b.colour)
+        {
+            return c;
+        }
         let i = usize::try_from(mvs_sim::world::pawns::slot_of(w, f)).ok();
         *i.and_then(|i| self.colours.get(i)).or(self.colours.get(1)).unwrap_or(&self.colours[0])
     }
@@ -883,6 +890,22 @@ fn skin_sub_meshes(w: &World, owner: Option<FighterId>, cls: Name) -> Vec<(Strin
 }
 
 impl ActorViews {
+    /// Sandbox branches can reuse the same actor id, class and sequence
+    /// with a different owner. Discard transient poses and keep loaded assets.
+    pub(crate) fn reset_sandbox(&mut self) {
+        for (_, (_, view)) in self.views.drain() {
+            if let View::Rule(mut rule) = view {
+                rule.end();
+            }
+        }
+        self.scales.clear();
+        self.comps.clear();
+        #[cfg(feature = "custom-fighters")]
+        {
+            self.lingering = Default::default();
+        }
+    }
+
     /// The mesh a class's component draws: its static model, else the class goes in the undrawn list.
     fn model(&mut self, cls: &str, c: Option<&Props>) -> Option<&StaticModel> {
         let name = c.and_then(|c| c.get("StaticMesh")).and_then(Value::as_str);
@@ -1124,7 +1147,7 @@ impl ActorViews {
                     sc.view.set(&mat_xform(&m));
                     let mut meshes = Vec::new();
                     sc.view.draw(&mut meshes);
-                    out.push(ActorPose { meshes, actor: Some(a), bones: Vec::new(), second: None });
+                    out.push(ActorPose { meshes, actor: Some(a), ..ActorPose::default() });
                     continue;
                 }
                 View::Empty => continue,

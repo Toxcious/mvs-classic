@@ -11,7 +11,7 @@ use mvs_ui::menu::input::Pointer;
 use mvs_ui::menu::screens::lab::{LabPanel, LabPauseMenu, LabPlayerPanel};
 use mvs_ui::menu::screens::lab_selectors::GridItemList;
 use mvs_ui::menu::screens::move_list::toggle_movelist;
-use mvs_ui::menu::training_config::{LabConfig, LabPlayerConfig, LabSession, LabToggles};
+use mvs_ui::menu::training_config::{LabConfig, LabGuest, LabPlayerConfig, LabSession, LabToggles, SandboxBlock};
 use mvs_ui::menu::{MenuScreen, MenuView, NoSound};
 use mvs_ui::text::{Fonts, GameText};
 
@@ -26,7 +26,11 @@ pub struct Fake {
     sent: Vec<LabConfig>,
     broadcast: Option<LabConfig>,
     clock: f64,
-    queued: bool,
+    block: Option<SandboxBlock>,
+    guest: Option<LabGuest>,
+    loading: bool,
+    sandbox: bool,
+    running: bool,
 }
 
 impl LabSession for Fake {
@@ -41,6 +45,9 @@ impl LabSession for Fake {
     fn me(&self) -> &str {
         "me"
     }
+    fn guest_device(&self) -> Option<LabGuest> {
+        self.guest
+    }
     fn toggles(&mut self) -> &mut LabToggles {
         &mut self.toggles
     }
@@ -52,13 +59,32 @@ impl LabSession for Fake {
     fn request_authority_config(&mut self) {
         self.broadcast = Some(self.config.clone());
     }
-    fn request_kick_player(&mut self, _a: &str) {}
+    fn request_kick_player(&mut self, account: &str) {
+        let slot = self.config.players.iter_mut().find(|p| p.account_id == account).unwrap();
+        *slot = LabPlayerConfig::default();
+        self.request_authority_config();
+    }
     fn pause(&mut self, _on: bool) {}
     fn take_config(&mut self) -> Option<LabConfig> {
         self.broadcast.take()
     }
+    fn sandbox_block(&self) -> Option<SandboxBlock> {
+        self.block
+    }
+    fn sandbox_loading(&self) -> bool {
+        self.loading
+    }
+    fn sandbox_on(&self) -> bool {
+        self.sandbox
+    }
+    fn sandbox_running(&self) -> bool {
+        self.running
+    }
+    fn set_sandbox(&mut self, on: bool) {
+        self.sandbox = on;
+    }
     fn is_matchmaking(&self) -> bool {
-        self.queued
+        self.block == Some(SandboxBlock::Queue)
     }
     fn back_to_matchmaking(&mut self) {}
 }
@@ -130,6 +156,16 @@ fn tick(s: &mut MenuScreen, e: &mut Env, lab: &mut Fake, now: f64) {
     }
 }
 
+fn press(s: &mut MenuScreen, e: &mut Env, lab: &mut Fake, i: mvs_ui::slate::WidgetId) {
+    use mvs_ui::menu::widgets::controls::interactor::{set_focused, submit};
+    s.with_cx(&mut e.run(lab), |cx| {
+        cx.view.manager.cursor_mode[0] = false;
+        set_focused(cx, i, false);
+        cx.view.manager.interactor_mut(i).unwrap().is_focused = true;
+        submit(cx, i, 0);
+    });
+}
+
 fn player(id: &str, name: &str, character: Option<&str>) -> LabPlayerConfig {
     LabPlayerConfig {
         account_id: id.into(),
@@ -158,7 +194,11 @@ pub fn fake_as(character: &str) -> Fake {
         sent: Vec::new(),
         broadcast: None,
         clock: 0.0,
-        queued: false,
+        block: None,
+        guest: None,
+        loading: false,
+        sandbox: false,
+        running: false,
     }
 }
 
@@ -301,31 +341,52 @@ fn the_pause_menu_takes_the_labs_config_and_opens_its_pickers() {
     assert!(occupied && leader);
 
     tick(&mut s, &mut e, &mut lab, 3.0);
-    // an empty slot's bot button makes a bot and sends the config
-    s.with_cx(&mut e.run(&mut lab), |cx| {
-        let panel = {
-            let lp = cx.view.tree().find_in(menu, "UI_LAB_Panel");
-            cx.view.tree().find_in(lp, "UI_LAB_PlayerPanel1")
-        };
-        let btn = cx.view.tree().find_in(panel, "btn_InviteBot");
-        let i = cx.view.tree().find_in(btn, "UI_Interactor");
-        mvs_ui::menu::widgets::controls::interactor::set_focused(cx, i, false);
-        cx.view.manager.interactor_mut(i).unwrap().is_focused = true;
-        mvs_ui::menu::widgets::controls::interactor::submit(cx, i, 0);
+    // Lab Tools leaves the four regular Lab cards editable during preparation and play.
+    let (toggle, invites, perks) = s.with_cx(&mut e.run(&mut lab), |cx| {
+        use mvs_ui::menu::widgets::perks::{PerkItem, PerksLoadout};
+        let t = cx.view.tree();
+        let lp = t.find_in(menu, "UI_LAB_Panel");
+        let toggle = t.find_in(t.find_in(lp, "toggleSandbox"), "UI_Interactor");
+        let invites = [1, 2, 3].map(|index| {
+            let slot = t.find_in(lp, &format!("UI_LAB_PlayerPanel{index}"));
+            t.find_in(t.find_in(slot, "btn_InviteBot"), "UI_Interactor")
+        });
+        let row = t.find_in(t.find_in(lp, "UI_LAB_PlayerPanel0"), "UI_LAB_PlayerPanel_Perks");
+        let lo = t.find_in(row, "UI_Perks_Loadout");
+        (toggle, invites, PerksLoadout::items_of(cx, lo).map(|p| PerkItem::interactor(cx, p)))
     });
-    tick(&mut s, &mut e, &mut lab, 1.3);
-
-    assert!(lab.sent.last().is_some_and(|c| c.players[1].account_id == "Bot1"), "the bot slot was sent");
-
+    press(&mut s, &mut e, &mut lab, toggle);
+    assert!(lab.sandbox);
+    for (index, invite) in invites.into_iter().enumerate() {
+        let slot = index + 1;
+        lab.loading = slot == 1;
+        lab.running = !lab.loading;
+        tick(&mut s, &mut e, &mut lab, 3.0 + slot as f64 * 0.3);
+        assert!(s.view.manager.interactor(invite).unwrap().is_enabled());
+        assert!(perks.iter().all(|i| s.view.manager.interactor(*i).unwrap().is_enabled()));
+        press(&mut s, &mut e, &mut lab, invite);
+        assert_eq!(lab.sent.last().unwrap().players[slot].account_id, format!("Bot{slot}"));
+    }
     tick(&mut s, &mut e, &mut lab, 4.0);
+    pick_behavior(&mut s, &mut e, &mut lab, menu, "menuBehavior", "idle");
+    assert_eq!(lab.config.players[1].bot_difficulty, 6);
+    assert!(lab.config.players.iter().all(|p| !p.account_id.is_empty()));
+    let t = s.view.tree();
+    let last = t.find_in(t.find_in(menu, "UI_LAB_Panel"), "UI_LAB_PlayerPanel3");
+    let kick = t.find_in(t.find_in(last, "UI_ButtonSecondary"), "UI_Interactor");
+    press(&mut s, &mut e, &mut lab, kick);
+    tick(&mut s, &mut e, &mut lab, 5.0);
+    assert!(lab.config.players[3].account_id.is_empty());
+    assert!(s.view.manager.interactor(invites[2]).unwrap().is_enabled());
+
     // the Move List opens for the local player's fighter and closes again
     s.with_cx(&mut e.run(&mut lab), toggle_movelist);
-    tick(&mut s, &mut e, &mut lab, 1.4);
+    tick(&mut s, &mut e, &mut lab, 5.2);
     assert!(s.view.manager.get_modal("training_movelist").is_some());
     s.with_cx(&mut e.run(&mut lab), toggle_movelist);
     assert!(s.view.manager.get_modal("training_movelist").is_none());
 
-    tick(&mut s, &mut e, &mut lab, 5.0);
+    tick(&mut s, &mut e, &mut lab, 5.4);
     // the character selector opens from the card and fills its grid
     s.with_cx(&mut e.run(&mut lab), |cx| {
         let panel = {
@@ -338,15 +399,109 @@ fn the_pause_menu_takes_the_labs_config_and_opens_its_pickers() {
         cx.view.manager.interactor_mut(b).unwrap().is_focused = true;
         mvs_ui::menu::widgets::controls::interactor::submit(cx, b, 0);
     });
-    for i in 0..4 {
-        tick(&mut s, &mut e, &mut lab, 1.5 + i as f64 * 0.02);
-    }
+    tick(&mut s, &mut e, &mut lab, 5.7);
     assert!(s.view.manager.get_modal("labCharacterSelector").is_some());
 
     s.with_cx(&mut e.run(&mut lab), |cx| {
         cx.visit::<LabPanel, _>(cx.view.tree().find_in(menu, "UI_LAB_Panel"), |_, _| ());
         cx.visit::<LabPauseMenu, _>(menu, |m, cx| m.hidden(cx));
     });
+    s.remove(&mut e.run(&mut lab));
+}
+
+/// An empty Lab card offers a local player only while a spare device is available offline.
+#[test]
+fn the_host_can_add_edit_and_remove_a_local_guest() {
+    use mvs_ui::menu::custom_text::LAB_ADD_PLAYER;
+    use mvs_ui::menu::widgets::controls::interactor::{fire_focus, fire_unfocus};
+    use mvs_ui::slate::Vis;
+
+    let Some(mut e) = env() else { return };
+    let mut lab = fake();
+    let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1600, 900]);
+    let mut s = MenuScreen::new(view, &mut e.run(&mut lab));
+    let menu = s.with_cx(&mut e.run(&mut lab), |cx| {
+        let w = MenuView::create(cx, "UI_LAB_PauseMenu");
+        MenuView::add_to_viewport(cx, w, 0);
+        cx.visit::<LabPauseMenu, _>(w, |m, cx| m.shown(cx));
+        w
+    });
+    tick(&mut s, &mut e, &mut lab, 1.0);
+    let t = s.view.tree();
+    let panel = t.find_in(menu, "UI_LAB_Panel");
+    let seat = t.find_in(panel, "UI_LAB_PlayerPanel2");
+    let other = t.find_in(panel, "UI_LAB_PlayerPanel1");
+    let caption = t.find_in(seat, "addPlayerLabel");
+    let info = t.find_in(seat, "inviteInfoContainer");
+    let actions = t.find_in(seat, "inviteActionsContainer");
+    let add = t.find_in(seat, "btn_InvitePlayer");
+    let add_i = t.find_in(add, "UI_Interactor");
+    let second = t.find_in(t.find_in(other, "btn_InvitePlayer"), "UI_Interactor");
+    let plus = t.find_in(t.find_in(t.find_in(seat, "settingStartingDamage"), "ButtonPlus"), "UI_Interactor");
+    let change_team = t.find_in(t.find_in(seat, "buttonTeamIncrement"), "UI_Interactor");
+    let card = t.find_in(t.find_in(seat, "UI_LAB_PlayerPanel_Character"), "buttonChangeCharacter");
+    let edit = t.find_in(t.find_in(t.find_in(seat, "UI_LAB_PlayerPanel_Perks"), "buttonEdit"), "UI_Interactor");
+    let remove = t.find_in(t.find_in(seat, "UI_ButtonSecondary"), "UI_Interactor");
+    let available = |s: &MenuScreen, i| s.view.manager.interactor(i).unwrap().is_enabled();
+    assert_eq!(t.widget(add).vis, Vis::Collapsed);
+    assert!(s.view.visible_in_hierarchy(caption), "the only choice is Add Bot");
+    assert!(!available(&s, add_i));
+    lab.guest = Some(LabGuest::Pad(0));
+    lab.block = Some(SandboxBlock::Queue);
+    tick(&mut s, &mut e, &mut lab, 1.5);
+    assert!(!available(&s, add_i));
+    lab.block = None;
+    tick(&mut s, &mut e, &mut lab, 2.0);
+    assert!(available(&s, add_i), "a spare controller should enable the Add Player interactor");
+    assert!(s.view.visible_in_hierarchy(add_i), "the empty slot should show Add Player");
+    assert_eq!(s.view.tree().widget(s.view.tree().find_in(add, "label")).text, LAB_ADD_PLAYER);
+    assert_eq!(s.view.tree().widget(caption).vis, Vis::Collapsed);
+    assert_eq!(s.view.tree().widget(info).opacity, 1.);
+    assert_eq!(s.view.tree().widget(actions).opacity, 0.);
+    s.with_cx(&mut e.run(&mut lab), |cx| fire_focus(cx, add_i, 0));
+    assert_eq!(s.view.tree().widget(info).opacity, 0.);
+    assert_eq!(s.view.tree().widget(actions).opacity, 1.);
+    s.with_cx(&mut e.run(&mut lab), |cx| fire_unfocus(cx, add_i, 0));
+    assert_eq!(s.view.tree().widget(info).opacity, 1.);
+    assert_eq!(s.view.tree().widget(actions).opacity, 0.);
+    press(&mut s, &mut e, &mut lab, add_i);
+    tick(&mut s, &mut e, &mut lab, 2.5);
+    let guest = &lab.config.players[2];
+    assert_eq!(guest.guest_device(), Some(LabGuest::Pad(0)));
+    assert_eq!(guest.player_name, "Player 3");
+    assert_eq!(guest.bot_difficulty, 0);
+    assert!(!available(&s, second), "another seat cannot take the same controller");
+    assert!(s.view.visible_in_hierarchy(s.view.tree().find_in(other, "addPlayerLabel")));
+    assert!(!s.view.visible_in_hierarchy(s.view.tree().find_in(seat, "menuBehavior")));
+
+    // A guest with a fighter selected stays editable when Lab Tools starts.
+    lab.sandbox = true;
+    lab.running = true;
+    lab.config.players[2].character = Some("shaggy".into());
+    lab.request_authority_config();
+    tick(&mut s, &mut e, &mut lab, 3.0);
+    for button in [card, edit, plus, change_team, remove] {
+        let t = s.view.tree();
+        let name = &t.widget(t.widget(button).parent.unwrap()).name;
+        assert!(available(&s, button), "{name} should be enabled for a local guest");
+        assert!(s.view.visible_in_hierarchy(button), "{name} should be visible for a local guest");
+    }
+    press(&mut s, &mut e, &mut lab, plus);
+    tick(&mut s, &mut e, &mut lab, 3.5);
+    press(&mut s, &mut e, &mut lab, change_team);
+    tick(&mut s, &mut e, &mut lab, 4.0);
+    let guest = &lab.config.players[2];
+    assert!(guest.starting_damage > 0.);
+    assert_eq!(guest.team_index, 3);
+    assert_eq!(guest.guest_device(), Some(LabGuest::Pad(0)));
+    press(&mut s, &mut e, &mut lab, remove);
+    tick(&mut s, &mut e, &mut lab, 4.5);
+    assert!(lab.config.players[2].account_id.is_empty());
+    assert!(available(&s, second), "removing the guest frees their pad");
+    lab.guest = Some(LabGuest::KeyboardMouse);
+    press(&mut s, &mut e, &mut lab, second);
+    assert_eq!(lab.config.players[1].guest_device(), Some(LabGuest::KeyboardMouse));
+    s.with_cx(&mut e.run(&mut lab), |cx| cx.visit::<LabPauseMenu, _>(menu, |m, cx| m.hidden(cx)));
     s.remove(&mut e.run(&mut lab));
 }
 
@@ -628,25 +783,10 @@ fn the_row_shows_its_perks_and_a_tile_opens_the_perk_page() {
     s.remove(&mut e.run(&mut lab));
 }
 
-/// The context menu rows up now: (row widget, its label text).
-fn context_rows(s: &MenuScreen) -> Vec<(mvs_ui::slate::WidgetId, String)> {
-    let t = s.view.tree();
-    t.ids()
-        .filter(|&w| t.user_class(w) == Some("UI_ContextButton") && t.widget(w).parent.is_some())
-        .map(|w| (w, t.widget(t.find_in(w, "label")).text.clone()))
-        .collect()
-}
-
-/// Experimental Settings under Move List opens the mutators' page; its list is a checklist: each click ticks one
-/// more into the Lab's config, the list stays up, the ticked rows have their mark and the row its count.
+/// Lab Tools is the only added switch. Its interactor follows availability, not player count.
 #[test]
-fn the_labs_experimental_settings_tick_mutators_into_the_config() {
-    use mvs_protocol::lobby_rules::MutatorSet;
-    use mvs_ui::menu::custom_text;
-    use mvs_ui::menu::screens::lab::LAB_EXPERIMENTAL_MODAL;
-    use mvs_ui::menu::widgets::controls::buttons::ButtonSecondary;
-    use mvs_ui::menu::widgets::controls::interactor::{set_focused, submit};
-
+fn the_lab_tools_switch_works_with_any_roster_and_dims_when_blocked() {
+    use mvs_ui::menu::custom_text::{LAB_TOOLS_2D, LAB_TOOLS_LABEL, LAB_TOOLS_LEAVE, LAB_TOOLS_QUEUE};
     let Some(mut e) = env() else { return };
     let mut lab = fake();
     let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1600, 900]);
@@ -657,106 +797,73 @@ fn the_labs_experimental_settings_tick_mutators_into_the_config() {
         cx.visit::<LabPauseMenu, _>(w, |m, cx| m.shown(cx));
         w
     });
-    for i in 0..4 {
-        tick(&mut s, &mut e, &mut lab, 1.0 + i as f64 * 0.02);
-    }
-    let press = |s: &mut MenuScreen, e: &mut Env, lab: &mut Fake, i: mvs_ui::slate::WidgetId| {
-        s.with_cx(&mut e.run(lab), |cx| {
-            set_focused(cx, i, false);
-            cx.view.manager.interactor_mut(i).unwrap().is_focused = true;
-            submit(cx, i, 0);
-        });
-    };
-    let b = s.with_cx(&mut e.run(&mut lab), |cx| {
-        let lp = cx.view.tree().find_in(menu, "UI_LAB_Panel");
-        let b = cx.view.tree().find_in(lp, "Btn_Experimental");
-        let label = cx.view.tree().find_in(b, "label");
-        assert_eq!(cx.view.tree().widget(label).text, custom_text::EXPERIMENTAL_BUTTON);
-        ButtonSecondary::interactor(cx, b)
-    });
-    tick(&mut s, &mut e, &mut lab, 3.0);
-    press(&mut s, &mut e, &mut lab, b);
-    tick(&mut s, &mut e, &mut lab, 4.0);
-    let m = s.view.manager.get_modal(LAB_EXPERIMENTAL_MODAL).expect("the page is up");
-    let row = s.view.tree().find_in(m, "Option_Mutators");
-    let open = s.view.tree().find_in(row, "mainInteractor");
-    press(&mut s, &mut e, &mut lab, open);
-    tick(&mut s, &mut e, &mut lab, 5.0);
-    let rows = context_rows(&s);
-    assert_eq!(rows.len(), custom_text::MUTATORS.len(), "the list has Off and every mutator");
-    // the list fits on the screen, and still shows its first 8 rows with a scroll (painted frames: the cap needs
-    // the rows laid out)
-    {
-        let mut out = mvs_ui::element::ElementList::default();
-        for k in 0..30 {
-            s.frame(&mut e.run(&mut lab), &[], 5.0 + f64::from(k) / 60.0, &mut out);
-        }
-        let t = s.view.tree();
-        let list = t
-            .ids()
-            .find(|&w| t.user_class(w) == Some("UI_ContextMenu") && t.widget(w).parent.is_some())
-            .expect("the list is up");
-        let first = t.widget(t.find_in(list, "Container")).children[0];
-        let row_h = t.arranged_size(first)[1];
-        let h = t.widget(t.find_in(list, "SizeBox")).h_override;
-        assert!(row_h > 0.0 && (h - row_h * 8.0).abs() < 0.01, "the list is 8 rows of {row_h} high, not {h}");
-    }
-    for (k, n) in [(2, 1u32), (6, 2)] {
-        let (w, _) = rows.iter().find(|(_, l)| l.ends_with(custom_text::MUTATORS[k])).cloned().expect("the row");
-        let i = s.view.tree().find_in(w, "UI_Interactor");
-        press(&mut s, &mut e, &mut lab, i);
-        tick(&mut s, &mut e, &mut lab, 5.0 + f64::from(n));
-        assert_eq!(lab.config.mutators.len(), n as usize, "click {n} ticks one more");
-    }
-    assert_eq!(lab.config.mutators, MutatorSet::default().with(2, true).with(6, true));
-    let rows = context_rows(&s);
-    assert_eq!(rows.len(), custom_text::MUTATORS.len(), "the list stays up");
-    let ticked: Vec<&str> = rows.iter().filter(|(_, l)| l.starts_with('\u{2022}')).map(|(_, l)| l.as_str()).collect();
-    assert_eq!(ticked.len(), 2, "the two ticked rows have their mark: {ticked:?}");
-    let label = s.view.tree().widget(s.view.tree().find_in(row, "WrapSelectionLabel")).text.clone();
-    assert_eq!(label, custom_text::mutator_count(2));
-    // Off clears the list
-    let (w, _) = rows.iter().find(|(_, l)| l.ends_with(custom_text::MUTATORS[0])).cloned().expect("Off");
-    let i = s.view.tree().find_in(w, "UI_Interactor");
-    press(&mut s, &mut e, &mut lab, i);
-    tick(&mut s, &mut e, &mut lab, 8.0);
-    assert!(lab.config.mutators.is_empty());
-    s.with_cx(&mut e.run(&mut lab), |cx| cx.visit::<LabPauseMenu, _>(menu, |m, cx| m.hidden(cx)));
-    s.remove(&mut e.run(&mut lab));
-}
-
-/// (the port's own) Analysis Mode's switch says why it cannot run: in the queue, or without exactly two fighters.
-#[test]
-fn the_analysis_switch_says_where_it_cannot_run() {
-    use mvs_ui::menu::custom_text::{ANALYSIS_MODE, ANALYSIS_QUEUE, ANALYSIS_TWO};
-
-    let Some(mut e) = env() else { return };
-    let mut lab = fake();
-    let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1600, 900]);
-    let mut s = MenuScreen::new(view, &mut e.run(&mut lab));
-    let menu = s.with_cx(&mut e.run(&mut lab), |cx| {
-        let w = MenuView::create(cx, "UI_LAB_PauseMenu");
-        MenuView::add_to_viewport(cx, w, 0);
-        cx.visit::<LabPauseMenu, _>(w, |m, cx| m.shown(cx));
-        w
-    });
-    let label = |s: &MenuScreen| {
-        let t = s.view.tree();
-        let panel = t.find_in(menu, "UI_LAB_Panel");
-        t.widget(t.find_in(t.find_in(panel, "toggleAnalysis"), "Label")).text.clone()
-    };
     tick(&mut s, &mut e, &mut lab, 1.0);
-    assert_eq!(label(&s), ANALYSIS_TWO, "one fighter");
-    lab.config.players[1] = player("bot", "Bot", Some("shaggy"));
+    let t = s.view.tree();
+    let panel = t.find_in(menu, "UI_LAB_Panel");
+    assert!(!t.ids().any(|id| t.widget(id).name == "Btn_Experimental"));
+    let tools = t.find_in(panel, "toggleSandbox");
+    let hazards = t.find_in(panel, "toggleHazardsEnabled");
+    let added = t
+        .widget(t.widget(hazards).parent.unwrap())
+        .children
+        .iter()
+        .copied()
+        .filter(|&id| id != hazards && t.user_class(id) == t.user_class(tools) && s.view.visible_in_hierarchy(id))
+        .collect::<Vec<_>>();
+    assert_eq!(added, [tools]);
+    let switch = t.find_in(tools, "UI_Interactor");
+    let resume = t.find_in(t.find_in(panel, "buttonResume"), "UI_Interactor");
+    let manager = &s.view.manager;
+    assert_eq!(manager.interactor(switch).unwrap().context, manager.interactor(resume).unwrap().context);
+    let check = |s: &MenuScreen, available: bool, on: bool, label: &str| {
+        let t = s.view.tree();
+        assert_eq!(t.widget(t.find_in(tools, "Label")).text, label);
+        assert_eq!(s.view.manager.interactor(switch).unwrap().is_enabled(), available);
+        assert_eq!(t.widget(tools).opacity < 1., !available);
+        assert_eq!(t.widget(t.find_in(tools, "Checkmark")).vis != mvs_ui::slate::Vis::Hidden, on);
+    };
+    check(&s, true, false, LAB_TOOLS_LABEL);
+    press(&mut s, &mut e, &mut lab, switch);
+    assert!(lab.sandbox);
+    lab.loading = true;
+    tick(&mut s, &mut e, &mut lab, 1.5);
+    check(&s, true, true, LAB_TOOLS_LABEL);
+    // Preparation has its own caption below the panel, leaving the switch label in place.
+    let mut list = mvs_ui::element::ElementList::default();
+    s.frame(&mut e.run(&mut lab), &[], 1.5, &mut list);
+    let Some(mvs_ui::element::Element::Text(line)) = list.elements.last().map(|e| &e.element) else {
+        panic!("missing Lab Tools preparation notice")
+    };
+    let g = &line.geometry;
+    let [sx, _, _, sy, x, y] = g.transform;
+    assert!((x + g.size[0] * sx / 2. - 800.).abs() < 12.);
+    assert!((y + g.size[1] * sy / 2. - 868.).abs() < 2.);
+    lab.loading = false;
+    lab.running = true;
     tick(&mut s, &mut e, &mut lab, 2.0);
-    assert_eq!(label(&s), ANALYSIS_MODE, "two");
-    lab.queued = true;
-    tick(&mut s, &mut e, &mut lab, 3.0);
-    assert_eq!(label(&s), ANALYSIS_QUEUE);
-    lab.queued = false;
-    lab.config.players[2] = player("bot2", "Bot", Some("shaggy"));
-    tick(&mut s, &mut e, &mut lab, 4.0);
-    assert_eq!(label(&s), ANALYSIS_TWO, "three");
+    check(&s, true, true, LAB_TOOLS_LABEL);
+    press(&mut s, &mut e, &mut lab, switch);
+    tick(&mut s, &mut e, &mut lab, 2.5);
+    check(&s, true, false, LAB_TOOLS_LEAVE);
+    lab.running = false;
+    for (time, reason, label) in
+        [(3.0, SandboxBlock::Queue, LAB_TOOLS_QUEUE), (4.0, SandboxBlock::Depth3d, LAB_TOOLS_2D)]
+    {
+        lab.block = Some(reason);
+        tick(&mut s, &mut e, &mut lab, time);
+        check(&s, false, false, label);
+        press(&mut s, &mut e, &mut lab, switch);
+        assert!(!lab.sandbox);
+    }
+    lab.block = None;
+    for i in 1..4 {
+        lab.config.players[i] = player(&format!("bot{i}"), "Bot", Some("shaggy"));
+    }
+    lab.request_authority_config();
+    tick(&mut s, &mut e, &mut lab, 5.0);
+    check(&s, true, false, LAB_TOOLS_LABEL);
+    press(&mut s, &mut e, &mut lab, switch);
+    assert!(lab.sandbox);
     s.with_cx(&mut e.run(&mut lab), |cx| cx.visit::<LabPauseMenu, _>(menu, |m, cx| m.hidden(cx)));
     s.remove(&mut e.run(&mut lab));
 }
@@ -846,45 +953,6 @@ fn the_map_tile_opens_the_stage_select_screen_and_its_pick_goes_to_the_config() 
     assert!(s.view.manager.get_modal("mapSelector").is_none());
     let asked = s.view.take_scene_cmds().into_iter().any(|c| matches!(c, SceneCmd::Backdrop(Some(_))));
     assert!(asked, "the Lab's stage select asks the live backdrop");
-    s.with_cx(&mut e.run(&mut lab), |cx| cx.visit::<LabPauseMenu, _>(menu, |m, cx| m.hidden(cx)));
-    s.remove(&mut e.run(&mut lab));
-}
-
-/// EXPERIMENTAL opens the page with the Chaos Wheel's rows on it.
-#[test]
-fn the_labs_chaos_wheel_button_opens_the_wheels_page() {
-    use mvs_ui::menu::screens::lab::LAB_EXPERIMENTAL_MODAL;
-    use mvs_ui::menu::widgets::controls::buttons::ButtonSecondary;
-    use mvs_ui::menu::widgets::controls::interactor::{set_focused, submit};
-
-    let Some(mut e) = env() else { return };
-    let mut lab = fake();
-    let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1600, 900]);
-    let mut s = MenuScreen::new(view, &mut e.run(&mut lab));
-    let menu = s.with_cx(&mut e.run(&mut lab), |cx| {
-        let w = MenuView::create(cx, "UI_LAB_PauseMenu");
-        MenuView::add_to_viewport(cx, w, 0);
-        cx.visit::<LabPauseMenu, _>(w, |m, cx| m.shown(cx));
-        w
-    });
-    for i in 0..4 {
-        tick(&mut s, &mut e, &mut lab, 1.0 + i as f64 * 0.02);
-    }
-    let b = s.with_cx(&mut e.run(&mut lab), |cx| {
-        let lp = cx.view.tree().find_in(menu, "UI_LAB_Panel");
-        let b = cx.view.tree().find_in(lp, "Btn_Experimental");
-        ButtonSecondary::interactor(cx, b)
-    });
-    tick(&mut s, &mut e, &mut lab, 3.0);
-    s.with_cx(&mut e.run(&mut lab), |cx| {
-        set_focused(cx, b, false);
-        cx.view.manager.interactor_mut(b).unwrap().is_focused = true;
-        submit(cx, b, 0);
-    });
-    tick(&mut s, &mut e, &mut lab, 4.0);
-    let m = s.view.manager.get_modal(LAB_EXPERIMENTAL_MODAL).expect("the page is up");
-    assert_ne!(s.view.tree().find_in(m, "Option_Wheel"), m, "the Chaos Wheel's row is on it");
-    assert_ne!(s.view.tree().find_in(m, "Header_ChaosWheel"), m, "under its header");
     s.with_cx(&mut e.run(&mut lab), |cx| cx.visit::<LabPauseMenu, _>(menu, |m, cx| m.hidden(cx)));
     s.remove(&mut e.run(&mut lab));
 }

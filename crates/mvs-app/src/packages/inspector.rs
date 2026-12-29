@@ -1,5 +1,4 @@
-//! Offline Lab diagnostics. Capture from the live local step, never a render,
-//! prediction or review replay. Review reads its own world without live history.
+//! Offline Lab diagnostics. Capture from the live local step, never a render or prediction.
 use super::Plan;
 use mvs_sim::{
     InputState, World, fighter,

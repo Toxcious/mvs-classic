@@ -199,3 +199,25 @@ fn the_gun_shot_and_velmas_bursts_still_hit_jerry() {
         assert_eq!(jerry_of(&h.w, j).expect("a Jerry").hp, 5.0, "{cls}");
     }
 }
+
+/// The packet comparison on an allied projectile must read the shock's own HitBoxDamage.
+/// An eight-player fight can reach this branch when two spawned actors meet.
+#[test]
+fn arya_disguise_shock_recognizes_its_own_hit_on_an_allied_projectile() {
+    use mvs_sim::actors::world_actor::actor_hit;
+    use mvs_sim::combat::spawned_hits::damage_spawned_actor;
+    use mvs_sim::fighter::common::owner_team;
+
+    for sandbox in [false, true] {
+        let Some((mut h, at)) = pair("arya", SANDWICH.0, 0) else { return };
+        if sandbox {
+            mvs_sim::sandbox::enable(&mut h.w);
+        }
+        let source = ActorRef::Actor(spawn_actor(&mut h, "AryaDisguiseShock_C", &at));
+        let target = deal(&mut h, SANDWICH.1, at.x, at.y);
+        assert_eq!(owner_team(&h.w, source), owner_team(&h.w, ActorRef::Projectile(target)));
+        assert!(!h.w.actors.projectiles.get(target).unwrap().dead);
+        let hit = actor_hit(&h.w, source).expect("the shock's packet").clone();
+        assert!(!damage_spawned_actor(&mut h.w, source, target, &hit));
+    }
+}

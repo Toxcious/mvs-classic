@@ -62,6 +62,9 @@ fn spawn_helper(w: &mut World, it: ItemId) {
         Some(Value::Arr(a)) => a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect(),
         _ => Vec::new(),
     };
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return;
+    }
     let Some(cls) = pick(w, &list) else { return };
     if spawned_actor_parent(&cls) {
         // A World.actors class (ActorKind.spawn): the owner's ability trigger, the class's spawn at the place (world

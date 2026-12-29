@@ -768,6 +768,9 @@ pub fn split_projectile(w: &mut World, id: ProjectileId) {
         return;
     };
     for k in [1, 2] {
+        if w.sandbox.is_some() && !crate::sandbox::shots::reserve_shot(w) {
+            break;
+        }
         let o = obj(&p, &format!("OffsetProjectile{k}")).cloned().unwrap_or_default();
         let d = obj(&p, &format!("Projectile {k} Movement Direction")).cloned().unwrap_or_default();
         actor_spawn_ability(w, owner, &ap);

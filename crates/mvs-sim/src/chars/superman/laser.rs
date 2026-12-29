@@ -418,6 +418,9 @@ pub fn spawn_damage(w: &mut World, sweep: ActorId, x: Real, y: Real) -> Option<A
         warn_text(w, &format!("spawned actor not in the data ({DAMAGE})"));
         return None;
     };
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return None;
+    }
     let state = new_damage(w, f, attack_id, def, x, y);
     let actor = crate::world::spawning::new_world_actor(
         w,

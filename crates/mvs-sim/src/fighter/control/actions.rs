@@ -390,6 +390,9 @@ pub fn pre_attack_rotation(w: &mut World, f: FighterId, force: Option<ForcedPres
 /// NormalAttackPressed and SpecialAttackPressed AND GetInputTypeDirectionEnabled(0 / 1, Direction) in the same test
 /// (@117548, @117999): the press's direction (`press_dir`, inside the press handler's stick bracket).
 pub fn press_enabled(w: &World, f: FighterId, b: Btn) -> bool {
+    if w.sandbox.is_some() && crate::sandbox::combat::can_cancel(w, f, b) {
+        return true;
+    }
     match b {
         Btn::Dodge => true,
         Btn::Jump => jump_enabled(w, f),
@@ -641,7 +644,9 @@ pub fn late_press(w: &mut World, f: FighterId, b: Option<Btn>, many: bool, taunt
 /// attacking.
 pub fn buffer_during_hitpause(w: &mut World, f: FighterId) {
     let me = w.fighter(f);
-    if me.montages.montage.is_none() || me.hit.launch.is_some() {
+    let grouped =
+        w.sandbox.is_some() && me.montages.grouped.is_some() && crate::sandbox::combat::can_cancel(w, f, Btn::Attack);
+    if (me.montages.montage.is_none() && !grouped) || me.hit.launch.is_some() {
         save_presses_only(w, f);
         return;
     }
@@ -658,12 +663,15 @@ pub fn buffer_during_hitpause(w: &mut World, f: FighterId) {
                 return false;
             }
             press_input(w, f, b);
-            if w.fighter(f).montages.montage.is_none() {
+            if w.fighter(f).montages.montage.is_none() && !grouped {
                 // an earlier press of the frame cancelled the attack
                 return true;
             }
             if b == Btn::Special {
                 air_special_cue(w, f);
+            }
+            if w.sandbox.is_some() && crate::sandbox::combat::cancel(w, f, b) {
+                return true;
             }
             window_press(w, f, b, true);
             false
@@ -716,6 +724,9 @@ pub(super) fn free_pause_presses(w: &mut World, f: FighterId) {
                 air_special_cue(w, f);
             }
             press_input(w, f, b);
+            if w.sandbox.is_some() && crate::sandbox::combat::cancel(w, f, b) {
+                return true;
+            }
             if has_attack_inst(w, f) && window_press(w, f, b, true) {
                 return true;
             }
@@ -824,7 +835,8 @@ pub fn stop_anim_ticks(w: &mut World, f: FighterId) {
     // Steven_Special_BarrierThrow_Montage has GroundAttack at 3, OffGroundStopAnim at 4 and MovementStopAnim at 19, so
     // its Montage_Stop(0) comes first and the stopped montage is no longer the active one for theirs.
     // Deviation: the order is fixed here (GroundAttack first), not read from each montage's indices.
-    if !grounded(w, f) {
+    let allow_ground = w.sandbox.is_some() && crate::sandbox::settings(w, f).ground_in_air;
+    if !grounded(w, f) && !allow_ground {
         if w.fighter(f).montages.montage.is_some() && ge.is_none() && on0(w, ground_attack) {
             stop_montage(w, f, Some(0.0), None);
         } else if let Some(i) = ge {
@@ -851,7 +863,7 @@ pub fn stop_anim_ticks(w: &mut World, f: FighterId) {
     if w.fighter(f).montages.montage.is_some()
         && ge.is_none()
         && (msa
-            || (falling && on0(w, off_ground))
+            || (falling && !allow_ground && on0(w, off_ground))
             || (crouch_stop && on0(w, crouch))
             || (!w.fighter(f).wall.wall_sliding && on0(w, off_wall)))
     {
@@ -869,7 +881,7 @@ pub fn stop_anim_ticks(w: &mut World, f: FighterId) {
             let inst = crate::real(inst);
             let gm = !w.fighter(f).buffs.buff_stunned && on(w, movement, inst) && move_stop;
             if gm
-                || (falling && on(w, off_ground, inst))
+                || (falling && !allow_ground && on(w, off_ground, inst))
                 || (crouch_stop && on(w, crouch, inst))
                 || (!w.fighter(f).wall.wall_sliding && on(w, off_wall, inst))
             {
@@ -900,7 +912,7 @@ pub fn stop_anim_ticks(w: &mut World, f: FighterId) {
         }
         let cm = !in_hitstun(w, f) && on(w, movement, inst) && move_stop;
         if cm
-            || (falling && on(w, off_ground, inst))
+            || (falling && !allow_ground && on(w, off_ground, inst))
             || (crouch_stop && on(w, crouch, inst))
             || (!w.fighter(f).wall.wall_sliding && on(w, off_wall, inst))
         {
@@ -1073,6 +1085,9 @@ fn press_turn(w: &mut World, f: FighterId, b: Btn, many: bool, branch_only: bool
     // ButtonPress -> InputTriggered_Event, before the windows and the free action
     press_input(w, f, b);
     late_press(w, f, Some(b), many, None);
+    if w.sandbox.is_some() && crate::sandbox::combat::cancel(w, f, b) {
+        return true;
+    }
     if has_attack_inst(w, f) {
         let done = window_press(w, f, b, false);
         if b == Btn::Dodge && w.fighter(f).evade.evading {
@@ -1259,6 +1274,12 @@ pub(super) fn free_rotation(w: &mut World, f: FighterId, force: Option<ForcedPre
     pre_attack_rotation(w, f, force, dir, x, rsx);
 }
 
+// The override selects a move table without changing collision, position or movement state.
+fn attack_air(w: &World, f: FighterId) -> bool {
+    let air = in_air(w, f);
+    if w.sandbox.is_some() { crate::sandbox::combat::air_table(w, f, air) } else { air }
+}
+
 /// `freeAction`: normal (non-window) actions: attack tables, jump, dodge.
 pub fn free_action(w: &mut World, f: FighterId, b: Btn) -> bool {
     match b {
@@ -1316,10 +1337,10 @@ pub fn free_action(w: &mut World, f: FighterId, b: Btn) -> bool {
             // The lookup's direction is GetSwappedAttackDirs' (BFGetAttack @34, GetIsInAir @11); the override check
             // (@126 UnmodifiedDir) and the turn take the press's own.
             let d = press_dir(w, f);
-            let air = in_air(w, f);
+            let air = attack_air(w, f);
             // the table BFGetAttack was given (GetIsInAir, 118523)
             let air_special = b == Btn::Special && air;
-            let sd = swapped_dir(w, f, Some(b), d, in_air(w, f));
+            let sd = swapped_dir(w, f, Some(b), d, air);
             let Some(e) = pick_attack(w, f, b, sd, d, None) else { return false };
             if spammed_attack(w, f, b, sd, e.montage, d) {
                 return true;
@@ -1638,6 +1659,9 @@ pub fn add_recent_attack(w: &mut World, f: FighterId, btn: Btn, montage: Option<
     reason = "the negated comparison `!(delay < 0)` and `!(el > rate)`, which a NaN passes"
 )]
 pub fn spammed_attack(w: &mut World, f: FighterId, b: Btn, d: Dir, montage: Name, u: Dir) -> bool {
+    if w.sandbox.is_some() && crate::sandbox::settings(w, f).cancel {
+        return false;
+    }
     let force = forced_press(w, f).map(|p| u8::try_from(p.dir).expect("a directional action's byte"));
     let me = w.fighter_mut(f);
     let c = &me.controls;
@@ -1684,7 +1708,7 @@ pub fn fire_spam_delayed(w: &mut World, f: FighterId) {
     let s = w.fighter_mut(f).controls.spam_delayed.take().expect("the delayed attack tested above");
     // BranchManagerGetAttack @147 takes DelayedSpammedAttackDirection as its UnmodifiedDir too, so the override check
     // compares the kept row direction, not the live stick.
-    let air = in_air(w, f);
+    let air = attack_air(w, f);
     let Some(e) = pick_attack(w, f, s.b, s.d, s.d, None) else { return };
     // Trigger Current Attack Client(DelayedSpammedAttackForceDir, DelayedSpammedAttackUnmoddedDir) @333: the attack
     // path's MoveXAxisValue = InputAxisX and RightStickInputX, the last press's.
@@ -1743,15 +1767,25 @@ pub(super) fn picked(w: &World, a: &AttackEntry, item: bool) -> PickedAttack {
 }
 
 /// The first row of `table` with the button `btn` and the direction `d` whose `rowOk` passes.
-pub(super) fn first_row(w: &mut World, f: FighterId, table: &[AttackEntry], btn: i32, d: Dir) -> Option<AttackEntry> {
+pub(super) fn first_row(
+    w: &mut World,
+    f: FighterId,
+    table: &[AttackEntry],
+    btn: i32,
+    d: Dir,
+    swapped: Option<bool>,
+) -> Option<AttackEntry> {
     for t in table {
         if t.required_button_input != btn || t.required_direction_input != dir_num(d) {
             continue;
         }
-        let r = RowOkR {
-            conditions: Some(t.conditions.iter().flatten().map(|c| data_name(w, c)).collect()),
-            ability_slot: t.ability_slot,
-        };
+        let mut conditions = t.conditions.iter().flatten().map(|c| data_name(w, c)).collect();
+        if let Some(air) = swapped
+            && !crate::sandbox::combat::table_conditions(w, f, air, &mut conditions)
+        {
+            continue;
+        }
+        let r = RowOkR { conditions: Some(conditions), ability_slot: t.ability_slot };
         if row_ok(w, f, &r) {
             return Some(t.clone());
         }
@@ -1799,13 +1833,15 @@ pub fn pick_attack(
         _ => return None,
     };
     if btn == 5 {
-        let r = first_row(w, f, rows.expect("a handed table"), 5, d)?;
+        let r = first_row(w, f, rows.expect("a handed table"), 5, d, None)?;
         return Some(picked(w, &r, true));
     }
     let r = match rows {
-        Some(rows) => first_row(w, f, rows, btn, d),
+        Some(rows) => first_row(w, f, rows, btn, d, None),
         None => {
-            let key = match (b == Btn::Attack, in_air(w, f)) {
+            let air = attack_air(w, f);
+            let swapped = (w.sandbox.is_some() && air != in_air(w, f)).then_some(air);
+            let key = match (b == Btn::Attack, air) {
                 (true, false) => "AttacksNormalGround",
                 (true, true) => "AttacksNormalAir",
                 (false, false) => "AttacksSpecialGround",
@@ -1815,7 +1851,7 @@ pub fn pick_attack(
             let table = pawn_table(&data, w, f, key);
             #[cfg(feature = "custom-fighters")]
             let d = crate::package::variant::direction(w, f, key, d);
-            first_row(w, f, &table, btn, d)
+            first_row(w, f, &table, btn, d, swapped)
         }
     }?;
     Some(picked(w, &r, false))

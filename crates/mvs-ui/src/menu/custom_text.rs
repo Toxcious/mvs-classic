@@ -3,6 +3,7 @@
 //! player's Game.locres. The HUD's lines are `hud::custom_text`.
 
 pub mod local;
+pub mod sandbox;
 
 /// The custom lobby's start blocker of a match whose enabled maps hold none of it (a big match's, or teams on 1 vs 1
 /// maps), in the words of the build's "Too many players for selected game mode".
@@ -74,11 +75,14 @@ pub fn custom_map_name(key: &str) -> &str {
     }
 }
 
-pub const ANALYSIS_MODE: &str = "Analysis Mode";
-/// The switch's label where the mode cannot run: in the queue, or without exactly two fighters.
-pub const ANALYSIS_QUEUE: &str = "Analysis Mode\nOff in the queue";
-pub const ANALYSIS_TWO: &str = "Analysis Mode\n2 fighters only";
 pub const LAB_TOOLS_LABEL: &str = "Lab Tools";
+pub const LAB_TOOLS_CANCEL_WAIT: &str = "Cancel wait";
+pub const LAB_TOOLS_LOADING: &str = "Preparing Lab Tools...";
+pub const LAB_TOOLS_LEAVE: &str = "Lab Tools\nResume to leave";
+pub const LAB_TOOLS_QUEUE: &str = "Lab Tools\nOff in the queue";
+pub const LAB_TOOLS_2D: &str = "Lab Tools\n2D only";
+/// A local controller can take an empty Lab slot.
+pub const LAB_ADD_PLAYER: &str = "ADD PLAYER";
 pub const EXPERIMENTAL_BUTTON: &str = "EXPERIMENTAL";
 pub const EXPERIMENTAL_TITLE: &str = "Experimental";
 pub const STOCK_MODE: &str = "Stock Mode";
@@ -1597,5 +1601,4 @@ pub mod inspector {
     pub const CANCEL: &str = "CANCEL";
     pub const PASS: &str = "YES";
     pub const FAIL: &str = "NO";
-    pub const REVIEW: &str = "REVIEW";
 }

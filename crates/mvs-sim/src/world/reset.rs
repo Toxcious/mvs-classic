@@ -209,7 +209,7 @@ pub fn has_buff_actor(w: &World, f: FighterId) -> bool {
 /// BuffOpponents (@1768) -> SpawnBuffActor(Buff, the target, the owner as Instigator, StartingStacks, Duration)
 /// @1259. A target that still has the buff keeps it (SpawnBuffActor's own rules). The data's list, then the rows
 /// ApplyArcadeModeBuffs appended (`arcade_rows`).
-fn passive_buffs(w: &mut World, owner: FighterId, targets: &[FighterId]) {
+pub(crate) fn passive_buffs(w: &mut World, owner: FighterId, targets: &[FighterId]) {
     let list = passive_list(w, owner);
     passive_rows(w, owner, targets, &list);
     let id = usize::try_from(w.fighter(owner).id).ok();

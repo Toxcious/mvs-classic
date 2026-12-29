@@ -474,6 +474,11 @@ pub fn menu_frame(
     input: &[MenuInput],
     now: f64,
 ) -> Option<MenuExit> {
+    // A kept menu can miss the resize event during loading or while Lab Tools has input.
+    // Use the current render size before hit testing and painting its next frame.
+    if screen.view.size() != sh.swap.size {
+        screen.view.resize(sh.swap.size);
+    }
     let Shell { ui, settings, audio, music, window, .. } = sh;
     let u = ui.as_mut()?;
     let mut sink = MenuAudio { audio, tick: music.tick, window: Some(crate::apply::window_info(window)), equip: None };

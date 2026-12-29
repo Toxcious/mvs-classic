@@ -118,6 +118,9 @@ pub(crate) fn spawn_buff_unspared(
     if cls.is_none() {
         return None; // a None class spawns no actor
     }
+    if w.sandbox.is_some() && crate::sandbox::effects::resists(w, f, cls) {
+        return None;
+    }
     #[cfg(feature = "custom-fighters")]
     if crate::package::full::capture::blocked(w, f, cls, duration, instigator) {
         return None;

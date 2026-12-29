@@ -925,6 +925,9 @@ fn spawn_child(w: &mut World, ally: FighterId, inst: FighterId) {
         warn_text(w, "Buff_VelmaHealOverTimeBlast: no VelmaChildBeam_C in the Instigator's data");
         return;
     };
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return;
+    }
     let mut s = new_beam(w, inst, ally, &a.p);
     s.stored_left = facing(w, inst) < 0.0;
     // (the holder is the ally even when it is the Instigator: two fields)

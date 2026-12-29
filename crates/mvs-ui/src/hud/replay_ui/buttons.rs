@@ -5,11 +5,6 @@ use super::{INK, PAPER, PadNames, Paint, Rgba};
 use crate::bindings::PAD_BUTTONS;
 use crate::element::{BoxEl, Element};
 
-pub(in crate::hud) enum Prompts {
-    Lab,
-    Match,
-}
-
 #[derive(Clone, Copy)]
 pub(in crate::hud) enum Button<'a> {
     Key(&'a str),
@@ -18,7 +13,6 @@ pub(in crate::hud) enum Button<'a> {
     Right,
     Up,
     Down,
-    Horizontal,
     Vertical,
     DimLeft,
     DimRight,
@@ -66,6 +60,7 @@ impl Paint<'_> {
                 5 => "PS-Icon-R1",
                 6 => "PS-Icon-L2",
                 7 => "PS-Icon-R2",
+                9 => "PS_DualSense_Icon_Options",
                 10 => "PS-Icon-L3",
                 11 => "PS-Icon-R3",
                 12 => "PS_DualSense_Icon_DPad_Up",
@@ -99,8 +94,8 @@ impl Paint<'_> {
         }
         match button {
             Button::Key(key) => (self.width(size - 5., key) + 12.).max(27. * k),
-            Button::Horizontal | Button::Vertical if self.pad.is_some() => 32.,
-            Button::Horizontal | Button::Vertical => 58. * k,
+            Button::Vertical if self.pad.is_some() => 32.,
+            Button::Vertical => 58. * k,
             _ => 27. * k,
         }
     }
@@ -141,16 +136,13 @@ impl Paint<'_> {
         let width = self.button_width(size, button);
         if let Some(i) = button.pad(self.pad) {
             self.glyph(i, x, y, width, [0., 0., 1., 1.], alpha);
-        } else if matches!(button, Button::Horizontal | Button::Vertical) {
-            let horizontal = matches!(button, Button::Horizontal);
+        } else if matches!(button, Button::Vertical) {
             if self.pad.is_some() {
-                let (i, u, v) = if horizontal { (14, 0.5, 1.) } else { (12, 1., 0.5) };
-                self.glyph(i, x, y, width, [0., 0., u, v], alpha);
-                self.glyph(i + 1, x, y, width, [1. - u, 1. - v, 1., 1.], alpha);
+                self.glyph(12, x, y, width, [0., 0., 1., 0.5], alpha);
+                self.glyph(13, x, y, width, [0., 0.5, 1., 1.], alpha);
             } else {
-                let [a, b] = if horizontal { [Button::Left, Button::Right] } else { [Button::Up, Button::Down] };
-                self.keycap(x, y, size, a, alpha);
-                self.keycap(x + 31. * size / 23., y, size, b, alpha);
+                self.keycap(x, y, size, Button::Up, alpha);
+                self.keycap(x + 31. * size / 23., y, size, Button::Down, alpha);
             }
         } else {
             self.keycap(x, y, size, button, alpha);
@@ -179,12 +171,9 @@ impl Paint<'_> {
 
     // Reserve room for Resume before centring the separators so Pause and Replay leave
     // the skip controls in place. At small sizes, keep the dividers clear of the type.
-    pub fn commands(&mut self, left: f64, right: f64, y: f64, groups: [&[(Button<'_>, &str)]; 3], prompts: Prompts) {
+    pub fn commands(&mut self, left: f64, right: f64, y: f64, groups: [&[(Button<'_>, &str)]; 3]) {
         let span = right - left;
-        let (mut size, mut gaps, primary): (f64, [f64; 3], f64) = match prompts {
-            Prompts::Lab => (21., [21., 21., 0.], 0.),
-            Prompts::Match => (23., [0., 42., 32.], 124.),
-        };
+        let (mut size, mut gaps, primary): (f64, [f64; 3], f64) = (23., [0., 42., 32.], 124.);
         let (extra, between) = loop {
             let [a, b, c] = groups.map(|g| g.iter().map(|&(button, t)| self.hint_width(size, button, t)).sum::<f64>());
             let pad = (primary - a).max(0.);

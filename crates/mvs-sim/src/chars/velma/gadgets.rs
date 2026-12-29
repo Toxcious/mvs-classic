@@ -384,6 +384,9 @@ pub fn spawn_grenade(w: &mut World, f: FighterId, x: Real, y: Real) {
         warn_text(w, &format!("spawned actor not exported ({SLOW_TO_STUN})"));
         return;
     };
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return;
+    }
     let life = num_or(&d.p, "MaxLifetime", 0.0);
     let s = SlowToStunGrenade {
         x,

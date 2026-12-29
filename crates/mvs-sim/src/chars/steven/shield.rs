@@ -84,7 +84,7 @@ fn armor_type(w: &World, f: FighterId) -> Name {
 }
 
 /// `abilityIndex`: ShieldAbilityIndex, 4 by default.
-fn ability_index(w: &World, f: FighterId) -> i32 {
+pub(crate) fn ability_index(w: &World, f: FighterId) -> i32 {
     comp(w, f).and_then(|c| num(c, "ShieldAbilityIndex")).map_or(4, to_int32)
 }
 

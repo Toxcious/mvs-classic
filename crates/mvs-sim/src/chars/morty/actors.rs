@@ -524,6 +524,9 @@ fn split_grenades(w: &mut World, f: FighterId, x: Real, y: Real, br: Real, bh: R
         let (gx, gy) = (g.x, g.y);
         if let Some(sp) = &split {
             for dy in [0.5, -0.5] {
+                if w.sandbox.is_some() && !crate::sandbox::shots::reserve_shot(w) {
+                    break;
+                }
                 actor_spawn_ability(w, f, sp);
                 let mut np = Props::new();
                 let mut d = Props::new();

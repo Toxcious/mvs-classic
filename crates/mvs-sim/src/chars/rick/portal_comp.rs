@@ -334,6 +334,9 @@ pub fn spawn_object(w: &mut World, owner: FighterId, x: Real, y: Real, cls: Name
         warn_text(w, "Comp_Pawn_Portal: SpawnObject on a pawn without the component");
         return;
     }
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return;
+    }
     let max_p = pnum(w, owner, "MaxPortals");
     let len = comp(w, owner).map_or(0, |c| c.allied.len());
     if crate::real(i32::try_from(len).expect("a few portals")) + 1.0 > max_p {

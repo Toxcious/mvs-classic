@@ -519,7 +519,7 @@ mod tests {
     #[test]
     fn a_note_names_what_was_missing() {
         assert_eq!(lack_of("no dev store: skipped"), Some(Lack::Store));
-        assert_eq!(lack_of("no local store, skipping Lab review"), Some(Lack::Store));
+        assert_eq!(lack_of("no local store, skipping Lab Tools team drill"), Some(Lack::Store));
         assert_eq!(lack_of("no store: nothing to check"), Some(Lack::Store));
         assert_eq!(lack_of("skip wwise_bank_fixtures: no folder"), Some(Lack::Other));
         assert_eq!(lack_of("note: no trace x.trace; nothing checked"), Some(Lack::Recording));

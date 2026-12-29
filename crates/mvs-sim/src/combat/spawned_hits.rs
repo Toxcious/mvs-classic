@@ -216,53 +216,17 @@ fn seen_once(w: &mut World, a: ActorRef, b: ActorRef) -> bool {
 }
 
 /// `a.hit`: the actor's HitBoxDamage.
-fn own_hit(w: &World, a: ActorRef) -> HitPacket {
-    match a {
-        ActorRef::Projectile(id) => w.actors.projectiles.get(id).expect("a live projectile").hit.clone(),
-        ActorRef::Item(id) => w.actors.items.get(id).expect("a live item").hit.clone(),
-        ActorRef::Mortar(id) => w.actors.mortars.get(id).expect("a live mortar").hit.clone(),
-        ActorRef::Actor(id) => match &w.actors.actors.get(id).expect("a live actor").state {
-            crate::actors::WorldActorState::LaserDamage(d) => d.hit.clone(),
-            crate::actors::WorldActorState::HarleyBomb(b) => b.hit.clone(),
-            crate::actors::WorldActorState::JackBox(j) => j.hit.clone(),
-            crate::actors::WorldActorState::CannonBurst(b) => b.hit.clone(),
-            crate::actors::WorldActorState::AntenaBolts(s) => {
-                crate::chars::iron_giant::actor_state::antena_hit(s).clone()
-            }
-            crate::actors::WorldActorState::StompWave(s) => crate::chars::iron_giant::actor_state::stomp_hit(s).clone(),
-            crate::actors::WorldActorState::DownThruster(s) => {
-                crate::chars::iron_giant::actor_state::thruster_hit(s).clone()
-            }
-            crate::actors::WorldActorState::TurretBomb(s) => {
-                crate::chars::iron_giant::turret_actors::bomb_hit(s).clone()
-            }
-            crate::actors::WorldActorState::Dogpile(s) => crate::chars::taz::dogpile::hit(s).clone(),
-            crate::actors::WorldActorState::ShockwaveHitBox(s) => crate::chars::garnet::shockwave::hit(s).clone(),
-            crate::actors::WorldActorState::ElectricZone(s) => crate::chars::garnet::zone::hit(s).clone(),
-            crate::actors::WorldActorState::AirFlap(s) => crate::chars::rick::air_flap::hit(s).clone(),
-            crate::actors::WorldActorState::PolymorphGrenade(s) => crate::chars::rick::grenade::hit(s).clone(),
-            crate::actors::WorldActorState::PortalActor(s) => crate::chars::rick::portal::hit(s).clone(),
-            crate::actors::WorldActorState::HighFiveShockwave(s) => crate::chars::finn::high_five::hit(s).clone(),
-            crate::actors::WorldActorState::GemBoostBlast(s) => crate::chars::finn::perks::hit(s).clone(),
-            crate::actors::WorldActorState::FinnShockwave(s) => crate::chars::finn::shockwave::hit(s).clone(),
-            crate::actors::WorldActorState::Beam(s) => crate::chars::velma::beam::hit(s).clone(),
-            crate::actors::WorldActorState::VelmaCarryRun(s) => crate::chars::velma::carry::hit(s).clone(),
-            crate::actors::WorldActorState::Ray(s) => crate::chars::marvin::ray::hit(s).clone(),
-            crate::actors::WorldActorState::RocketExplosion(s) => crate::chars::marvin::ufo::rocket_hit(s).clone(),
-            crate::actors::WorldActorState::AllySaw(s) => crate::chars::stripe::saw::hit(s).clone(),
-            crate::actors::WorldActorState::Stretch(s) => crate::chars::jake::stretch::hit(s).clone(),
-            crate::actors::WorldActorState::JakeHouse(s) => crate::chars::jake::house::hit(s).clone(),
-            crate::actors::WorldActorState::JakeHorse(s) => crate::chars::jake::horse::hit(s).clone(),
-            crate::actors::WorldActorState::SpitHitBox(s) => crate::chars::jake::spit::hit(s).clone(),
-            crate::actors::WorldActorState::JakeSpitAllyHitBox(s) => crate::chars::jake::ally_spit::hit(s).clone(),
-            crate::actors::WorldActorState::JerryActor(s) => crate::chars::tom_and_jerry::jerry::hit(s).clone(),
-            crate::actors::WorldActorState::MouseTrap(s) => crate::chars::tom_and_jerry::trap::hit(s).clone(),
-            crate::actors::WorldActorState::ScriptedBody(s) => s.hit.clone(),
-            crate::actors::WorldActorState::BananaGuard(s) => crate::items::banana_guard::hit(s).clone(),
-            _ => crate::unported!("spawned hits: the hit of a world actor of this class", w, a),
-        },
-        _ => crate::unported!("spawned hits: the hit of a dealer of this family", w, a),
+fn stored_hit(w: &World, a: ActorRef) -> Option<&HitPacket> {
+    if let ActorRef::Actor(id) = a
+        && let crate::actors::WorldActorState::BananaGuard(s) = &w.actors.actors.get(id)?.state
+    {
+        return Some(crate::items::banana_guard::hit(s));
     }
+    crate::actors::world_actor::actor_hit(w, a)
+}
+
+fn own_hit(w: &World, a: ActorRef) -> HitPacket {
+    stored_hit(w, a).expect("a dealer with a stored hit box").clone()
 }
 
 /// The packet variable of a World.actors class's own BPI_GetProjectileClankHitBox (`WorldActorHooks::clank_packet`).
@@ -605,10 +569,9 @@ fn spawned_can_be_hit_by(w: &World, a: ActorRef, b: ActorRef) -> bool {
 // every field is taken as it. No ported packet a caller passes is a copy of the dealer's with other rows.
 // A buff actor's handler keeps no HitBoxDamage of its own: its packet is the caller's.
 fn is_own_hit(w: &World, a: ActorRef, hit: &HitPacket) -> bool {
-    if matches!(a, ActorRef::Buff(_)) {
-        return false;
-    }
-    crate::state::hash_of(hit) == crate::state::hash_of(&own_hit(w, a))
+    // A one-off packet (for example a buff's) need not have a stored counterpart.
+    // The full actor accessor also covers Arya's DisguiseShock hitting a projectile.
+    stored_hit(w, a).is_some_and(|own| crate::state::hash_of(hit) == crate::state::hash_of(own))
 }
 
 /// OnHitBuffsParam of the call: the caller's `rows` (`DamageCall::rows`), else the handler's own (`victimRows`' rule:
@@ -955,6 +918,9 @@ pub(crate) fn stage_actor_count(w: &World) -> u32 {
 
 /// `spawnedOverlap`: `a`'s hit box against `b`'s HurtBox (or Sphere, or its damage box); on: a's hitbox is on.
 fn spawned_overlap(w: &mut World, a: ActorRef, b: ActorRef, set: Set, key: ActorRef, on: bool) {
+    if w.sandbox.is_some() && !crate::sandbox::shots::pair(w) {
+        return;
+    }
     if let ActorRef::Projectile(bp) = b
         && let Some(bx) = hooks_of(w, b).and_then(|h| h.damage_box)
     {
@@ -1413,6 +1379,9 @@ fn spawned_hit_non_player(w: &mut World, a: ActorRef, other_type: Real, victim: 
 // more (pfgDoDamage @3236-3288).
 // Deviation: tested at the end of the moves, as the projectiles' other overlaps.
 fn actor_body_overlap(w: &mut World, a: ActorRef, b: crate::actors::ActorId, set: Set, on: bool) {
+    if w.sandbox.is_some() && !crate::sandbox::shots::pair(w) {
+        return;
+    }
     let bref = ActorRef::Actor(b);
     let live = on && !dead(w, bref) && !dead(w, a);
     let cls = cls_of(w, bref);
@@ -1567,6 +1536,9 @@ pub fn actor_damage_and_launch(
 /// HitNonPlayer and HitAnything.
 // Deviation: the hit body's object type must be HitBox (as actorBodyOverlap); tested at the end of the moves.
 fn stage_body_overlap(w: &mut World, a: ActorRef, i: u32, set: Set, on: bool) {
+    if w.sandbox.is_some() && !crate::sandbox::shots::pair(w) {
+        return;
+    }
     let bref = ActorRef::Stage(i);
     let kind = stage_kind(w, i);
     let mut body = Vec::new();
@@ -1972,10 +1944,11 @@ pub fn projectile_spawned_hits(w: &mut World) {
     let mut i = 0;
     while let Some(a) = w.actors.projectiles.nth(i) {
         i += 1;
+        let mut core = ShotCore::Unknown;
         let mut k = 0;
         while let Some(b) = w.actors.projectiles.nth(k) {
             k += 1;
-            projectile_pair(w, a, b);
+            projectile_pair(w, a, b, &mut core);
         }
     }
     let mut i = 0;
@@ -2016,46 +1989,102 @@ pub fn projectile_spawned_hits(w: &mut World) {
     }
 }
 
+// During a volley, scanning the same class's component tags for every possible target
+// dominates the overlap pass. A circular core's nearest point is independent of the target.
+// Cache it only across consecutive read-only tests of ONE dealer. A begin handler can
+// change any actor or append another one, so reset before every possible callback.
+enum ShotCore {
+    Unknown,
+    Circle(Real, Real),
+    PerTarget,
+}
+
+impl ShotCore {
+    fn resolve(w: &World, p: &prj::Projectile) -> Self {
+        use crate::actors::ProjectileExt;
+        // The three hit_near overrides and every tagged capsule use the original query.
+        if matches!(
+            p.ext,
+            ProjectileExt::MeeseeksSummon(_) | ProjectileExt::Rocket(_) | ProjectileExt::BugsShockwave(_)
+        ) {
+            return Self::PerTarget;
+        }
+        if p.sphere_3d
+            && let Some(def) = prj::class_def(w, p)
+            && let Some((name, _)) = prj::tagged_hit_box(&def.components, "hitbox")
+            && def.components.get(name).and_then(Value::as_obj).is_some_and(|c| c.contains_key("CapsuleHalfHeight"))
+        {
+            return Self::PerTarget;
+        }
+        let (x, y) = prj::hit_xy(w, p);
+        Self::Circle(x, y)
+    }
+}
+
 /// `projectilePair`: `a`'s hit box against `b`'s HurtBox (or its buff's AdditionalHurtBox, or its own damage box):
 /// the overlap's begin.
-fn projectile_pair(w: &mut World, a: ProjectileId, b: ProjectileId) {
-    if !w.actors.projectiles.contains(a) || !w.actors.projectiles.contains(b) {
+fn projectile_pair(w: &mut World, a: ProjectileId, b: ProjectileId, core: &mut ShotCore) {
+    if w.sandbox.is_some() && !crate::sandbox::shots::pair(w) {
         return;
     }
+    let Some(pa) = w.actors.projectiles.get(a) else { return };
+    let Some(pb) = w.actors.projectiles.get(b) else { return };
     let (ar, br) = (ActorRef::Projectile(a), ActorRef::Projectile(b));
-    let is_self = a == b;
-    // A class with a damage box of its own is met there. Not ported: its own hit box over its own damage box (none of
-    // those classes has an OnHitBuffs row).
-    if let Some(bx) = hooks_of(w, br).and_then(|h| h.damage_box) {
-        if !is_self {
-            let on = phases::hitbox_active(w, a);
-            spawned_damage_box_overlap(w, ar, b, bx, Set::Overlapping(ar), on);
+    let active = prj::hitbox_active(pa);
+    if w.sandbox.is_some() && (!active || pb.dead) {
+        if !pa.overlapping.is_empty() {
+            set_delete(w, Set::Overlapping(ar), br);
         }
         return;
     }
-    let (a_hit, b_hurt, b_x, b_y, b_hx, b_hy) = {
-        let pa = w.actors.projectiles.get(a).expect("a live projectile");
-        let pb = w.actors.projectiles.get(b).expect("a live projectile");
-        (pa.hit_radius, pb.hurt_radius, pb.x, pb.y, prj::hurt_x(pb), prj::hurt_y(pb))
+    let is_self = a == b;
+    // A class with a damage box of its own is met there. Not ported: its own hit box over its own damage box (none of
+    // those classes has an OnHitBuffs row).
+    if let Some(bx) = projectile_hooks(w, pb.cls).and_then(|h| h.damage_box) {
+        if !is_self {
+            *core = ShotCore::Unknown;
+            spawned_damage_box_overlap(w, ar, b, bx, Set::Overlapping(ar), active);
+        }
+        return;
+    }
+    let r = pa.hit_radius + pb.hurt_radius;
+    let br_r = if pb.elem.is_some() && !pb.dead { elem::actor_hurt_sphere(w, br) } else { 0.0 };
+    if w.sandbox.is_some() {
+        if pb.hurt_radius <= 0.0 && br_r <= 0.0 {
+            if !pa.overlapping.is_empty() {
+                set_delete(w, Set::Overlapping(ar), br);
+            }
+            return;
+        }
+        if matches!(core, ShotCore::Unknown) {
+            *core = ShotCore::resolve(w, pa);
+        }
+    }
+    let near = |x, y| match *core {
+        ShotCore::Circle(x, y) => V2 { x, y },
+        _ => prj::hit_near(w, pa, x, y),
     };
-    let r = a_hit + b_hurt;
-    let br_r = if has_elem(w, br) && !dead(w, br) { elem::actor_hurt_sphere(w, br) } else { 0.0 };
-    let rb = a_hit + br_r;
-    let n = prj::hit_near(w, w.actors.projectiles.get(a).expect("a live projectile"), b_x, b_y);
-    let (ex, ey) = (n.x - b_x, n.y - b_y);
-    let in_buff = br_r > 0.0 && ex * ex + ey * ey <= rb * rb;
-    let n = prj::hit_near(w, w.actors.projectiles.get(a).expect("a live projectile"), b_hx, b_hy);
+    let in_buff = br_r > 0.0 && {
+        let n = near(pb.x, pb.y);
+        let (ex, ey) = (n.x - pb.x, n.y - pb.y);
+        let rb = pa.hit_radius + br_r;
+        ex * ex + ey * ey <= rb * rb
+    };
     // hurtRadius 0: an actor without a HurtBox is no target of a hit box.
-    let misses = |w: &World| {
-        b_hurt <= 0.0 || prj::hurt_dist2(w.actors.projectiles.get(b).expect("a live projectile"), n.x, n.y) > r * r
+    let misses = || {
+        let n = near(prj::hurt_x(pb), prj::hurt_y(pb));
+        pb.hurt_radius <= 0.0 || prj::hurt_dist2(pb, n.x, n.y) > r * r
     };
-    if !phases::hitbox_active(w, a) || dead(w, br) || (misses(w) && !in_buff) {
-        set_delete(w, Set::Overlapping(ar), br);
+    if !active || pb.dead || (misses() && !in_buff) {
+        if !pa.overlapping.is_empty() {
+            set_delete(w, Set::Overlapping(ar), br);
+        }
         return;
     }
     if !set_begin(w, Set::Overlapping(ar), br) {
         return;
     }
+    *core = ShotCore::Unknown;
     if is_self {
         self_hit(w, a);
         return;
@@ -2080,7 +2109,7 @@ pub fn spawn_hurt_begins(w: &mut World, pr: ProjectileId) {
             break;
         }
         if other != pr {
-            projectile_pair(w, other, pr);
+            projectile_pair(w, other, pr, &mut ShotCore::Unknown);
         }
         k += 1;
     }
@@ -2103,12 +2132,13 @@ pub fn spawn_hurt_begins(w: &mut World, pr: ProjectileId) {
 /// mortar's Hurtbox. An overlap begun here is held.
 pub fn spawn_place_hits(w: &mut World, pr: ProjectileId) {
     let me = ActorRef::Projectile(pr);
+    let mut core = ShotCore::Unknown;
     let mut k = 0;
     while let Some(other) = w.actors.projectiles.nth(k) {
         if dead(w, me) {
             break;
         }
-        projectile_pair(w, pr, other);
+        projectile_pair(w, pr, other, &mut core);
         k += 1;
     }
     let mut n = 0;

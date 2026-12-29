@@ -27,7 +27,6 @@ mod input_label;
 mod package;
 #[cfg(feature = "custom-fighters")]
 pub use package::PackageHud;
-pub mod lab_review;
 pub mod ping;
 mod pop;
 mod portrait;
@@ -1420,14 +1419,14 @@ impl Hud {
             // A replay seek or rollback can leave a running timer without its enter pulse.
             // Keep the normal broker path for both locations, including a package's hidden slots.
             for (i, a) in f.abilities.abilities.iter().enumerate() {
-                let timed = a.cooldown && a.cd_frames > 0.0 && a.active_cd > 0.0;
-                let refilling = a.ammo_cooldown && a.ammo_frames > 0.0 && a.ammo_max > 0.0;
+                let timed = a.cooldown && a.cd_frames > 0.0 && (a.active_cd > 0.0 || w.sandbox.is_some());
+                let refilling = a.ammo_cooldown && a.ammo_frames > 0.0 && (a.ammo_max > 0.0 || w.sandbox.is_some());
                 if (timed || refilling)
                     && h.missing_cooldown(i)
                     && let Ok(n) = i32::try_from(i)
                     && !ops.iter().any(|(slot, _)| *slot == n)
                 {
-                    ops.push((n, HudAbilityOp::Op(ability_ui_update(a, true, false))));
+                    ops.push((n, HudAbilityOp::Op(ability_ui_update(w, a, true, false))));
                 }
             }
             for (slot_n, op) in ops {

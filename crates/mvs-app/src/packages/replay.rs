@@ -40,7 +40,7 @@ fn reference(row: &Header, entry: &Entry) -> FighterRef {
 }
 
 /// Use the original picks, before a variant takes its base's place in the sim.
-fn pins(plan: &Plan, setup: &MatchSetup) -> Result<Vec<FighterRef>, String> {
+pub(crate) fn pins(plan: &Plan, setup: &MatchSetup) -> Result<Vec<FighterRef>, String> {
     picked(setup)?
         .into_iter()
         .map(|id| {

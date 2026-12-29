@@ -708,10 +708,13 @@ pub fn add_temp_health_pack(w: &mut World, f: FighterId, kind: Name, amount: Rea
     let max = pawn_num(w, f, "Comp_Armor_GEN_VARIABLE", "MaxTempHealth")
         .or_else(|| base_num(w, f, "Comp_Armor_GEN_VARIABLE", "MaxTempHealth"))
         .unwrap_or(0.0);
-    if max != 0.0 {
+    // Keep the Lab's extra grey health separate from the character cap.
+    // Counting it against that cap would make the next normal pack negative.
+    let extra = w.sandbox.as_ref().and_then(|_| w.names.get(crate::sandbox::effects::GREY));
+    if max != 0.0 && Some(kind) != extra {
         let mut total: Real = 0.0;
         for (j, pk) in w.fighter(f).stats.temp_health.iter().enumerate() {
-            if Some(j) != i {
+            if Some(j) != i && Some(pk.kind) != extra {
                 total += pk.amount;
             }
         }

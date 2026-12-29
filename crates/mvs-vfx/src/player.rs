@@ -99,6 +99,8 @@ pub struct Player {
     spare: Vec<(Vec<u8>, Scalars)>,
     /// (the port's own, dev) The level's own systems are not drawn (a film shot without its stage); they tick on.
     pub hide_level: bool,
+    /// Hide decorative effects while keeping the Lab layout visible.
+    pub lab_objects_only: bool,
     sprite_sort: SpriteSort,
     /// What every system's Collision modules meet (VfxPlayer.setSurfaces), whoever spawned the system.
     surfaces: Option<Arc<[CollisionSurface]>>,
@@ -112,6 +114,10 @@ pub struct Player {
     /// template that a built-in fighter may also play in this match.
     pub spawn_package: bool,
     live_packages: usize,
+    /// Optional ceiling on new effects during a crowded match. Stage emitters and retained
+    /// components (such as a fighter's smoke trail) stay independent of these temporary systems.
+    pub transient_limit: Option<usize>,
+    live_transients: usize,
 }
 
 impl fmt::Debug for Player {
@@ -163,6 +169,7 @@ impl Player {
             params: Vec::new(),
             spare: Vec::new(),
             hide_level: false,
+            lab_objects_only: false,
             sprite_sort: SpriteSort::default(),
             surfaces: None,
             collision_loc: None,
@@ -170,6 +177,8 @@ impl Player {
             spawn_ghost: false,
             spawn_package: false,
             live_packages: 0,
+            transient_limit: None,
+            live_transients: 0,
         })
     }
 
@@ -357,6 +366,7 @@ impl Player {
     fn insert(&mut self, mut s: SystemInstance, sections: Vec<Option<u32>>) -> SystemId {
         s.ghost = self.spawn_ghost;
         self.live_packages += usize::from(s.sys.package);
+        self.live_transients += usize::from(!s.level && !s.persistent);
         let index = match self.free.pop() {
             Some(i) => {
                 let slot = &mut self.slots[i as usize];
@@ -383,6 +393,10 @@ impl Player {
 
     fn params_of(params: &[(&str, f64)]) -> Params {
         params.iter().map(|&(k, v)| (k.to_string(), v)).collect()
+    }
+
+    pub fn transient_full(&self) -> bool {
+        self.transient_limit.is_some_and(|limit| self.live_transients >= limit)
     }
 
     /// UGameplayStatics::SpawnEmitterAtLocation: `system` (its short name or object path) at `loc`, `rotator`
@@ -422,6 +436,9 @@ impl Player {
         params: &[(&str, f64)],
         before_manager: bool,
     ) -> Option<SystemId> {
+        if self.transient_full() {
+            return None;
+        }
         let (t, sections) = self.spawn_template(system)?;
         let mut s = SystemInstance::new(t, loc, rotator, 1.0, Self::params_of(params), false, self.rng.as_mut());
         let rot = s.sys.rot;
@@ -441,6 +458,9 @@ impl Player {
         scale: f64,
         params: &[(&str, f64)],
     ) -> Option<SystemId> {
+        if self.transient_full() {
+            return None;
+        }
         let (t, sections) = self.spawn_template(system)?;
         Some(self.attach_template(t, sections, at, scale, params))
     }
@@ -465,6 +485,16 @@ impl Player {
     pub fn attach(&mut self, id: SystemId, at: &Attachment) {
         if let Some(s) = self.get(id) {
             s.follow = Some((at.loc, rows(at), at.scale));
+        }
+    }
+
+    /// Unregister a system between ticks. An editor can replace arbitrarily many
+    /// particle systems while paused, before tick can reclaim killed systems.
+    pub fn release(&mut self, id: SystemId) {
+        if self.system(id).is_some()
+            && let Some(k) = self.live.iter().position(|&i| i == id.index)
+        {
+            self.remove_live(k);
         }
     }
 
@@ -590,8 +620,10 @@ impl Player {
     fn remove_live(&mut self, k: usize) {
         let i = self.live.remove(k);
         let slot = &mut self.slots[i as usize];
-        self.live_packages -= usize::from(slot.sys.as_ref().is_some_and(|s| s.sys.package));
-        slot.sys = None;
+        if let Some(s) = slot.sys.take() {
+            self.live_packages -= usize::from(s.sys.package);
+            self.live_transients -= usize::from(!s.level && !s.persistent);
+        }
         slot.generation = slot.generation.wrapping_add(1);
         self.free.push(i);
     }
@@ -804,7 +836,7 @@ impl Player {
         for &i in &self.live {
             let slot = &mut self.slots[i as usize];
             let s = slot.sys.as_mut().unwrap();
-            if s.hidden || s.ghost || (hide_level && s.level) {
+            if s.hidden || s.ghost || (hide_level && s.level) || (self.lab_objects_only && !s.lab_object) {
                 continue;
             }
             let z = view_z(s.bounds.o, &view);

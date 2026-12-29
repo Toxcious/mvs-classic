@@ -452,6 +452,9 @@ fn spawn_zone(w: &mut World, f: FighterId, x: Real, y: Real, attack_id: i32) {
         return;
     };
     // Made in BeginPlay, ahead of the zone's first step in its spawn frame: the spawn frame counts (the grenade's arm).
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return;
+    }
     let z = HealZone {
         x,
         y,
@@ -649,6 +652,9 @@ fn spawn_watermelon_steven(w: &mut World, f: FighterId, x: Real, y: Real) {
 /// stack, 10000 s) @3737 and, with Buff_Steven_GreenThumb on Steven @3835, Buff_Steven_GreenThumbDamageBoost (Steven,
 /// 0 stacks, no duration) @4005.
 fn on_loaded(w: &mut World, f: FighterId, at: PendingSpawn) {
+    if w.sandbox.is_some() && !crate::sandbox::crowd::minion_room(w) {
+        return;
+    }
     let (r, hh) = (w.fighter(f).capsule.cap_radius_u, w.fighter(f).capsule.cap_half_u);
     let (mut px, mut py) = (at.x, at.y);
     let own = Some(ActorRef::Fighter(f));

@@ -1,6 +1,5 @@
 //! The words of the port's own HUD features, which the beta has no line for.
 
-pub mod analysis;
 pub mod playback;
 
 /// The countdown card's win condition line under the experimental stock rule. style: the TeamStyle (0 1v1, 1 2v2,

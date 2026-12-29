@@ -30,7 +30,13 @@ pub enum PlatformRef {
 
 /// The live run-time solid of `spec` (`None`: destroyed, out of the world).
 pub fn runtime_solid(w: &World, spec: i32) -> Option<&crate::world::stage::RuntimeSolid> {
-    w.runtime_solids.as_ref()?.iter().find(|s| s.spec == spec && !s.destroyed)
+    let solids = w.runtime_solids.as_ref()?;
+    if w.sandbox.is_some()
+        && let Some(i) = crate::sandbox::build::slot(w, spec)
+    {
+        return solids.get(i).filter(|s| s.spec == spec && !s.destroyed);
+    }
+    solids.iter().find(|s| s.spec == spec && !s.destroyed)
 }
 
 /// Kinematics.

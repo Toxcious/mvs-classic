@@ -153,7 +153,8 @@ pub fn has_ability_resources(w: &World, f: FighterId, slot: i32) -> bool {
 /// TrainingModeConfig.bInstantCooldowns, the same value offline). A bot keeps its cooldowns with the Lab toggle on.
 pub fn game_mode_cooldown_disabled(w: &World, f: FighterId) -> bool {
     let me = w.fighter(f);
-    !me.controls.bot_controlled && me.abilities.instant_cooldowns
+    // Sandbox copied this toggle to an editable per-fighter scale on entry.
+    w.sandbox.is_none() && !me.controls.bot_controlled && me.abilities.instant_cooldowns
 }
 
 /// `cooldownsBlocked`: Comp_Pawn_AbilityManager.BlockCooldownCount < 1 (`blockCooldowns`:
@@ -225,19 +226,36 @@ pub fn trigger_ability(w: &mut World, f: FighterId, slot: i32) {
 pub fn use_ability(w: &mut World, f: FighterId, slot: i32) {
     let Some(a) = ability_row(w, f, slot) else { return };
     let Some(s) = slot_of(w, f, slot) else { return };
-    let active = s.active_cd;
+    let base = s.active_cd;
+    let (active, infinite) = if w.sandbox.is_some() {
+        if crate::sandbox::combat::locked(w, f, slot) {
+            return;
+        }
+        let infinite = crate::sandbox::settings(w, f).infinite_ammo
+            || (s.ammo_max > 0.0 && crate::sandbox::combat::cooldown_scale(w, f, slot) == 0.0);
+        (crate::sandbox::combat::duration(w, f, slot, base), infinite)
+    } else {
+        (base, false)
+    };
     set_ability_cooldown(w, f, slot, active);
     // TriggerAbilityTimers @159
     cooldown_updated(w, f, slot, false);
     let Some(s) = slot_mut(w, f, slot) else { return };
-    s.ammo = js::min(js::max(s.ammo - a.count_spent_per_trigger, 0.0), a.max_count);
+    s.ammo =
+        if infinite { a.max_count } else { js::min(js::max(s.ammo - a.count_spent_per_trigger, 0.0), a.max_count) };
     let ammo = s.ammo;
     // @507
     ammo_updated(w, f, slot, ammo, false);
     let Some(s) = slot_of(w, f, slot) else { return };
     let (ammo_max, ammo_cd) = (s.ammo_max, s.ammo_cooldown);
-    if ammo_max < 0.0 || (ammo_max > 0.0 && !ammo_cd) {
-        set_ammo_cooldown(w, f, slot, ammo_max);
+    if infinite {
+        set_ammo_cooldown(w, f, slot, 0.0);
+    } else if ammo_max < 0.0 || (ammo_max > 0.0 && !ammo_cd) {
+        start_reload(w, f, slot, ammo_max);
+    }
+    if base > 0.0 && active == 0.0 {
+        ability_cooldown_complete(w, f, slot);
+        return;
     }
     // UseAbility's UpdateAbilityMulticast
     ability_ui(w, f, slot, true, false);
@@ -271,10 +289,13 @@ pub(super) fn ammo_updated(w: &mut World, f: FighterId, slot: i32, ammo: Real, i
 /// SetAmmoCooldown(remaining) when it is above 0 @7203, then UpdateAbilityMulticast with no cooldown pulse and the ammo
 /// pulse when remaining > 0 @7671. A slot past the containers reaches none.
 pub fn set_ammo_cooldown_on_authority(w: &mut World, f: FighterId, slot: i32, max: Real, remaining: Real) {
+    if w.sandbox.is_some() && crate::sandbox::combat::locked(w, f, slot) {
+        return;
+    }
     let Some(s) = slot_mut(w, f, slot) else { return };
     s.ammo_max = max;
     if remaining > 0.0 {
-        set_ammo_cooldown(w, f, slot, remaining);
+        start_reload(w, f, slot, remaining);
     }
     ability_ui(w, f, slot, false, remaining > 0.0);
 }
@@ -333,6 +354,9 @@ fn rescale_cooldowns(
     static_cd: bool,
     static_ammo: bool,
 ) {
+    if w.sandbox.is_some() && crate::sandbox::combat::locked(w, f, slot) {
+        return;
+    }
     let Some(s) = slot_mut(w, f, slot) else { return };
     let mut restart_cd = None;
     if !static_cd {
@@ -394,6 +418,9 @@ pub fn set_temporary_ability_cooldown(
     remaining: Real,
     apply_mult: bool,
 ) {
+    if w.sandbox.is_some() && crate::sandbox::combat::locked(w, f, slot) {
+        return;
+    }
     // Array_Get past AbilityContainers: calls on None
     let Some(s) = slot_mut(w, f, slot) else { return };
     s.active_cd = max;
@@ -402,6 +429,16 @@ pub fn set_temporary_ability_cooldown(
 
 /// The tail of SetTemporaryAbilityCooldownOnAuthority and SetAbilityCooldownOnAuthority.
 pub(super) fn finish_set_cooldown(w: &mut World, f: FighterId, slot: i32, remaining: Real, apply_mult: bool) {
+    let remaining = if w.sandbox.is_some() && remaining > 0.0 {
+        let sec = crate::sandbox::combat::duration(w, f, slot, remaining);
+        if sec == 0.0 {
+            edit_timer(w, f, slot, 0.0);
+            return;
+        }
+        sec
+    } else {
+        remaining
+    };
     if remaining > 0.0 {
         set_ability_cooldown(w, f, slot, remaining);
     }
@@ -426,6 +463,9 @@ pub fn set_ability_cooldown_on_authority(
     remaining: Real,
     apply_mult: bool,
 ) {
+    if w.sandbox.is_some() && crate::sandbox::combat::locked(w, f, slot) {
+        return;
+    }
     let Some(s) = slot_mut(w, f, slot) else { return };
     s.default_cd = max;
     s.active_cd = s.default_cd;
@@ -438,12 +478,12 @@ pub fn set_ability_cooldown_on_authority(
 /// taken off.
 pub fn ability_ui(w: &mut World, f: FighterId, slot: i32, pulse: bool, pulse_ammo: bool) {
     let s = slot_of(w, f, slot).expect("an ability container");
-    let op = ability_ui_update(s, pulse, pulse_ammo);
+    let op = ability_ui_update(w, s, pulse, pulse_ammo);
     emit(w, f, |fighter| Event::UiAbility { fighter, n: slot, op });
 }
 
 /// GetCooldownData for a live update or a HUD that missed the start of the timer.
-pub fn ability_ui_update(s: &AbilityState, pulse: bool, pulse_ammo: bool) -> UiAbilityOp {
+pub fn ability_ui_update(w: &World, s: &AbilityState, pulse: bool, pulse_ammo: bool) -> UiAbilityOp {
     let left = |on: bool, frames: Real, max: Real| {
         if frames > 0.0 {
             js::min(frames * DT, max)
@@ -453,12 +493,19 @@ pub fn ability_ui_update(s: &AbilityState, pulse: bool, pulse_ammo: bool) -> UiA
             0.0
         }
     };
+    let (cd_max, ammo_max) = if w.sandbox.is_some() {
+        // A literal timer can be longer than the row, including a row without an ordinary cooldown.
+        let max = |full, frames| if frames > 0.0 { js::max(full, frames * DT) } else { full };
+        (max(s.active_cd, s.cd_frames), max(s.ammo_max, s.ammo_frames))
+    } else {
+        (s.active_cd, s.ammo_max)
+    };
     UiAbilityOp::Update {
         ammo: s.ammo,
-        cd: left(s.cooldown, s.cd_frames, s.active_cd),
-        cd_max: s.active_cd,
-        ammo_cd: left(s.ammo_cooldown, s.ammo_frames, s.ammo_max),
-        ammo_max: s.ammo_max,
+        cd: left(s.cooldown, s.cd_frames, cd_max),
+        cd_max,
+        ammo_cd: left(s.ammo_cooldown, s.ammo_frames, ammo_max),
+        ammo_max,
         pulse,
         pulse_ammo,
     }
@@ -520,6 +567,77 @@ pub fn set_ammo_cooldown(w: &mut World, f: FighterId, slot: i32, sec: Real) {
     }
 }
 
+// Sandbox edits reuse the manager's events. Some fighters depend on them to restore a companion,
+// update shield charges or restart a reload. Bypass the lock only for an explicit edit.
+pub(crate) fn edit_timer(w: &mut World, f: FighterId, slot: i32, sec: Real) {
+    let Some(s) = slot_of(w, f, slot) else { return };
+    let was_running = s.cooldown;
+    set_ability_cooldown(w, f, slot, sec);
+    if sec == 0.0 && was_running {
+        ability_cooldown_complete(w, f, slot);
+    } else {
+        if sec != 0.0 && !was_running {
+            cooldown_updated(w, f, slot, false);
+        }
+        ability_ui(w, f, slot, false, false);
+    }
+}
+
+fn edit_ammo(w: &mut World, f: FighterId, slot: i32, ammo: Real, sec: Real) {
+    let Some(s) = slot_mut(w, f, slot) else { return };
+    let prev = s.ammo;
+    s.ammo = ammo;
+    set_ammo_cooldown(w, f, slot, sec);
+    if prev != ammo {
+        ammo_updated(w, f, slot, ammo, ammo > prev);
+    }
+}
+
+pub(crate) fn edit_ability(w: &mut World, f: FighterId, slot: i32, empty: bool) {
+    let Some(a) = ability_row(w, f, slot) else { return };
+    let Some(s) = slot_of(w, f, slot) else { return };
+    let mut sec = if empty { s.active_cd } else { 0.0 };
+    if empty && sec == 0.0 && a.max_count == 0.0 {
+        // Even a slot with no natural cooldown can stay empty until the next manual refill.
+        sec = -1.0;
+    }
+    let reload = if empty { s.ammo_max } else { 0.0 };
+    if a.max_count > 0.0 || s.ammo_cooldown {
+        edit_ammo(w, f, slot, if empty { 0.0 } else { a.max_count }, reload);
+    }
+    edit_timer(w, f, slot, sec);
+}
+
+pub(crate) fn keep_ammo(w: &mut World, f: FighterId) {
+    for slot in 0..slot_count(w, f) {
+        let Some(a) = ability_row(w, f, slot) else { continue };
+        let Some(s) = slot_of(w, f, slot) else { continue };
+        if a.max_count > 0.0
+            && (s.ammo != a.max_count || s.ammo_cooldown)
+            && !crate::sandbox::combat::locked(w, f, slot)
+        {
+            edit_ammo(w, f, slot, a.max_count, 0.0);
+            ability_ui(w, f, slot, false, false);
+        }
+    }
+}
+
+// Scale only fresh timers. Buff and refund adjustments operate on time left.
+fn start_reload(w: &mut World, f: FighterId, slot: i32, sec: Real) {
+    if w.sandbox.is_some() {
+        let duration = crate::sandbox::combat::duration(w, f, slot, sec);
+        if sec > 0.0 && duration == 0.0 {
+            if let Some(a) = ability_row(w, f, slot) {
+                edit_ammo(w, f, slot, a.max_count, 0.0);
+            }
+            return;
+        }
+        set_ammo_cooldown(w, f, slot, duration);
+    } else {
+        set_ammo_cooldown(w, f, slot, sec);
+    }
+}
+
 /// `tickAbilities`: the containers' timers (world timers: they run through hitpause and a
 /// ring-out). OnAbilityCooldownComplete: AbilityOnCooldown false, ActiveAbilityCooldown = DefaultAbilityCooldown.
 /// OnAmmoCooldownComplete: AmmoOnCooldown false, then the manager's UpdateAbilityAmmo(slot,
@@ -529,6 +647,9 @@ pub fn tick_abilities(w: &mut World, f: FighterId) {
     w.fighter_mut(f).abilities.in_ability_timers = true;
     // (forEach visits the slots there at its start.)
     for k in 0..slot_count(w, f) {
+        if w.sandbox.is_some() && crate::sandbox::combat::locked(w, f, k) {
+            continue;
+        }
         let Some(s) = slot_mut(w, f, k) else { continue };
         if s.cd_frames > 0.0 {
             s.cd_frames -= 1.0;
@@ -577,7 +698,7 @@ pub(super) fn restart_ammo(w: &mut World, f: FighterId, k: i32, a: &AbilityRow) 
     let Some(s) = slot_of(w, f, k) else { return };
     if s.ammo_max > 0.0 {
         let sec = if s.ammo < a.max_count { s.ammo_max } else { 0.0 };
-        set_ammo_cooldown(w, f, k, sec);
+        start_reload(w, f, k, sec);
     }
 }
 
@@ -586,6 +707,12 @@ pub(super) fn restart_ammo(w: &mut World, f: FighterId, k: i32, a: &AbilityRow) 
 /// ui_ability_ammo; with restart and a positive GetMaxAmmoCooldown, SetAmmoCooldown(it while below MaxCount, else 0)
 /// (@4556-4827); the UI update.
 pub fn update_ability_ammo(w: &mut World, f: FighterId, slot: i32, change: Real, restart: bool) {
+    if w.sandbox.is_some()
+        && (crate::sandbox::combat::locked(w, f, slot)
+            || (change < 0.0 && crate::sandbox::settings(w, f).infinite_ammo))
+    {
+        return;
+    }
     let Some(a) = ability_row(w, f, slot) else { return };
     let Some(s) = slot_mut(w, f, slot) else { return };
     s.ammo = js::min(js::max(s.ammo + change, 0.0), a.max_count);
@@ -616,6 +743,9 @@ pub fn update_ability_ammo(w: &mut World, f: FighterId, slot: i32, change: Real,
 /// DeltaSeconds in float has the bits of that clock's read while the timer's rate is whole ticks; a restarted rate
 /// (remaining / old x new) is rounded to ticks.
 pub fn update_ability_cooldown(w: &mut World, f: FighterId, slot: i32, increase: bool, seconds: Real, pct: Real) {
+    if w.sandbox.is_some() && crate::sandbox::combat::locked(w, f, slot) {
+        return;
+    }
     let Some(a) = ability_row(w, f, slot) else { return };
     if slot_of(w, f, slot).is_none() {
         return;
@@ -678,6 +808,9 @@ pub fn update_ability_cooldown(w: &mut World, f: FighterId, slot: i32, increase:
 /// its entries (its two authority calls before that send the same data without a pulse).
 pub fn reset_abilities(w: &mut World, f: FighterId) {
     for k in 0..slot_count(w, f) {
+        if w.sandbox.is_some() && crate::sandbox::combat::locked(w, f, k) {
+            continue;
+        }
         let a = ability_row(w, f, k).expect("a container's row");
         emit(w, f, |fighter| Event::UiAbility { fighter, n: k, op: UiAbilityOp::Exit });
         if a.refresh_cooldown_on_respawn
@@ -691,13 +824,16 @@ pub fn reset_abilities(w: &mut World, f: FighterId) {
 
 /// `preSpawnCooldown`.
 pub fn pre_spawn_cooldown(w: &mut World, f: FighterId, k: i32) {
+    if w.sandbox.is_some() && crate::sandbox::combat::locked(w, f, k) {
+        return;
+    }
     let a = ability_row(w, f, k).expect("a container's row");
     if a.cooldown_always_visible || !a.refresh_cooldown_on_respawn {
         let Some(s) = slot_mut(w, f, k) else { return };
         s.default_cd = s.active_cd;
         let ammo_max = s.ammo_max;
         if a.max_count > a.start_count && ammo_max > 0.0 {
-            set_ammo_cooldown(w, f, k, ammo_max);
+            start_reload(w, f, k, ammo_max);
         }
         ability_ui(w, f, k, true, true);
     }

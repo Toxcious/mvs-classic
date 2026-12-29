@@ -239,6 +239,10 @@ pub(crate) fn advance(w: &mut World) {
                     state(w, f).bodies[i].retire();
                     continue;
                 };
+                if w.sandbox.is_some() && !crate::sandbox::crowd::minion_room(w) {
+                    state(w, f).bodies[i].retire();
+                    continue;
+                }
                 let order = pawns::MinionSpawn {
                     owner: f,
                     character: w.fighter(f).ch,

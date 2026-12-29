@@ -9,7 +9,9 @@ use crate::{
 };
 use mvs_collision::{Ground, solids::WALKABLE_Z};
 
-pub(super) use crate::world::stage::external;
+pub(super) fn external(w: &World) -> bool {
+    crate::world::stage::external(w) || crate::sandbox::build::blocks(w).iter().any(|b| b.kind.solid())
+}
 
 #[derive(Clone, Copy)]
 struct Surface {
@@ -48,6 +50,14 @@ fn surfaces(w: &World, mut visit: impl FnMut(Surface)) {
     add(narrow(floor.left), narrow(floor.right), narrow(floor.top), narrow(floor.top));
     for p in &w.stage.stage_platforms {
         add(p.left, p.right, p.top, p.top);
+    }
+    for (i, b) in crate::sandbox::build::blocks(w).iter().enumerate() {
+        if !b.kind.solid() {
+            continue;
+        }
+        let b = crate::sandbox::build::visible(w, i);
+        let y = b.y + b.h * 0.5;
+        add(b.x - b.w * 0.5, b.x + b.w * 0.5, y, y);
     }
     let Some(run) = &w.stage_run else { return };
     for b in &run.boxes {

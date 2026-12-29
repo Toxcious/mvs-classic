@@ -100,10 +100,10 @@ pub fn max_jumps(w: &World, f: FighterId) -> Real {
 }
 
 /// Keep temporary form changes out of the stored buff folds.
-fn form_jump(_w: &World, _f: FighterId, value: Real) -> Real {
+fn form_jump(w: &World, f: FighterId, value: Real) -> Real {
     #[cfg(feature = "custom-fighters")]
-    let value = crate::package::script::jump(_w, _f, value);
-    value
+    let value = crate::package::script::jump(w, f, value);
+    if w.sandbox.is_some() { value * crate::sandbox::settings(w, f).jump } else { value }
 }
 
 /// `jumpHeight`.

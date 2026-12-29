@@ -3,10 +3,45 @@
 //! Each is interned with its lower-cased form behind it (a run-time `toLowerCase()` of a data string: an
 //! equip tag, a box tag or socket, a cooldown or injection tag, a class name), so that form is a name too.
 
+use std::sync::Arc;
+
+use crate::combat::BoxSampler;
 use crate::names::Names;
-use mvs_data::GameData;
+use crate::registry::BindError;
+use crate::world::Fixed;
+use mvs_data::{CharData, GameData};
 use serde::Serialize;
 use serde::ser;
+
+/// Bind one character's shapes and skeleton. Used for both a new match and an
+/// offline Sandbox adding a character to an already bound Lab.
+pub(crate) fn boxes(fixed: &mut Fixed, names: &mut Names, key: &str, cd: &CharData) -> Result<(), BindError> {
+    let sampler = BoxSampler::for_fighter(cd, names).map_err(|e| BindError {
+        family: "box index",
+        name: key.to_owned(),
+        asset: e,
+    })?;
+    let id = names.intern(key);
+    fixed.samplers.insert(id, sampler);
+    if let Some(value) = crate::fighter::moves::walking_deceleration_override(cd) {
+        fixed.walking_deceleration.push((id, value));
+    }
+    if let Some(sk) = &cd.boxes.skel {
+        let clips: Vec<String> = sk.clips.keys().cloned().collect();
+        let blend: Vec<String> = sk.blend.keys().cloned().collect();
+        let s = mvs_anim::skel_pose::Skel::new(cd.boxes.clone(), sk.clone(), cd.box_data.0.clone(), &clips, &blend)
+            .map_err(|e| BindError { family: "box index skel", name: key.to_owned(), asset: e })?;
+        fixed.skels.insert(id, Arc::new(s));
+    }
+    Ok(())
+}
+
+pub(crate) fn intern_char(names: &mut Names, key: &str, ch: &CharData) {
+    intern(names, key);
+    walk(&mut Collect { names }, ch, key);
+    #[cfg(feature = "custom-fighters")]
+    crate::package::bind(names, ch);
+}
 
 /// Interns every string of `data` into `names`, in the data's order (the stage's first, then the
 /// characters' by key, then the tables'): the ids follow the data, so two Worlds of the same data agree.
@@ -16,10 +51,7 @@ pub fn intern_all(names: &mut Names, data: &GameData) {
     walk(&mut c, &data.stage_key, "stage_key");
     walk(&mut c, &data.default_character, "default_character");
     for (k, ch) in &data.chars {
-        intern(c.names, k);
-        walk(&mut c, &**ch, k);
-        #[cfg(feature = "custom-fighters")]
-        crate::package::bind(c.names, ch);
+        intern_char(c.names, k, ch);
     }
     #[cfg(feature = "custom-fighters")]
     if let Some(table) = &data.buff_defaults {

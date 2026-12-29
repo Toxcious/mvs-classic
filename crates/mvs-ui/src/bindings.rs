@@ -11,7 +11,7 @@ use mvs_data::InputDefaults;
 
 const PLAYERS: usize = 4;
 
-/// (the port's own: no EInputAction of the build) the Lab Tools panel's open and close.
+/// The port's rebindable action for opening and closing Lab Tools.
 pub const LAB_TOOLS_ACTION: &str = "Lab Tools";
 
 /// (the port's own) The actions the build has no row for, with their keys: player 0's when its defaults lack them. They
@@ -99,7 +99,13 @@ impl Bindings {
             }
         };
         for (action, keys) in PORT_ACTIONS {
-            save.entry(mapping_name(action, 0)).or_insert_with(|| keys.iter().map(|k| (*k).to_owned()).collect());
+            let name = mapping_name(action, 0);
+            let saved = save.entry(name.clone()).or_insert_with(|| keys.iter().map(|k| (*k).to_owned()).collect());
+            // A deliberate unbind must survive another save. Only older saves without
+            // this action should receive the defaults.
+            if saved.is_empty() {
+                b.runtime.entry(name).or_default();
+            }
         }
         for (name, keys) in &save {
             for k in filtered(keys, player_of(name)) {
@@ -208,6 +214,11 @@ impl Bindings {
 
     // ---------- the game's side ----------
 
+    /// Follow the Controls row's primary and alternate key order. Lab Tools belongs to player one.
+    pub fn lab_tools_keys(&self) -> impl Iterator<Item = &str> {
+        self.action_mapping(LAB_TOOLS_ACTION, 0).rev().filter(|k| !k.is_empty() && *k != "None")
+    }
+
     /// The actions of binding set "-P<set>" on `key` (the action names without the player suffix).
     pub fn actions_of(&self, key: &str, set: usize) -> &[String] {
         self.by_key.get(set).and_then(|m| m.get(key)).map_or(&[], Vec::as_slice)
@@ -251,10 +262,18 @@ mod tests {
 
     #[test]
     fn the_lab_tools_keys_are_player_zeros_alone() {
-        let b = Bindings::new(&defaults());
+        let mut b = Bindings::new(&defaults());
         assert_eq!(b.actions_of("F1", 0), [LAB_TOOLS_ACTION]);
         assert_eq!(b.actions_of("Gamepad_RightThumbstick", 0), [LAB_TOOLS_ACTION]);
         assert!(b.actions_of("Gamepad_RightThumbstick", 1).is_empty());
+        assert_eq!(b.lab_tools_keys().collect::<Vec<_>>(), ["F1", PAD_BUTTONS[11]]);
+        let name = mapping_name(LAB_TOOLS_ACTION, 0);
+        b.remove_action_mapping(&name, "F1");
+        b.remove_action_mapping(&name, PAD_BUTTONS[11]);
+        for _ in 0..2 {
+            b = Bindings::load(&defaults(), Some(&b.save_input_bindings()));
+            assert!(b.lab_tools_keys().next().is_none());
+        }
     }
 
     #[test]

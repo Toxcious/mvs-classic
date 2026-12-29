@@ -363,6 +363,12 @@ impl MenuScreen {
         run.pointer.interaction = self.view.manager.interaction();
         if !self.removed {
             self.view.paint(run.fonts, out);
+            if run.lab.as_ref().is_some_and(|s| s.sandbox_loading() && s.sandbox_on() && s.sandbox_block().is_none())
+                && !Manager::is_modal_active(&self.view)
+                && !Manager::is_dialog_active(&mut self.view)
+            {
+                super::screens::sandbox::paint::preparing(&self.view, run.fonts, out);
+            }
             self.frames += 1;
         }
         self.exit()

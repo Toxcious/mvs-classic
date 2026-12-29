@@ -149,6 +149,9 @@ fn reticle_step(w: &mut World, id: ActorId) {
 /// with more live actors of the class in the owner's SpawnedActors than NumberOfActorsAllowed, the oldest is
 /// destroyed (`comp_spawn_actor`). `None` when the class is not in the data.
 pub fn spawn_pilot_reticle(w: &mut World, f: FighterId, x: Real, y: Real, pilot: Option<FighterId>) -> Option<ActorId> {
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return None;
+    }
     let cls = name!("C017_Pilot_Reticle_C");
     let Some(d) = actor_def(w, ActorRef::Fighter(f), cls) else {
         warn_text(w, &format!("{PILOT_RETICLE} not exported"));
@@ -522,6 +525,9 @@ fn bomb_step(w: &mut World, id: ActorId) {
 // EX_Context handler (UObject::ProcessContextOpcode), or the bomb's 'Target Prediction Location' on the live actor
 // after a kick inside the 0.3 s and after the reticle left the arena.
 pub fn spawn_turret_bomb(w: &mut World, f: FighterId, x: Real, y: Real, speed: Real) -> Option<ActorId> {
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return None;
+    }
     let cls = name!("C017_Ally_Turret_Bomb_C");
     let Some(d) = actor_def(w, ActorRef::Fighter(f), cls) else {
         warn_text(w, &format!("{TURRET_BOMB} not exported"));

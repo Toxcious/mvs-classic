@@ -70,7 +70,7 @@ pub use frame::{
 };
 pub use items::ItemAssets;
 pub use items::class_view::particle_components as item_particle_components;
-pub use pose::{HudPoint, ViewPoser};
+pub use pose::{HudPoint, ViewPoser, build_turn};
 pub use preview::{PreviewAt, PreviewView};
 
 /// What Stripe's effects (mvs-render) read of his actors' views.

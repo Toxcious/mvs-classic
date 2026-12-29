@@ -77,6 +77,25 @@ impl Copies {
         Ok(out)
     }
 
+    /// Create a copy on the first frame of a Sandbox disguise. A victim
+    /// that leaves can still be displayed by the owner's current copy.
+    pub(super) fn sandbox(&mut self, p: &mut ViewPoser, store: &mvs_store::Store, w: &World) {
+        let ids = w.pawns.as_ref().unwrap_or(&w.players);
+        self.views.retain(|v| {
+            ids.contains(&v.owner) && w.fighter(v.owner).shapes.disguise.as_ref().is_some_and(|d| d.from == v.victim)
+        });
+        for &f in ids {
+            let Some(d) = &w.fighter(f).shapes.disguise else { continue };
+            if self.views.iter().any(|v| v.owner == f) || !ids.contains(&d.from) {
+                continue;
+            }
+            match build(p, store, w, f, d.from) {
+                Ok(copy) => self.views.extend(copy),
+                Err(e) => warn_once(format!("Sandbox disguise: {e}")),
+            }
+        }
+    }
+
     pub(super) fn views_mut(&mut self) -> impl Iterator<Item = &mut SecondView> {
         self.views.iter_mut().map(|v| &mut v.s)
     }

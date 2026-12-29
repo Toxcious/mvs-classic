@@ -462,8 +462,7 @@ fn fire_cannon(w: &mut World, id: ActorId) {
     let n = shot_props(None, &[], dir, 5000.0, 5000.0, Some("fml_un_R_wrist"));
     let attack = w.fighter(f).decay.attack_count;
     let pr = make_projectile(w, cls, ProjectileClass::C017CannonShot, Some(f), attack, &n, None, MakeOpts::default());
-    let pr = w.actors.projectiles.insert(pr);
-    crate::world::spawning::add_projectile(w, pr, None);
+    crate::world::spawning::add_aimed(w, pr, None);
 }
 
 /// The notify of a shot's spawn: the stored notify's members `keys` the graph hands on, then the direction and the
@@ -640,8 +639,7 @@ fn fire_disc(w: &mut World, id: ActorId) {
     pr.ext = ProjectileExt::DiscShot(super::actor_state::DiscShot {
         owner_facing: if facing(w, f) < 0.0 { -1.0 } else { 1.0 },
     });
-    let pr = w.actors.projectiles.insert(pr);
-    crate::world::spawning::add_projectile(w, pr, Some(disc_cast_sound));
+    crate::world::spawning::add_aimed(w, pr, Some(disc_cast_sound));
 }
 
 fn disc_cast_sound(w: &mut World, pr: ProjectileId) {
@@ -682,8 +680,7 @@ fn fire_plasma(w: &mut World, id: ActorId) {
     );
     let attack = pa.attack_id;
     let pr = make_projectile(w, cls, ProjectileClass::C017PlasmaShot, Some(f), attack, &n, None, MakeOpts::default());
-    let pr = w.actors.projectiles.insert(pr);
-    crate::world::spawning::add_projectile(w, pr, Some(super::plasma::plasma_begin));
+    crate::world::spawning::add_aimed(w, pr, Some(super::plasma::plasma_begin));
 }
 
 // ------------------------------------------------------------------ the cannon burst
@@ -713,6 +710,9 @@ pub fn spawn_burst(w: &mut World, pr: ProjectileId, cls: Name) {
     let (Some(owner), px, py, pfacing, ppitch, pcls) = (p.owner, p.x, p.y, p.facing, p.pitch, p.cls) else { return };
     let data = w.data.clone();
     let Some(def) = actor_data(w, &data, ActorRef::Fighter(owner), cls) else { return };
+    if w.sandbox.is_some() && !crate::sandbox::shots::reserve_actor(w, None) {
+        return;
+    }
     let follows = actor_data(w, &data, ActorRef::Fighter(owner), pcls)
         .and_then(|d| obj(&d.components, "ProjectileMovement"))
         .and_then(|m| m.get("bRotationFollowsVelocity"))

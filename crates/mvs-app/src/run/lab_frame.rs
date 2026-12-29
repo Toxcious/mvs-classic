@@ -7,17 +7,28 @@ impl MatchLoop {
     /// The Lab's frame: the menu's, its effects on the match. A spawn that changes the roster or the map ends the match
     /// into its restart.
     pub(super) fn lab_frame(&mut self, sh: &mut Shell) -> Result<LabStep> {
+        // A roster edited from the tools session already closed its menu. Do not feed another
+        // press to the old roster while waiting for the ordinary Lab loader to finish.
+        if let Some(roll) = &self.lab_tools_roll {
+            return self.lab_swap(sh, roll.clone(), false);
+        }
         match self.lab_swap_ready(sh)? {
             LabStep::Stay => {}
             step => return Ok(step),
         }
+        // A stage change carries the draft through both halves of the loading cover.
+        // Consume it only on a playable frame of the destination level.
+        if self.lab.as_ref().is_some_and(|l| l.menu.tools_resume.is_some() && !l.active() && l.can_sandbox(&self.world))
+        {
+            self.enter_sandbox(sh);
+            return Ok(LabStep::Stay);
+        }
         let tick = u32::try_from(self.world.flow.tick).unwrap_or(0);
         let Some(lab) = &mut self.lab else { return Ok(LabStep::Stay) };
-        let out = lab.frame(sh, &mut self.world, tick, self.real);
+        let out = lab.frame(sh, &self.world, tick, self.real);
         if let Some(u) = sh.ui.as_mut() {
             self.menu_list.elements = std::mem::take(&mut u.list.elements);
         }
-        lab_review::Attempts::set_enabled(&mut self.attempts, lab.can_analyze(&self.world) && self.inputs.len() == 2);
         #[cfg(feature = "custom-fighters")]
         if out.reload && self.lab_next.is_none() && self.lab_effect.is_none() && crate::packages::offline(sh) {
             let active = self.packages.playing(&self.world);
@@ -42,11 +53,7 @@ impl MatchLoop {
                 }
             }
         }
-        let requested = out.review;
         if out.config_changed {
-            if let Some(a) = &mut self.attempts {
-                a.cut();
-            }
             self.sync_lab_config();
         }
         let mut effects = out.effects;
@@ -75,10 +82,29 @@ impl MatchLoop {
                 LabEffect::Leave => return Ok(LabStep::Leave),
             }
         }
-        if requested && !out.leave && self.lab_next.is_none() {
-            self.open_review(sh);
+        // A second pause during the spawn delay can put back the original
+        // bots. The in-place reset then leaves a speculative roster load
+        // unused. It must not block Lab Tools on the restored Lab.
+        if self.lab_next.as_ref().is_some_and(|n| !n.map_load && !n.asked)
+            && self.lab.as_ref().is_some_and(|l| !l.control.spawning())
+        {
+            self.lab_next = None;
         }
         self.lab_map_ahead(sh);
+        // A map or roster change may still be loading. Fork the first playable frame of the chosen setup.
+        if !out.leave
+            && self.lab_next.is_none()
+            && self.lab_reset_pending.is_none()
+            && !self.abduct_pending
+            && self
+                .lab
+                .as_ref()
+                .is_some_and(|l| l.menu.session.sandbox && !l.active() && !l.control.paused && !l.control.spawning())
+        {
+            self.enter_sandbox(sh);
+        } else if !out.leave {
+            self.preload_sandbox(sh);
+        }
         Ok(if out.leave { LabStep::Leave } else { LabStep::Stay })
     }
 
@@ -234,6 +260,8 @@ impl MatchLoop {
         };
         eprintln!("Lab fighter selection failed: {reason}");
         let mut carry = self.lab_restart(sh, rolled, map_load, None)?;
+        // Lab Tools remaps its edits against the installed lineup, so a failed pick can
+        // return to the last playable setup with its recordings intact.
         carry.selection_error = Some(reason);
         Ok(LabStep::Restart(carry))
     }
@@ -248,9 +276,6 @@ impl MatchLoop {
     /// labReset: Spawn All Players on the roster as it is: every fighter takes its slot's starting damage and the World
     /// resets (new pawns), the effects and the sounds but the level's cleared.
     pub(super) fn lab_reset(&mut self, sh: &mut Shell, starting_damage: &[f64]) {
-        if let Some(a) = &mut self.attempts {
-            a.cut();
-        }
         self.update_lab_bots();
         for (&f, &d) in self.world.players.clone().iter().zip(starting_damage) {
             self.world.fighter_mut(f).stats.starting_damage = mvs_sim::math::narrow(d);
@@ -328,7 +353,6 @@ impl MatchLoop {
         let music = self.match_audio.as_ref().map(MatchAudio::music_flow).unwrap_or_default();
         let toggles = lab.menu.session.toggles;
         let config = lab.menu.session.config.clone();
-        let menu = lab.menu;
         Ok(Box::new(LabCarry {
             #[cfg(feature = "custom-fighters")]
             packages: prepared.as_ref().map_or_else(|| self.packages.clone(), |p| p.key.packages.clone()),
@@ -342,7 +366,7 @@ impl MatchLoop {
             music,
             bot_idle: false,
             rolled,
-            menu,
+            menu: lab.menu,
             map_load,
             prepared,
         }))

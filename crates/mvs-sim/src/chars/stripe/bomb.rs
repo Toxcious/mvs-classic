@@ -356,6 +356,7 @@ fn drop_bomb(w: &mut World, f: FighterId, dir_x: Real) {
     let data = Arc::clone(&w.data);
     match crate::world::items::resolve_def(w, Some(f), ItemClass::C023BDroppedBomb.name()) {
         None => warn_text(w, "spawned actor not implemented (C023B_DroppedBomb_C)"),
+        Some(_) if w.sandbox.is_some() && !crate::sandbox::shots::reserve_item(w) => {}
         Some(src) => {
             let a = ItemDef::at(&data, src);
             actor_spawn_ability(w, f, a.p);
