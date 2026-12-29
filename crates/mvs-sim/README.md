@@ -268,8 +268,7 @@ only the data defines needs no code: it runs as `BuffClass::Data(name)`.
 ## Check your change
 
 ```
-cargo dev check -p mvs-sim            # format and Clippy (Clippy enforces the rules below)
-cargo dev check -p mvs-sim --tests    # and the crate's tests
+cargo dev check -p mvs-sim --tests    # formatting, Clippy (the rules below) and the crate's tests
 cargo dev baseline                    # once, on a clean checkout, before the change
 cargo dev trace --all                 # every recorded match against the baseline
 ```

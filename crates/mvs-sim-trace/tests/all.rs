@@ -1,6 +1,12 @@
 //! The crate's integration tests in one program: a program each would be linked each. A new file in `tests/` is
 //! listed here, or has a `[[test]]` of its own in `Cargo.toml` when it needs a process to itself.
 
+/// Limit the sweeps within a test to its program's share of the machine.
+fn workers() -> usize {
+    let threads = std::env::var("RUST_TEST_THREADS").ok().and_then(|s| s.parse().ok()).unwrap_or(usize::MAX);
+    mvs_sim_trace::machine::default_jobs().min(threads.max(1))
+}
+
 mod aimer_stick_paths;
 mod ally_hit_paths;
 mod alternate_cooldown;

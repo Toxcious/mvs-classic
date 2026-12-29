@@ -12,7 +12,9 @@ guide that uses them.
 - `src/fighters.rs` builds the custom fighter test targets together, then runs the binaries Cargo reported.
   The focused checks use `test_run.rs` to reject passes that lacked their inputs.
 - `src/test_run.rs` splits Cargo and test arguments, discovers tests, runs the programs and counts
-  missing inputs from their output. Named tests and `--strict` require every reported input.
+  missing inputs from their output. Discovery and execution each use the assigned thread budget.
+  A single selected test can use the whole budget for its own workers. Named tests and `--strict` require every
+  reported input. For each kind of missing input the runner names up to five tests to rerun.
 - `src/output.rs` finds the main checkout and checks import and recording destinations before a write.
 - `src/preview.rs` saves one offline view and repeats it in a fresh folder. Add a preset to
   `src/preview/scene.rs` with its arguments and expected frame. `src/preview/compare.html.txt` is the

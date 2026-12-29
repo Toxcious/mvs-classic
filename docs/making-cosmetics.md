@@ -30,7 +30,7 @@ list from the repository root in PowerShell. Replace `Portrait` with part of the
 name is a clue. Check the picture before you commit to a path.
 
 ```powershell
-cargo run --release -p mvs-import --bin mvs-import -- ls MultiVersus/Content/ | Select-String -SimpleMatch 'Portrait'
+cargo run --profile trace -p mvs-import --bin mvs-import -- ls MultiVersus/Content/ | Select-String -SimpleMatch 'Portrait'
 ```
 
 ## Prepare the replacement

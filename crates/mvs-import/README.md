@@ -57,7 +57,7 @@ is counted in the kind's `failed` and listed; it never ends the run.
 - `src/bin/mvs-import/main.rs`: the program; read `USAGE` first.
 
 ## The program
-Run it as `cargo run --release -p mvs-import -- <command>`; `help` lists all of them. The paks come from
+Run it as `cargo run --profile trace -p mvs-import -- <command>`; `help` lists all of them. The paks come from
 `--paks <dir>`, else `MVS_PAKS`, else `content/local.json`'s `"paks"`; the store from `--store <dir>`, else
 `CONTENT_STORE`, else `"store"` of `content/local.json`, else `content/.store`. `cargo dev setup <paks dir>` writes
 `local.json`.
@@ -121,7 +121,7 @@ Say the kind is `thing`. Every place, in order:
    the pin in `kinds/mod.rs`. `reads_at_the_registry_versions` fails for each kind that reads it: update their
    `reads`.
 4. If a reader checks the format (step 7 above), raise that number in step with the bump.
-5. Before and after: before editing, `cargo dev import` (or have a current dev store); after, `cargo run --release
+5. Before and after: before editing, `cargo dev import` (or have a current dev store); after, `cargo run --profile trace
    -p mvs-import -- kind thing --out <file>.pack`, then `... -- compare <file>.pack --kind thing` against the dev store.
    Or import into a second store (`--store`) and `same-entries --store <a> --other <b> --kind thing`.
 6. `cargo dev import` now rebuilds the kind and every kind that reads it. Players' stores rebuild at their next import:

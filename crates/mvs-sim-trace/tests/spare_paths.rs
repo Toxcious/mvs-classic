@@ -407,13 +407,28 @@ fn every_move_spares_the_opponent() {
     let mut bad = Vec::new();
     let mut stuck = Vec::new();
     let (mut moves, mut moved) = (0, 0);
-    for who in only() {
-        let Some(on) = sweep(who, true) else { return };
+    // A sweep is independent per fighter. Bound the number of frame histories held at once
+    // and report the results in roster order, including when MVS_SPARE_ONLY narrows the run.
+    let mut cases: Vec<_> = only().into_iter().map(|who| (who, None)).collect();
+    let workers = crate::workers().min(4);
+    let size = cases.len().div_ceil(workers).max(1);
+    std::thread::scope(|s| {
+        for group in cases.chunks_mut(size) {
+            s.spawn(|| {
+                for (who, result) in group {
+                    let Some(on) = sweep(who, true) else { return };
+                    let Some(off) = sweep(who, false) else { return };
+                    *result = Some((on, off));
+                }
+            });
+        }
+    });
+    for (who, result) in cases {
+        let Some((on, off)) = result else { return };
         bad.extend(on.changed);
         for c in &on.carried {
             eprintln!("carried by a spawned platform under the rule: {c}");
         }
-        let Some(off) = sweep(who, false) else { return };
         // a move left unfree under the rule that is free without it
         let off_stuck: Vec<&String> = off.stuck.iter().collect();
         stuck.extend(on.stuck.into_iter().filter(|s| !off_stuck.contains(&s)));

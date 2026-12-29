@@ -242,8 +242,8 @@ buttons, `!5` presses player 5's) opens it at once on a made-up end, the fighter
   (`online/glue.rs`), `MVS_EOS_DLL` and `MVS_EOS_CREDENTIALS` (Epic's SDK and credentials when not beside the exe).
 
 ## Check your change
-- `cargo dev check -p mvs-app`, then `cargo dev check -p mvs-app --tests`. Tests that need a store or a GPU print a
-  note and pass when there is none.
+- `cargo dev check -p mvs-app --tests` covers formatting, Clippy and the suite. Tests that need a store or a GPU
+  print a note and pass when there is none.
 - A change that reaches the sim's inputs or the match's set-up: `cargo dev trace`.
 - A change you can see: a picture as above, or `cargo dev play`.
 - A platform file: the Linux check above.

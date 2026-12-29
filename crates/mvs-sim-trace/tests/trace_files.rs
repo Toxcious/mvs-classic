@@ -21,9 +21,10 @@ fn baseline_traces() -> Vec<PathBuf> {
 
 /// `check` on every baseline trace, a few at a time (they are read whole).
 fn on_each_trace(check: impl Fn(&Path) + Sync) {
-    let (all, next) = (baseline_traces(), AtomicUsize::new(0));
+    let (mut all, next) = (baseline_traces(), AtomicUsize::new(0));
+    all.sort_by_cached_key(|p| std::cmp::Reverse(std::fs::metadata(p).map_or(0, |m| m.len())));
     std::thread::scope(|s| {
-        for _ in 0..4 {
+        for _ in 0..crate::workers().min(4).min(all.len()) {
             s.spawn(|| {
                 while let Some(p) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
                     check(p);
@@ -33,39 +34,40 @@ fn on_each_trace(check: impl Fn(&Path) + Sync) {
     });
 }
 
-/// Every frame of the baseline read and written again gives its bytes.
-#[test]
-fn a_frame_written_again_gives_its_bytes() {
-    on_each_trace(|p| {
-        let t = Trace::read(p).unwrap();
-        let mut buf = Vec::new();
-        for i in 0..t.len() {
-            buf.clear();
-            t.frame(i).unwrap().put(&mut buf);
-            assert!(buf == t.frame_bytes(i), "{}: frame {i} written again differs", p.display());
-        }
-        eprintln!("{}: {} frames the same bytes", p.display(), t.len());
-    });
-}
-
-/// One value of a trace changed is found at its tick and field.
+/// Rewriting a trace preserves every frame's bytes. Flip one bit in one frame and check that the comparison
+/// finds just that change at the right tick and field.
 #[test]
 fn finds_a_change_in_a_recorded_trace() {
     on_each_trace(|p| {
         let t = Trace::read(p).unwrap();
         let at = t.len() * 2 / 3;
-        // (the second fighter, or the first where the frame has one: a tutorial's player alone)
-        let k = t.frame(at).unwrap().world.fighters.len().min(2) - 1;
+        let mut frame = t.frame(at).unwrap();
+
+        // TraceWriter::push writes each frame with Field::put. Check this one before changing it.
+        let mut buf = Vec::new();
+        frame.put(&mut buf);
+        assert!(buf == t.frame_bytes(at), "{}: frame {at} written again differs", p.display());
+        // The second fighter, or the first in a tutorial with just one player.
+        let k = frame.world.fighters.len().min(2) - 1;
+        let x = &mut frame.world.fighters[k].x;
+        *x = f64::from_bits(x.to_bits() ^ 1);
+
         let mut w = TraceWriter::new();
         for i in 0..t.len() {
-            let mut f = t.frame(i).unwrap();
             if i == at {
-                let x = &mut f.world.fighters[k].x;
-                *x = f64::from_bits(x.to_bits() ^ 1);
+                w.push(&frame);
+            } else {
+                w.push(&t.frame(i).unwrap());
             }
-            w.push(&f);
         }
         let changed = Trace::from_bytes(w.finish(t.header.clone())).unwrap();
+        assert_eq!(changed.len(), t.len(), "{}: frame count changed", p.display());
+        // compare stops at the first difference. Check both sides of the changed frame.
+        for i in 0..t.len() {
+            if i != at {
+                assert!(changed.frame_bytes(i) == t.frame_bytes(i), "{}: frame {i} written again differs", p.display());
+            }
+        }
         match compare(&t, &changed).unwrap() {
             Outcome::Differs { tick, fields } => {
                 assert_eq!((tick, fields.len()), (at, 1), "{}", p.display());
@@ -73,6 +75,7 @@ fn finds_a_change_in_a_recorded_trace() {
             }
             _ => panic!("{}: the change at frame {at} was not found", p.display()),
         }
+        eprintln!("{}: {} frames the same bytes", p.display(), t.len());
     });
 }
 

@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The WAT reader enables memchr/default in tests. It only turns on std, already in use.
+# Enable it here too so Cargo can reuse Wasmtime and the simulator across both builds.
+memchr = "2"
 wasmtime = { version = "=52.0.0", default-features = false, features = ["cranelift", "runtime", "std"] }
 wasmparser = { version = "=0.264.0", default-features = false }
 

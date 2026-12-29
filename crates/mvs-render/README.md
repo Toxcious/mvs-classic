@@ -157,8 +157,8 @@ oracle recorded (an earlier TypeScript version of the game this port was checked
   or the match's sound scope does not load it.
 
 ## Check your change
-- `cargo dev check -p mvs-render` (format and Clippy), `cargo dev check -p mvs-render --tests` (with the tests; the
-  ones that need the dev store or a GPU say they skipped without one).
+- `cargo dev check -p mvs-render --tests` covers formatting, Clippy and the suite. Tests that need the dev store
+  or a GPU report a skip when it is missing.
 - A change to the port's own HLSL: the blob test above, on Windows.
 - A change that shows: one picture with `render-frame` or `preview` before and after.
 - The sim does not read this crate: no trace line moves.

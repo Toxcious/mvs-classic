@@ -104,7 +104,7 @@ function Get-BuildProfile {
     if (-not $target) { $target = Join-Path $root 'target' }
     $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($target)
     $key = (Join-Path $path $profile) -replace '[^A-Za-z0-9]', '_'
-    # The trace-built dev tool stays open while these commands build and run the release importer.
+    # A caller in an older checkout may use this wrapper with a dev tool that still runs the release importer.
     if ($cargoArgs[0] -eq 'dev' -and $cargoArgs[1] -in 'setup','import','store') {
         $profile += '+release'
         $key += '+release'

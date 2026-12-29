@@ -28,8 +28,7 @@ fn round_trip_of_the_baselines() {
     };
     // Start the largest matches first so one late long match cannot hold up the pool.
     list.sort_by_cached_key(|(_, path)| std::cmp::Reverse(std::fs::metadata(path).map_or(0, |m| m.len())));
-    let threads = std::env::var("RUST_TEST_THREADS").ok().and_then(|s| s.parse().ok()).unwrap_or(usize::MAX);
-    let workers = mvs_sim_trace::machine::default_jobs().min(threads.max(1)).min(list.len());
+    let workers = crate::workers().min(list.len());
     eprintln!("round trip: {} matches, {workers} workers", list.len());
     let (unknown, next) = (Mutex::new(Vec::new()), AtomicUsize::new(0));
     std::thread::scope(|s| {

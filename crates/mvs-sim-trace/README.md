@@ -323,10 +323,12 @@ write the straight run's frames before the start into it, as `crates/mvs-net/tes
   why `--stage-b` exists.
 
 ## Check your change
-- `cargo dev check -p mvs-sim-trace` and `cargo dev check -p mvs-sim-trace --tests`. The tests need a store; the
-  path tests (`tests/*_paths.rs` and the others that call `harness::at_baseline` or `at_baseline_where`) need a
-  baseline too, else they print a note and pass.
+- `cargo dev check -p mvs-sim-trace --tests` covers formatting, Clippy and the suite. The tests need a store.
+  The path tests (`tests/*_paths.rs` and the others that call `harness::at_baseline` or `at_baseline_where`)
+  also need a baseline. They print a note and pass if an input is missing.
 - `tests/trace_files.rs` checks the file format of `mvs-trace` on the baseline's traces.
+  `trace_files::finds_a_change_in_a_recorded_trace` checks the bytes of every rewritten frame
+  as well as the tick and field of an intentional one-bit change.
 - `tests/round_trip.rs` checks every frame of every baseline trace (a few minutes in the trace profile). A trace
   whose header names another store runs all the same, with a note. It fails on a differing path, a miss or an
   unwritten value outside `run::GAPS`, `run::GAP_MISSES` and `run::GAP_UNMAPPED`; no match is left out.
@@ -337,4 +339,5 @@ write the straight run's frames before the start into it, as `crates/mvs-net/tes
   `at_baseline_where(match, from, holds)`, the first frame from `from` on whose World `holds` is true: a fixed frame
   number moves when the baseline is recorded again. A state that is not there fails the test, it is not skipped with a
   note. `record` writes it as the writer would and `diffs` compares it with the trace's frame. `tests/harness.rs`
-  checks that a loaded World steps as the trace.
+  checks that a loaded World steps as the trace. Harnesses in one test process share the store's decoded
+  entries. Restart the tests after an import. Each case builds its own World.

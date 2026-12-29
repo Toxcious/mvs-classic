@@ -108,16 +108,16 @@ impl Sums {
 
 /// Reads one test program's output: prints it as cargo would without `--show-output`, and counts the passed tests
 /// whose output holds a note.
-struct Reader {
+struct Reader<'a> {
     /// Inside the harness's dump of the passed tests' output, which is not printed.
     in_successes: bool,
-    /// What the passed test whose output is being read lacked, once a note said so.
-    block: Option<Option<Lack>>,
+    /// The passed test being read and what it lacked, once a note said so.
+    block: Option<(&'a str, Option<Lack>)>,
     /// Prints the lines cargo would print (off in this module's own tests).
     print: bool,
 }
 
-impl Reader {
+impl<'a> Reader<'a> {
     fn show(&self, line: &str) {
         if self.print {
             println!("{line}");
@@ -125,12 +125,17 @@ impl Reader {
     }
 
     fn end_block(&mut self, sums: &mut Sums) {
-        if let Some(Some(lack)) = self.block.take() {
-            *sums.unchecked.entry(lack).or_default() += 1;
+        if let Some((name, Some(lack))) = self.block.take() {
+            let count = sums.unchecked.entry(lack).or_default();
+            *count += 1;
+            // Enough names for a focused rerun, even if an entire store is missing.
+            if self.print && *count <= 5 {
+                println!("missing input for {name}");
+            }
         }
     }
 
-    fn line(&mut self, line: &str, sums: &mut Sums) {
+    fn line(&mut self, line: &'a str, sums: &mut Sums) {
         if line.starts_with("test result:") {
             sums.result_line(line);
         }
@@ -142,9 +147,9 @@ impl Reader {
             }
             return;
         }
-        if line.starts_with("---- ") && line.ends_with(" stdout ----") {
+        if let Some(name) = line.strip_prefix("---- ").and_then(|s| s.strip_suffix(" stdout ----")) {
             self.end_block(sums);
-            self.block = Some(None);
+            self.block = Some((name, None));
         } else if line == "successes:" {
             // (the list of the passed tests' names follows the dump: neither is printed)
             self.end_block(sums);
@@ -152,7 +157,7 @@ impl Reader {
             self.end_block(sums);
             self.in_successes = false;
             self.show(line);
-        } else if let Some(found) = &mut self.block
+        } else if let Some((_, found)) = &mut self.block
             && found.is_none()
         {
             *found = lack_of(line);
@@ -278,8 +283,8 @@ fn alone_of(cargo: &OsStr) -> Res<HashSet<(String, String)>> {
     Ok(found)
 }
 
-/// Builds the tests: their programs, and the packages whose documentation has tests to run.
-fn build(cargo: &OsStr, args: &[String]) -> Res<(Vec<Program>, Vec<String>)> {
+/// Builds the test programs and reports whether any selected library supports doctests.
+fn build(cargo: &OsStr, args: &[String]) -> Res<(Vec<Program>, bool)> {
     let alone = alone_of(cargo)?;
     let mut child = Command::new(cargo)
         .args(["test", "--profile", "trace", "--no-run", "--message-format=json-render-diagnostics"])
@@ -289,7 +294,8 @@ fn build(cargo: &OsStr, args: &[String]) -> Res<(Vec<Program>, Vec<String>)> {
         .spawn()
         .map_err(|e| format!("cargo did not start: {e}"))?;
     let out = child.stdout.take().ok_or("no output from cargo")?;
-    let (mut programs, mut docs) = (Vec::new(), Vec::new());
+    let mut programs = Vec::new();
+    let mut docs = false;
     for line in BufReader::new(out).lines() {
         let line = line.map_err(|e| e.to_string())?;
         let Ok(m) = serde_json::from_str::<Value>(&line) else { continue };
@@ -300,9 +306,7 @@ fn build(cargo: &OsStr, args: &[String]) -> Res<(Vec<Program>, Vec<String>)> {
         let dir = Path::new(m["manifest_path"].as_str().unwrap_or("")).parent().unwrap_or(Path::new("")).to_path_buf();
         let package = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let target = m["target"]["name"].as_str().unwrap_or("").to_string();
-        if m["target"]["doctest"] == true {
-            docs.push(package.clone());
-        }
+        docs |= m["target"]["doctest"] == true;
         let alone = alone.contains(&(package.clone(), target.clone()));
         programs.push(Program { name: format!("{package} {target}"), exe: exe.into(), dir, tests: 0, alone });
     }
@@ -316,12 +320,35 @@ fn thread_budget() -> usize {
     given.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, std::num::NonZero::get))
 }
 
+/// List tests in parallel before running any of them. Join contiguous groups in Cargo's order so a
+/// failed listing reports the same first error as a serial pass.
+fn discover(waiting: &mut [Program], budget: usize, list: impl Fn(&mut Program) -> Res<()> + Sync) -> Res<()> {
+    if waiting.len() < 2 || budget == 1 {
+        return waiting.iter_mut().try_for_each(list);
+    }
+    let size = waiting.len().div_ceil(budget);
+    std::thread::scope(|s| {
+        let mut jobs = Vec::new();
+        for group in waiting.chunks_mut(size) {
+            let list = &list;
+            jobs.push(s.spawn(move || group.iter_mut().try_for_each(list)));
+        }
+        for job in jobs {
+            job.join().expect("test discovery worker panicked")?;
+        }
+        Ok(())
+    })
+}
+
 /// The next program to start with `free` of `budget` threads: the first that fits, the ones that run alone last and
 /// only on an idle machine. Its place in `waiting` and its threads.
 fn next_program(waiting: &[Program], free: usize, budget: usize) -> Option<(usize, usize)> {
     let shared = waiting.iter().position(|p| !p.alone && p.tests.min(budget) <= free);
     if let Some(i) = shared {
-        return Some((i, waiting[i].tests.min(budget)));
+        // A single test can have its own pool, e.g. the baseline round trip. Give it the idle slot.
+        let alone = waiting.len() == 1 && free == budget && waiting[i].tests == 1;
+        let threads = if alone { budget } else { waiting[i].tests.min(budget) };
+        return Some((i, threads));
     }
     // (its tests wait on the clock, not on the processor: twice the threads)
     (free == budget && !waiting.is_empty()).then_some((0, 2 * budget))
@@ -387,7 +414,8 @@ pub fn run(scope: &[&str], rest: &[&str]) -> Res<()> {
     let start = Instant::now();
     let sysroot = Command::new("rustc").args(["--print", "sysroot"]).current_dir(root()).output();
     let sysroot = sysroot.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-    for p in &mut waiting {
+    let budget = thread_budget();
+    discover(&mut waiting, budget, |p| {
         let list = command(p, &sysroot)
             .args(&args.program)
             .arg("--list")
@@ -402,10 +430,10 @@ pub fn run(scope: &[&str], rest: &[&str]) -> Res<()> {
             ));
         }
         p.tests = String::from_utf8_lossy(&list.stdout).lines().filter(|l| l.ends_with(": test")).count();
-    }
+        Ok(())
+    })?;
     waiting.retain(|p| p.tests > 0);
     waiting.sort_by(|a, b| b.tests.cmp(&a.tests).then_with(|| a.name.cmp(&b.name)));
-    let budget = thread_budget();
     let discovery = start.elapsed().as_secs_f64();
     eprintln!("> {} test programs, {budget} threads together", waiting.len());
 
@@ -438,22 +466,12 @@ pub fn run(scope: &[&str], rest: &[&str]) -> Res<()> {
     }
     let ran = start.elapsed().as_secs_f64();
     let start = Instant::now();
-    if !args.targets && !docs.is_empty() {
+    if !args.targets && docs {
         let mut c = Command::new(&cargo);
         c.args(["test", "--profile", "trace", "--doc", "--no-fail-fast"]);
-        // Keep feature flags from both dev check's scope and dev test's arguments.
-        let mut build = to_build.iter();
-        while let Some(a) = build.next() {
-            match a.as_str() {
-                "-p" | "--package" | "--exclude" => _ = build.next(),
-                "--workspace" | "--no-fail-fast" => {}
-                s if s.starts_with("-p") || s.starts_with("--package=") || s.starts_with("--exclude=") => {}
-                _ => _ = c.arg(a),
-            }
-        }
-        for d in &docs {
-            c.args(["-p", d]);
-        }
+        // A selected binary can enable features of a library's dependencies. Dropping its
+        // package here makes Cargo build those dependencies again just for the doctests.
+        c.args(to_build.iter().filter(|a| *a != "--no-fail-fast"));
         let out = c
             .arg("--")
             .args(&args.program)
@@ -516,10 +534,26 @@ mod tests {
     }
 
     #[test]
+    fn discovery_keeps_counts_and_errors_in_cargo_order() {
+        let mut w = [program("a", 0, false), program("bb", 0, false), program("ccc", 0, true)];
+        discover(&mut w, 2, |p| {
+            p.tests = p.name.len();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(w.each_ref().map(|p| p.tests), [1, 2, 3]);
+        let result = discover(&mut w, 2, |p| if p.name == "a" { Ok(()) } else { Err(p.name.clone()) });
+        assert_eq!(result, Err("bb".into()));
+    }
+
+    #[test]
     fn small_programs_share_the_threads_and_timed_ones_run_alone() {
         let w = [program("timed", 9, true), program("big", 300, false), program("small", 1, false)];
         assert_eq!(next_program(&w, 4, 4), Some((1, 4)));
         assert_eq!(next_program(&w, 2, 4), Some((2, 1)));
+        assert_eq!(next_program(&w[2..], 4, 4), Some((0, 4)), "one test with its own workers");
+        assert_eq!(next_program(&w[2..], 2, 4), Some((0, 1)), "another program still runs");
+        assert_eq!(next_program(&[program("two", 2, false)], 4, 4), Some((0, 2)));
         assert_eq!(next_program(&w[..1], 3, 4), None, "something still runs");
         assert_eq!(next_program(&w[..1], 4, 4), Some((0, 8)));
         assert_eq!(next_program(&[], 4, 4), None);

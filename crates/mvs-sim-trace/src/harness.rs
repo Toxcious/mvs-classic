@@ -86,12 +86,18 @@ pub fn fresh_on(setup: &MatchSetup, seed: i32, stage: &str) -> Option<Harness> {
 }
 
 fn store() -> Option<mvs_store::Store> {
+    // The test process uses one import. Share its pack indexes and decoded entries, while each
+    // harness still builds its own GameData and World. Never cache a failed open.
+    static STORE: std::sync::Mutex<Option<mvs_store::Store>> = std::sync::Mutex::new(None);
     let dir = mvs_store::dev_store_dir();
-    let s = mvs_store::Store::open(&dir).ok();
-    if s.is_none() {
+    let mut store = STORE.lock().expect("store cache");
+    if store.as_ref().is_none_or(|s| s.dir() != dir) {
+        *store = mvs_store::Store::open(&dir).ok();
+    }
+    if store.is_none() {
         eprintln!("note: no store at {}; nothing checked", dir.display());
     }
-    s
+    store.clone()
 }
 
 impl Harness {

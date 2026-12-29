@@ -264,7 +264,7 @@ The `mvs` flags below are the game's own, for `cargo dev run` or after `cargo de
 [Cosmetic mods](mods.md#cosmetic-mods) use a layer in `<store>/mods/`. The importer rebuilds only the look
 entries touched by the player's paks. The game loads [custom fighters](making-fighters.md) separately.
 The importer's own commands build and check the cosmetic layer
-(`cargo run --release -p mvs-import -- help` lists them all):
+(`cargo run --profile trace -p mvs-import -- help` lists them all):
 
 - `mvs-import mods --store content/.store --data <dir>` builds the layer from the profile's `mods/` folder
   and `mods.json` switches and order. The report lists each pak's changes. Package folders keep their private

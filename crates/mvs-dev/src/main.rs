@@ -90,6 +90,16 @@ fn has_traces(dir: &Path) -> bool {
     std::fs::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| e.path().extension().is_some_and(|x| x == "trace")))
 }
 
+/// Keep the importer in the same incremental profile as its tests and the game.
+fn importer(command: &str) -> Vec<&str> {
+    let mut args = vec!["run", "--profile", "trace"];
+    if command != "import" {
+        args.push("-q");
+    }
+    args.extend(["-p", "mvs-import", "--", command]);
+    args
+}
+
 /// Writes the paks folder into `content/local.json`, keeping the file's other fields.
 fn setup(args: &[String]) -> Res<()> {
     let [dir] = args else { return Err("setup <paks dir>: the Paks folder of your depot_1818751".into()) };
@@ -110,7 +120,10 @@ fn setup(args: &[String]) -> Res<()> {
     std::fs::write(&file, text + "\n").map_err(|e| format!("{}: {e}", file.display()))?;
     println!("wrote {}", file.display());
     // (names and sizes, and whether the key in the beta's exe opens a pak)
-    cargo(&["run", "--release", "-q", "-p", "mvs-import", "--", "setup", &paks.to_string_lossy()])?;
+    let mut cmd = importer("setup");
+    let path = paks.to_string_lossy();
+    cmd.push(&path);
+    cargo(&cmd)?;
     println!("next: cargo dev import");
     Ok(())
 }
@@ -121,7 +134,7 @@ fn import(args: &[String]) -> Res<()> {
     let store = dest.unwrap_or_else(mvs_store::dev_store_dir);
     output::check(&store, "import")?;
     let store = store.to_string_lossy();
-    let mut head = vec!["run", "--release", "-p", "mvs-import", "--", "import"];
+    let mut head = importer("import");
     if implicit {
         head.extend(["--store", &store]);
     }
@@ -258,7 +271,7 @@ fn dispatch(command: &str, rest: &[String]) -> Res<()> {
         "trace" => trace(rest),
         "baseline" => baseline(rest),
         "store" => {
-            let mut v = vec!["run", "--release", "-q", "-p", "mvs-import", "--", "store"];
+            let mut v = importer("store");
             v.extend(rest.iter().map(String::as_str));
             cargo(&v)
         }
@@ -289,6 +302,21 @@ fn main() -> ExitCode {
         Err(e) => {
             eprintln!("cargo dev: {e}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::importer;
+
+    #[test]
+    fn importer_commands_share_the_trace_build() {
+        for command in ["setup", "import", "store"] {
+            let args = importer(command);
+            assert_eq!(&args[..3], ["run", "--profile", "trace"]);
+            assert_eq!(args.contains(&"-q"), command != "import");
+            assert!(args.ends_with(&["-p", "mvs-import", "--", command]));
         }
     }
 }
