@@ -1,8 +1,7 @@
-//! (the port's own) The stage select screen's motion: the eased values (the strip's
-//! scroll and the right stick's pan of it, the night giving way to the live stage, the name block coming in, the
-//! Rave reveal) and where each widget sits this frame.
+//! Easing and placement of the stage select screen's cards, backdrop, name and Rave reveal.
 
 use super::places::Board;
+use super::strip::{BORDER, Strip};
 use mvs_protocol::weather::TimePick;
 
 use super::tree::{EM, NIGHT, Part, Ui, alpha, col};
@@ -87,9 +86,7 @@ impl Tween {
 #[derive(Clone, Debug)]
 pub struct Motion {
     pub(super) window: super::window::Window,
-    scroll: Tween,
-    /// The strip moved by the right stick from where the focus puts it (Slate units; 0 when a key moves the focus).
-    pan: f64,
+    pub(super) strip: Strip,
     /// The live stage drawn behind (1) or the night (0).
     live: Tween,
     /// The name block's entry, from 0 to 1.
@@ -98,14 +95,8 @@ pub struct Motion {
     pop: Tween,
     /// When the Rave's reveal banner came up (None: not shown).
     banner: Option<f64>,
-    started: bool,
 }
 
-/// Ten fixed slots across the usual 16:9 viewport. Longer strips pan.
-const CARD: [f64; 2] = [6.8 * EM, 3.75 * EM];
-const GAP: f64 = 0.68 * EM;
-const STRIP_SIDE: f64 = 2.8 * EM;
-const STRIP_BOTTOM: f64 = 4.1 * EM;
 /// The Rave's reveal banner: its time on screen, its fade in and its fade out (s).
 const BANNER_TIME: f64 = 3.0;
 const BANNER_IN: f64 = 0.25;
@@ -115,13 +106,11 @@ impl Motion {
     pub fn new() -> Motion {
         Motion {
             window: Default::default(),
-            scroll: Tween::new(0.0, 0.45, OUT),
-            pan: 0.0,
+            strip: Strip::new(),
             live: Tween::new(0.0, 0.25, SOFT),
             enter: Tween::new(1.0, 0.35, OUT),
             pop: Tween::new(1.0, 0.4, SPRING),
             banner: None,
-            started: false,
         }
     }
 
@@ -129,16 +118,6 @@ impl Motion {
     pub fn enter(&mut self, now: f64) {
         self.enter.set(0.0);
         self.enter.go(1.0, now);
-    }
-
-    /// The strip moved `by` Slate units (the right stick; kept inside the strip's ends at the next place).
-    pub fn pan(&mut self, by: f64) {
-        self.pan += by;
-    }
-
-    /// The strip back to where the focus puts it (a key moved the focus).
-    pub fn unpan(&mut self) {
-        self.pan = 0.0;
     }
 
     /// The live stage behind is drawn (`on`) or not.
@@ -157,7 +136,7 @@ impl Motion {
     pub fn place(&mut self, cx: &mut Cx<'_>, ui: &mut Ui, board: &Board, now: f64) {
         let [w, h] = cx.view.viewport_size();
         self.place_backdrop(cx, ui, [w, h], now);
-        self.place_strip(cx, ui, board, [w, h], now);
+        self.place_strip(cx, ui, board, now);
         self.place_info(cx, ui, now);
         self.place_banner(cx, ui, now);
         cx.view.tree_mut().widget_mut(ui.shuffle).vis =
@@ -169,7 +148,6 @@ impl Motion {
                 t.widget_mut(c.icon).transform.scale = [p, p];
             }
         }
-        self.started = true;
     }
 
     fn place_backdrop(&mut self, cx: &mut Cx<'_>, ui: &Ui, [w, h]: [f64; 2], now: f64) {
@@ -208,58 +186,33 @@ impl Motion {
         }
     }
 
-    fn place_strip(&mut self, cx: &mut Cx<'_>, ui: &mut Ui, board: &Board, [w, h]: [f64; 2], now: f64) {
-        let room = w - 2.0 * STRIP_SIDE;
-        // Allow one more slot for Training Room. Keep narrow screens scrollable.
-        let count = board.cards() as f64;
-        let cw = ((room + GAP) / count - GAP).clamp(6.1 * EM, CARD[0]);
-        let chh = cw * CARD[1] / CARD[0];
-        let total = count * (cw + GAP) - GAP;
-        let at = board.focus as f64 * (cw + GAP);
-        let want = if total <= room {
-            self.pan = 0.0;
-            -(room - total) / 2.0
-        } else {
-            let base = (at + cw / 2.0 - room / 2.0).clamp(0.0, total - room);
-            let to = (base + self.pan).clamp(0.0, total - room);
-            self.pan = to - base;
-            to
-        };
-        // Filtering or wrapping a long library can move hundreds of maps.
-        // Jump there instead of requesting thumbnails for every intervening strip.
-        if self.started && (self.scroll.at(now) - want).abs() <= 2.0 * room {
-            self.scroll.go(want, now);
-        } else {
-            self.scroll.set(want);
-        }
-        let start = STRIP_SIDE - self.scroll.at(now);
-        let y = h - STRIP_BOTTOM - chh;
-        let first = ((-start / (cw + GAP)).max(0.0) as usize).saturating_sub(2);
+    fn place_strip(&mut self, cx: &mut Cx<'_>, ui: &mut Ui, board: &Board, now: f64) {
+        let layout = self.strip.place(cx, &ui.strip, board.cards(), board.focus, now);
+        let (cw, chh) = (layout.width, layout.height);
+        let first = (layout.first as usize).saturating_sub(2);
         self.window.bind(cx, ui, board, first);
         for (slot, parts) in ui.cards.iter().enumerate() {
             let Some(k) = self.window.card(slot) else { continue };
-            let x = start + k as f64 * (cw + GAP);
+            let x = (k as f64 - layout.first) * layout.pitch;
             let focused = board.focus == k;
             let open = k == 0 || board.places.get(k - 1).is_some_and(|p| p.open());
             let picked = if k == 0 { board.multi && board.all_picked() } else { board.place_picked(k - 1) };
             let t = cx.view.tree_mut();
             let ol = t.widget_mut(parts.outline);
-            // Keep the hit rectangle fixed even at the edge under a stationary mouse.
-            let border = 0.16 * EM;
-            ol.offsets = Margin { l: x - border, t: y - border, r: cw + 2.0 * border, b: chh + 2.0 * border };
-            ol.brush_w = cw + 2.0 * border;
-            ol.brush_h = chh + 2.0 * border;
+            ol.offsets = Margin { l: x, t: 0.0, r: cw + 2.0 * BORDER, b: chh + 2.0 * BORDER };
+            ol.brush_w = cw + 2.0 * BORDER;
+            ol.brush_h = chh + 2.0 * BORDER;
             ol.paint_order = 2;
             ol.vis = if focused { Vis::HitTestInvisible } else { Vis::Collapsed };
             let c = t.widget_mut(parts.clip);
-            c.offsets = Margin { l: x, t: y, r: cw, b: chh };
+            c.offsets = Margin { l: x + BORDER, t: BORDER, r: cw, b: chh };
             c.paint_order = 2;
             c.opacity = if open { 1.0 } else { 0.45 };
             let p = t.widget_mut(parts.picture);
             if parts.face.is_none() {
                 // Keep off-screen neighbours navigable without drawing full-size
                 // custom pictures outside the viewport.
-                p.vis = if x + cw > 0.0 && x < w { Vis::HitTestInvisible } else { Vis::Hidden };
+                p.vis = if x + cw > -BORDER && x < layout.span + BORDER { Vis::HitTestInvisible } else { Vis::Hidden };
                 let [tw, th] = parts.tex_size;
                 let (fw, fh) = (cw + 2.0, chh + 2.0);
                 let fit = if tw > 0.0 && th > 0.0 { (fw / tw).max(fh / th) } else { 1.0 };

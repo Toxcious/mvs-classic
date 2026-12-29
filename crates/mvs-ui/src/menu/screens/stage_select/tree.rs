@@ -104,7 +104,25 @@ pub struct Tab {
 /// A layout tile's picture size.
 pub const TILE: [f64; 2] = [6.35 * EM, 3.56 * EM];
 
-/// A card of the strip: its parts are children of the root canvas, placed each frame.
+/// The ends of a long strip. Only the arrows with more cards in their direction take clicks.
+#[derive(Clone, Debug)]
+pub(super) struct Arrow {
+    pub root: WidgetId,
+    pub background: WidgetId,
+    pub icon: WidgetId,
+    pub interactor: WidgetId,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct StripControls {
+    pub viewport: WidgetId,
+    pub arrows: [Arrow; 2],
+    pub bar: WidgetId,
+    pub thumb: WidgetId,
+    pub track: WidgetId,
+}
+
+/// A card of the strip, placed inside its clipped viewport each frame.
 #[derive(Clone, Debug)]
 pub struct CardParts {
     pub outline: WidgetId,
@@ -201,6 +219,7 @@ pub struct Ui {
     pub meta: WidgetId,
     pub tabs_row: WidgetId,
     pub tabs: Vec<Tab>,
+    pub(super) strip: StripControls,
     pub cards: Vec<CardParts>,
     pub hints: WidgetId,
     pub hint_right: WidgetId,
@@ -308,6 +327,55 @@ pub fn interactor(cx: &mut Cx<'_>, parent: WidgetId, navigable: bool) -> WidgetI
     }
     add(cx, parent, i);
     i
+}
+
+fn strip_controls(cx: &mut Cx<'_>, root: WidgetId) -> StripControls {
+    let viewport = panel(cx, "CanvasPanel", "StageStrip");
+    placed(cx, viewport);
+    let w = cx.view.tree_mut().widget_mut(viewport);
+    w.clip = true;
+    w.paint_order = 2;
+    // Keep the wheel working in the gaps between cards.
+    w.vis = Vis::Visible;
+    add(cx, root, viewport);
+
+    let arrows = [("PreviousStages", "ui_icons_arrowsingle_l"), ("NextStages", "ui_icons_arrowsingle")].map(
+        |(name, texture)| {
+            let spot = panel(cx, "Overlay", name);
+            placed(cx, spot);
+            cx.view.tree_mut().widget_mut(spot).paint_order = 2;
+            let background = flat(cx, "ArrowBacking", [1.0; 2], col(RANDOM_TOP));
+            let w = cx.view.tree_mut().widget_mut(background);
+            w.h_align = HAlign::Fill;
+            w.v_align = VAlign::Fill;
+            add(cx, spot, background);
+            let tex = crate::slate::resolve(&cx.view.bundle, texture);
+            cx.view.load_texture(&tex);
+            let icon = picture(cx, "Arrow", Some(&tex), [1.65 * EM; 2], col(CYAN));
+            let w = cx.view.tree_mut().widget_mut(icon);
+            w.h_align = HAlign::Center;
+            w.v_align = VAlign::Center;
+            add(cx, spot, icon);
+            let interactor = interactor(cx, spot, false);
+            add(cx, root, spot);
+            Arrow { root: spot, background, icon, interactor }
+        },
+    );
+
+    let bar = panel(cx, "Overlay", "StageScrollBar");
+    placed(cx, bar);
+    cx.view.tree_mut().widget_mut(bar).paint_order = 2;
+    let line = flat(cx, "Track", [1.0, 0.16 * EM], alpha(col(WHITE), 0.22));
+    let w = cx.view.tree_mut().widget_mut(line);
+    w.h_align = HAlign::Fill;
+    w.v_align = VAlign::Center;
+    add(cx, bar, line);
+    let thumb = flat(cx, "Thumb", [EM, 0.24 * EM], col(CYAN));
+    cx.view.tree_mut().widget_mut(thumb).v_align = VAlign::Center;
+    add(cx, bar, thumb);
+    let track = interactor(cx, bar, false);
+    add(cx, root, bar);
+    StripControls { viewport, arrows, bar, thumb, track }
 }
 
 /// A key's glyph sized to the em `em` of the text it stands in.
@@ -773,12 +841,13 @@ pub fn build(
     add(cx, root, info);
 
     // the strip: each card's outline, its picture and its pick badge
+    let strip = strip_controls(cx, root);
     let mut cards = Vec::new();
     for (k, (tex, size)) in textures.iter().enumerate() {
         let random = k == 0;
         let outline = flat(cx, "CardOutline", [1.0, 1.0], col(WHITE));
         placed(cx, outline);
-        add(cx, root, outline);
+        add(cx, strip.viewport, outline);
         let clip = panel(cx, "Overlay", "Card");
         placed(cx, clip);
         {
@@ -834,7 +903,7 @@ pub fn build(
         let badge = check(cx, "CardBadge", 0.83);
         add(cx, clip, badge);
         let i = interactor(cx, clip, true);
-        add(cx, root, clip);
+        add(cx, strip.viewport, clip);
         cards.push(CardParts { outline, clip, picture: picture_w, face, badge, interactor: i, tex_size: *size });
     }
 
@@ -899,6 +968,7 @@ pub fn build(
         meta,
         tabs_row,
         tabs: tab_list,
+        strip,
         cards,
         hints,
         hint_right,

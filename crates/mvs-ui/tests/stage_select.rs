@@ -288,32 +288,45 @@ fn the_stick_pointer_picks_a_layout() {
 }
 
 #[test]
-fn the_wheel_over_the_strip_pans_it_and_keeps_the_focus() {
+fn hovering_near_the_edge_previews_without_scrolling_and_the_wheel_moves_one_card() {
     let Some(env) = env() else { return };
     let mut m = menu(env);
     m.screen.view.resize([900, 1080]);
     waves(&mut m);
-    let first = m.board(|b| b.focus);
-    let card = |m: &mut Menu, k: usize| {
-        let mm = m.screen.view.manager.get_modal("mapSelector").unwrap();
-        m.screen
-            .with_cx(&mut m.env.run(), |cx| cx.visit::<StageSelect, _>(mm, |s, _| s.interactors()))
-            .flatten()
-            .unwrap()
-            .cards[k]
-    };
-    let w = card(&mut m, 1);
-    let (x0, y) = m.centre(w);
-    m.frames(3, &[MenuInput::MouseMove { x: x0, y }]);
-    for _ in 0..8 {
-        m.frames(1, &[MenuInput::Wheel { notches: -1.0 }]);
-    }
-    m.frames(40, &[]);
-    let x1 = m.centre(w).0;
-    assert!(x1 < x0 - 50.0, "a wheel step down pans the strip on: {x0} to {x1}");
-    assert_eq!(m.board(|b| b.focus), first, "the wheel keeps the focus");
+    let cards = interactors(&mut m).cards;
+    let (x0, y) = m.centre(cards[1]);
+    let pitch = m.centre(cards[2]).0 - x0;
+    let edge = cards.iter().rposition(|&w| m.centre(w).0 + pitch * 0.5 < 900.0).unwrap();
+    let x = m.centre(cards[edge]).0;
+    m.frames(45, &[MenuInput::MouseMove { x, y }]);
+    assert_eq!(m.board(|b| b.focus), edge);
+    assert_eq!(m.centre(cards[1]).0, x0, "hover must leave the cards in place");
+
+    m.frames(40, &[MenuInput::Wheel { notches: -1.0 }]);
+    assert!((m.centre(cards[1]).0 - x0 + pitch).abs() < 0.1);
+    assert_eq!(m.board(|b| b.focus), edge, "the wheel keeps the focus");
+    m.frames(3, &[MenuInput::MouseMove { x: x - 3.0, y }]);
+    assert_eq!(m.board(|b| b.focus), edge + 1, "even a move within the same tile resumes previews");
     m.key("D");
-    assert_eq!(m.board(|b| b.focus), first + 1, "navigation resumes from the visible highlight");
+    m.frames(30, &[]);
+    assert_eq!(m.board(|b| b.focus), edge + 2);
+    assert!((m.centre(cards[edge + 2]).0 - x).abs() < 0.1, "the keys reveal the next card");
+
+    // Put the preview just beyond the left edge. Moving right to the first visible card
+    // should leave the row still, even if the pointer last focused a different card.
+    m.frames(3, &[MenuInput::MouseMove { x: x0 - pitch, y }]);
+    assert_eq!(m.board(|b| b.focus), 2);
+    m.frames(30, &[MenuInput::Wheel { notches: -1.0 }]);
+    let at = m.centre(cards[3]).0;
+    m.key("D");
+    m.frames(30, &[]);
+    assert_eq!(m.board(|b| b.focus), 3);
+    assert!((m.centre(cards[3]).0 - at).abs() < 0.1);
+    for _ in 0..3 {
+        m.key("PageUp");
+    }
+    m.frames(30, &[]);
+    assert!((m.centre(cards[1]).0 - x0).abs() < 0.1, "each page key pans by one card");
 }
 
 #[test]
@@ -416,7 +429,30 @@ fn a_large_stage_library_keeps_pad_focus_selection_and_filter_separate() {
     m.frames(30, &[]);
     assert!(interactors(&mut m).cards.len() < 64);
     assert_eq!(m.board(|b| b.focus), 256);
+
+    let panel = m.screen.view.manager.get_modal("mapSelector").unwrap();
+    let tree = m.screen.view.tree();
+    let part = |name| tree.post_order(panel).into_iter().find(|&w| tree.widget(w).name == name).unwrap();
+    let (prev, next, thumb) = (part("PreviousStages"), part("NextStages"), part("Thumb"));
+    let (x, y) = m.centre(thumb);
+    click(&mut m, next);
+    m.frames(30, &[]);
+    assert!(m.centre(thumb).0 > x, "page forward");
+    click(&mut m, prev);
+    m.frames(30, &[]);
+    assert!((m.centre(thumb).0 - x).abs() < 0.1, "page back");
+
+    // Scroll well past the pool of visible widgets. The pad must still start from the preview.
+    m.frames(3, &[MenuInput::MouseMove { x, y }]);
+    m.frames(3, &[MenuInput::MouseButton { button: 0, down: true }]);
+    m.frames(3, &[MenuInput::MouseMove { x: 1.0, y }]);
+    m.frames(30, &[MenuInput::MouseButton { button: 0, down: false }]);
+    assert!(m.centre(thumb).0 < 200.0, "drag back to the start");
+    assert_eq!(m.board(|b| b.focus), 256);
     m.key("Gamepad_DPad_Right");
+    let highlighted = m.screen.view.manager.get_currently_focused(0).unwrap();
+    assert_eq!(m.board(|b| b.focus), 257);
+    assert!((0.0..1920.0).contains(&m.centre(highlighted).0), "the D-pad brings the highlight back into view");
     m.key("Gamepad_DPad_Left");
     m.key("Gamepad_DPad_Right");
     m.key("Gamepad_FaceButton_Bottom");
@@ -428,7 +464,6 @@ fn a_large_stage_library_keeps_pad_focus_selection_and_filter_separate() {
     assert_eq!(m.board(|b| b.picks()), ["map_stage_test255", "map_stage_test256"]);
     m.key("X");
     assert_eq!(m.board(|b| b.places.len()), 311);
-    let panel = m.screen.view.manager.get_modal("mapSelector").unwrap();
     let tree = m.screen.view.tree();
     let search = tree.post_order(panel).into_iter().find(|&w| tree.user_class(w) == Some("UI_TextInput")).unwrap();
     let field = tree.find_in(search, "TextBox");
@@ -437,6 +472,8 @@ fn a_large_stage_library_keeps_pad_focus_selection_and_filter_separate() {
     assert!(m.screen.view.has_keyboard_focus(field));
     m.frames(2, &"TEST 310".chars().map(MenuInput::Char).collect::<Vec<_>>());
     assert_eq!(m.board(|b| b.places.len()), 1);
+    assert!(!m.screen.view.visible_in_hierarchy(next));
+    assert!(!m.screen.view.visible_in_hierarchy(thumb));
     m.key("Enter");
     assert_eq!(m.board(|b| b.picks()), ["map_stage_test255", "map_stage_test256"]);
     m.key("F");

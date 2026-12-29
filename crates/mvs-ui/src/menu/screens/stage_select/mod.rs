@@ -10,6 +10,7 @@
 
 mod motion;
 pub mod places;
+mod strip;
 pub(crate) mod tree;
 mod window;
 
@@ -39,8 +40,8 @@ pub const CLASS: &str = "StageSelect";
 pub const MODAL_ID: &str = "mapSelector";
 /// The owner of the pictures the screen holds.
 const PICTURES: &str = "stageselect";
-/// How far the right stick at full tilt pans the strip in a 60 Hz frame (Slate units).
-const PAN_STEP: f64 = 0.55 * tree::EM;
+/// Cards per 60 Hz frame at full tilt. The manager sends ten steps for Page Up or Down.
+const PAN_STEP: f64 = 0.1;
 /// The build's words of UI_LAB_MapSelector's btn_SelectAll and btn_Clear (Game.locres, the empty namespace).
 const SELECT_ALL_KEY: &str = "188023A64D6A48130A28E4AF57159F66";
 const CLEAR_ALL_KEY: &str = "6CF8199144F2FECED13E0EB0AFE73F81";
@@ -117,6 +118,9 @@ const H_PICK: u32 = 14;
 const H_STEP: u32 = 15;
 const H_SEARCH: u32 = 20;
 const H_FILTER: u32 = 21;
+const H_PREVIOUS: u32 = 22;
+const H_NEXT: u32 = 23;
+const H_TRACK: u32 = 24;
 const H_CARD_FOCUS: u32 = 0x100;
 const H_CARD_CLICK: u32 = 0x200;
 const H_WEATHER: u32 = 0x300;
@@ -135,8 +139,8 @@ pub struct StageSelect {
     query: String,
     downloads: bool,
     motion: Option<Motion>,
-    /// Cards sliding past this stationary pointer must not steal the highlight.
-    pan_pointer: Option<[f64; 2]>,
+    /// Moving cards under a stationary pointer must not change the preview.
+    last_pointer: Option<[f64; 2]>,
     /// The device whose glyphs show (true: a pad).
     pad: Option<bool>,
     /// The backdrop asked for.
@@ -225,6 +229,9 @@ impl StageSelect {
             self.search = Some(search);
         }
         MenuView::add_child(cx, self.root, content, None);
+        bind(cx, ui.strip.arrows[0].interactor, |s| &mut s.on_click, H_PREVIOUS);
+        bind(cx, ui.strip.arrows[1].interactor, |s| &mut s.on_click, H_NEXT);
+        bind(cx, ui.strip.track, |s| &mut s.on_click, H_TRACK);
         for (k, c) in ui.cards.iter().enumerate() {
             bind(cx, c.interactor, |s| &mut s.on_focus, H_CARD_FOCUS + k as u32);
             bind(cx, c.interactor, |s| &mut s.on_click, H_CARD_CLICK + k as u32);
@@ -402,6 +409,27 @@ impl StageSelect {
         self.set_pick(cx, Part::Time, k);
     }
 
+    /// Moving within a card after a wheel step resumes previews even if the interactor
+    /// already gained focus as the card passed under the pointer.
+    fn follow_pointer(&mut self, cx: &mut Cx<'_>) {
+        let pointer = cx.view.pointer();
+        if self.last_pointer == pointer {
+            return;
+        }
+        self.last_pointer = pointer;
+        let (Some(ui), Some(m)) = (&self.ui, &self.motion) else { return };
+        if !cx.view.manager.cursor_mode[0] || m.strip.dragging() {
+            return;
+        }
+        let hovered = |c: &tree::CardParts| cx.view.manager.interactor(c.interactor).is_some_and(|s| s.hovered);
+        if let Some(slot) = ui.cards.iter().position(hovered)
+            && Manager::is_in_current_context(cx, ui.cards[slot].interactor, false, 0)
+            && let Some(k) = m.window.card(slot)
+        {
+            self.on_card_focus(cx, k);
+        }
+    }
+
     fn on_card_focus(&mut self, cx: &mut Cx<'_>, k: usize) {
         if self.board.as_ref().is_none_or(|b| b.focus == k) {
             return;
@@ -409,9 +437,6 @@ impl StageSelect {
         self.settle_sun(cx);
         let Some(b) = self.board.as_mut() else { return };
         b.focus = k;
-        if let Some(m) = self.motion.as_mut() {
-            m.unpan();
-        }
         self.sun_clicks.clear();
         self.sun_steps.clear();
         self.refresh(cx);
@@ -467,7 +492,7 @@ impl StageSelect {
         b.filter(&maps, &|m| m.stage.is_some() && !closed.contains(&m.name));
         self.shown = None;
         if let Some(m) = self.motion.as_mut() {
-            m.unpan();
+            m.strip = strip::Strip::new();
         }
         self.refresh(cx);
         self.frame(cx);
@@ -716,6 +741,8 @@ impl StageSelect {
         list.extend(ui.cells.iter().map(|c| c.interactor));
         list.extend(ui.tabs.iter().map(|t| t.interactor));
         list.extend(ui.steps);
+        list.extend(ui.strip.arrows.iter().map(|a| a.interactor));
+        list.push(ui.strip.track);
         list.extend([ui.back, ui.footer_back, ui.pick, ui.select_all, ui.start]);
         if let Some(s) = &self.search {
             list.extend([s.toggle, TextInput::interactor(cx, s.input)]);
@@ -786,11 +813,10 @@ impl Controller for StageSelect {
         m.on_scroll_horizontal.add(Handler { owner: me, id: H_SCROLL_H });
     }
 
-    /// The wheel pans the strip like the right stick, one notch a step; up goes back along the strip.
-    fn wheel(&mut self, cx: &mut Cx<'_>, notches: f64) -> bool {
+    /// A notch moves one card. Keep fractional input from high-resolution wheels.
+    fn wheel(&mut self, _cx: &mut Cx<'_>, notches: f64) -> bool {
         let Some(m) = self.motion.as_mut() else { return false };
-        self.pan_pointer = cx.view.pointer();
-        m.pan(-notches * PAN_STEP);
+        m.strip.pan(-notches);
         true
     }
 
@@ -820,6 +846,7 @@ impl Controller for StageSelect {
     }
 
     fn tick(&mut self, cx: &mut Cx<'_>, dt: f64) {
+        self.follow_pointer(cx);
         self.clock += dt;
         if self.sun_held.0 > 0 && self.clock - self.sun_held.1 > SUN_WAIT {
             self.settle_sun(cx);
@@ -901,14 +928,15 @@ impl Controller for StageSelect {
                     | "Gamepad_DPad_Right"
                         if *p == 0 =>
                     {
-                        self.pan_pointer = None;
-                        if let Some(m) = self.motion.as_mut() {
-                            m.unpan();
-                        }
                         // (what the stick points at takes its own click: a layout's tile, a step key)
                         let clicks = matches!(key.as_str(), "SpaceBar" | "Enter" | "C" | "Gamepad_FaceButton_Bottom");
                         if clicks && cx.view.manager.stick_target().is_some() {
                             return;
+                        }
+                        // A direction reveals its destination in H_CARD_FOCUS. Revealing the old
+                        // card first would undo a wheel step when the destination is already visible.
+                        if clicks && let (Some(m), Some(b)) = (&mut self.motion, &self.board) {
+                            m.strip.reveal(b.focus);
                         }
                         if let Some(i) = self.navigation_start(cx, H_NAV)
                             && Manager::is_in_current_context(cx, i, false, 0)
@@ -920,30 +948,38 @@ impl Controller for StageSelect {
                     _ => {}
                 }
             }
-            // the right stick (and Page Up / Down) pans the strip; the focus stays (the left stick and the D-pad move
-            // it): up or left back along the strip, down or right on
+            H_PREVIOUS | H_NEXT => {
+                if let Some(m) = &mut self.motion {
+                    m.strip.page(if id == H_NEXT { 1.0 } else { -1.0 });
+                }
+            }
+            H_TRACK => {
+                if let (Some(m), Some(ui)) = (&mut self.motion, &self.ui) {
+                    m.strip.grab(cx, &ui.strip);
+                }
+            }
+            // Right stick and Page Up / Down pan without moving the highlight.
             H_SCROLL | H_SCROLL_H => {
                 if let Some(&(_, _, amount)) = arg.downcast_ref::<(i32, i32, f64)>()
                     && let Some(m) = self.motion.as_mut()
                 {
                     let by = if id == H_SCROLL { -amount } else { amount };
-                    self.pan_pointer = cx.view.pointer();
-                    m.pan(by * PAN_STEP);
+                    m.strip.pan(by * PAN_STEP);
                 }
             }
             H_PICK => self.pick(cx),
             H_BACK => self.back(cx),
             H_START => self.start(cx),
             _ if (H_CARD_FOCUS..H_CARD_FOCUS + 0x100).contains(&id) => {
-                if self.pan_pointer.is_none() || self.pan_pointer != cx.view.pointer() {
-                    self.pan_pointer = None;
-                    if let Some(k) = self.motion.as_ref().and_then(|m| m.window.card((id - H_CARD_FOCUS) as usize)) {
-                        self.on_card_focus(cx, k);
-                    }
+                if !cx.view.manager.cursor_mode[0]
+                    && let Some(m) = &mut self.motion
+                    && let Some(k) = m.window.card((id - H_CARD_FOCUS) as usize)
+                {
+                    m.strip.reveal(k);
+                    self.on_card_focus(cx, k);
                 }
             }
             _ if (H_CARD_CLICK..H_CARD_CLICK + 0x100).contains(&id) => {
-                self.pan_pointer = None;
                 let Some(k) = self.motion.as_ref().and_then(|m| m.window.card((id - H_CARD_CLICK) as usize)) else {
                     return;
                 };
