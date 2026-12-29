@@ -4,18 +4,19 @@
 use super::*;
 
 impl MatchLoop {
-    /// (the port's own) A replay's controls' frame: the window's input (a script's keys too) read into asks and done,
+    /// (the port's own) A replay's controls' frame: the window's input (a script's controls too) read into asks and done,
     /// the seek under way stepped for at most SEEK_BUDGET of the frame, the presentation made again once it lands.
     /// True: the player left.
     pub(super) fn replay_frame(&mut self, sh: &mut Shell, dt: f64) -> Result<bool> {
         use crate::replay::controls::{Ask, Controls};
-        let mut input = crate::pause::menu_input(sh, true);
-        if let Some(s) = sh.script.as_mut() {
-            input.append(&mut s.match_input);
-        }
+        // Recorded inputs drive the fighters. The script drives the controls, including pointer drags.
+        let input = match &mut sh.script {
+            Some(s) => s.screen_input(),
+            None => crate::pause::menu_input(sh, true),
+        };
         let size = sh.swap.size;
         let Some(c) = &mut self.controls else { return Ok(false) };
-        let asks = c.frame(&input, dt, size);
+        let asks = c.frame(&input, dt, size, |id| sh.devices.pads_mut().is_sony(id));
         let Ticks::File(p) = &self.ticks else { return Ok(false) };
         if p.drifted.is_some() {
             c.show_drift();
@@ -124,6 +125,7 @@ impl MatchLoop {
     pub(super) fn reshow(&mut self, sh: &mut Shell) -> Result<()> {
         let t0 = Instant::now();
         self.show_again(sh)?;
+        self.cam.after_seek(&self.world);
         self.reshow = false;
         eprintln!(
             "mvs: replay: at tick {} ({:.0} ms stepping, {:.0} ms shown again)",
@@ -193,9 +195,8 @@ impl MatchLoop {
         Ok(())
     }
 
-    /// (the port's own) The frame while a replay's seek steps on and settles: the last drawn frame held (the match's
-    /// picture and its UI as they were), the bar drawn anew at the spot the seek goes to, and a long seek's plate of
-    /// how far it has come. Nothing covers the match.
+    /// (the port's own) Hold the match picture and its UI while a seek steps on and settles. Redraw the
+    /// replay bar at the destination, with a long seek's progress beside it.
     pub(super) fn draw_seeking(&mut self, sh: &mut Shell, progress: f64) -> Result<()> {
         let Shell { swap, renderer, ui, .. } = sh;
         let renderer = renderer.as_mut().expect(NO_STORE);
@@ -204,14 +205,19 @@ impl MatchLoop {
         renderer.draw_held(swap.back_buffer())?;
         let mut bar_list = mvs_ui::element::ElementList::default();
         if let (Some(c), Ticks::File(p)) = (&self.controls, &self.ticks) {
-            let style = u.hud.clock_style();
-            if c.bar_shown() {
+            let seeking = (p.seek.is_some() && self.seek_ms >= SEEK_SAID_MS).then_some(progress);
+            // Keep a long seek's progress visible past the idle timeout unless the player hid the HUD.
+            if c.bar_shown() || (seeking.is_some() && !c.hidden) {
                 let bar = c.bar(p.seek.map_or(p.ticks(), |s| s.to), p.length(), p.drifted.is_some());
-                mvs_ui::hud::replay_bar::draw(size, TOP_LAYER + 2, &bar, &style, &mut u.hud_fonts, &mut bar_list);
-            }
-            if p.seek.is_some() && self.seek_ms >= SEEK_SAID_MS {
-                let fonts = &mut u.hud_fonts;
-                mvs_ui::hud::replay_bar::draw_seeking(size, TOP_LAYER + 2, progress, &style, fonts, &mut bar_list);
+                mvs_ui::hud::replay_bar::draw(
+                    size,
+                    TOP_LAYER + 2,
+                    &bar,
+                    seeking,
+                    &s.menu,
+                    &mut u.hud_fonts,
+                    &mut bar_list,
+                );
             }
         }
         // (the list is the last drawn frame's: the bar's elements make way for the new ones)

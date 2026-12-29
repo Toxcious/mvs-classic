@@ -607,6 +607,10 @@ impl CameraRig {
             self.limiter = f64::from(self.limiter as f32 - TICK as f32);
         }
 
+        self.frame_targets(false);
+    }
+
+    fn frame_targets(&mut self, snap: bool) {
         let angle = self.angle;
         let mut arm = self.arm_default;
         let (mut mid_y, mut mid_z) = (self.c[1], self.c[2]);
@@ -629,6 +633,13 @@ impl CameraRig {
 
         let (tx, ty, tz) = (arm * dcos(angle), mid_y, mid_z + arm * dsin(angle));
         let [kx, ky, kz] = self.clamp_to_blast_box(tx, ty, tz, angle);
+        if snap {
+            self.c = [kx, ky, kz];
+            self.p = self.c;
+            self.rot = angle;
+            self.prot = angle;
+            return;
+        }
         let [cx, cy, cz] = self.c;
         let dist = ((tx - cx) * (tx - cx) + (ty - cy) * (ty - cy) + (tz - cz) * (tz - cz)).sqrt();
         let a = (dist / self.ease_lerp).clamp(0.0, 1.0);
@@ -887,6 +898,14 @@ impl MatchCamera {
         });
     }
 
+    /// (the port's own) A saved replay just landed on a frame it may hold indefinitely.
+    /// The first step finds the targets and sets the stage lens. Frame those targets with
+    /// that lens now, without interpolating from the stage's starting position.
+    pub fn after_seek(&mut self, w: &World) {
+        self.step(w);
+        self.rig.frame_targets(true);
+    }
+
     /// The Lab's reset: the shakes end and the wind lets go.
     pub fn reset(&mut self) {
         self.rig.shaker.clear();
@@ -1039,6 +1058,37 @@ fn tracker_z(w: &World, f: FighterId) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paused_seek_frames_the_fighters_before_another_tick() {
+        use mvs_sim::setup::{MatchPlayer, MatchSetup};
+
+        let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
+            eprintln!("no local store, skipping the replay camera");
+            return;
+        };
+        let setup = MatchSetup {
+            players: vec![MatchPlayer { character: Some("shaggy".into()), ..Default::default() }; 2],
+            ..Default::default()
+        };
+        let data = mvs_data::GameData::load(&store, &["shaggy"], "trainingroomsmall").unwrap();
+        let mut world = World::new(std::sync::Arc::new(data), 7, &setup).unwrap();
+        for (i, x) in [650., 900.].into_iter().enumerate() {
+            let fighter = world.fighter_mut(world.players[i]);
+            fighter.body.x = x;
+            fighter.vis.on_camera = true;
+            fighter.capsule.capsule_off = false;
+        }
+        let mut cam = MatchCamera::new(&world, 16. / 9.);
+        let initial = cam.camera(0.);
+        cam.after_seek(&world);
+        let held = cam.camera(0.);
+        assert_ne!(initial.view_to_clip, held.view_to_clip);
+        assert_ne!(initial.origin[1], held.origin[1]);
+        assert_eq!(held, cam.camera(1.));
+        cam.step(&world);
+        assert_eq!(held, cam.camera(1.));
+    }
 
     #[test]
     fn crt_rand_is_msvc_rand() {

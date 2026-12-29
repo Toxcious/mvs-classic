@@ -8,6 +8,7 @@
 //! on the timeline seeks to its spot, a drag of it on release. The bar shows while it is used and SHOW_FOR seconds
 //! after, and always while the playback holds.
 
+use mvs_ui::hud::lab_review::PadNames;
 use mvs_ui::hud::replay_bar::{BarState, on_track};
 use mvs_ui::menu::input::MenuInput;
 
@@ -64,8 +65,8 @@ pub struct Controls {
     drift_announced: bool,
     /// Each pad's buttons at the last frame.
     pads: Vec<u32>,
-    /// A pad was the last used.
-    pub pad: bool,
+    /// Whose button names to show for the last pad used, or None for the keyboard.
+    pub pad: Option<PadNames>,
     /// The pointer's last place, device pixels.
     pointer: Option<(f64, f64)>,
     /// The knob held by the pointer: where on the timeline.
@@ -83,7 +84,7 @@ impl Default for Controls {
             shown_until: SHOW_FOR,
             drift_announced: false,
             pads: Vec::new(),
-            pad: false,
+            pad: None,
             pointer: None,
             held: None,
         }
@@ -135,7 +136,13 @@ impl Controls {
 
     /// One frame's input (the window's, a script's) after `dt` s on a canvas of `size`: what it asks, in order. The
     /// asks that change the controls' own state (the speed, the hold, hiding) are done here as well.
-    pub fn frame(&mut self, input: &[MenuInput], dt: f64, size: [u32; 2]) -> Vec<Ask> {
+    pub fn frame(
+        &mut self,
+        input: &[MenuInput],
+        dt: f64,
+        size: [u32; 2],
+        mut is_sony: impl FnMut(usize) -> bool,
+    ) -> Vec<Ask> {
         self.clock += dt;
         let mut asks = Vec::new();
         for i in input {
@@ -151,7 +158,7 @@ impl Controls {
                         "Escape" | "BackSpace" if !repeat => Ask::Leave,
                         _ => continue,
                     };
-                    self.pad = false;
+                    self.pad = None;
                     asks.push(ask);
                 }
                 MenuInput::Pad { pad, state, .. } => {
@@ -175,7 +182,7 @@ impl Controls {
                         }
                     }
                     if asks.len() > before {
-                        self.pad = true;
+                        self.pad = Some(if is_sony(pad) { PadNames::PlayStation } else { PadNames::Xbox });
                     }
                 }
                 MenuInput::MouseMove { x, y } => {
@@ -243,50 +250,55 @@ mod tests {
     fn keys_and_buttons_ask_and_the_bar_follows() {
         let mut c = Controls::default();
         assert!(c.bar_shown(), "at the start");
-        assert_eq!(c.frame(&[], SHOW_FOR, SIZE), []);
+        assert_eq!(c.frame(&[], SHOW_FOR, SIZE, |_| false), []);
         assert!(!c.bar_shown(), "idle");
-        assert_eq!(c.frame(&[key("SpaceBar")], 0.1, SIZE), [Ask::Toggle]);
+        assert_eq!(c.frame(&[key("SpaceBar")], 0.1, SIZE, |_| false), [Ask::Toggle]);
         assert!(c.paused && c.bar_shown());
-        assert_eq!(c.frame(&[], 10.0, SIZE), []);
+        assert_eq!(c.frame(&[], 10.0, SIZE, |_| false), []);
         assert!(c.bar_shown(), "held: always shown");
-        c.frame(&[key("K")], 0.1, SIZE);
+        c.frame(&[key("K")], 0.1, SIZE, |_| false);
         assert!(!c.paused);
-        assert_eq!(c.frame(&[key("Up"), key("Up"), key("Up")], 0.1, SIZE).len(), 3);
+        assert_eq!(c.frame(&[key("Up"), key("Up"), key("Up")], 0.1, SIZE, |_| false).len(), 3);
         assert_eq!(c.speed(), 4.0, "the fastest, and no further");
-        c.frame(&[key("Down"); 5], 0.1, SIZE);
+        c.frame(&[key("Down"); 5], 0.1, SIZE, |_| false);
         assert_eq!(c.speed(), 0.25);
-        assert_eq!(c.frame(&[key("Left"), key("L")], 0.1, SIZE), [Ask::Skip(-1), Ask::Skip(1)]);
-        c.frame(&[key("H")], 0.1, SIZE);
+        assert_eq!(c.frame(&[key("Left"), key("L")], 0.1, SIZE, |_| false), [Ask::Skip(-1), Ask::Skip(1)]);
+        c.frame(&[key("H")], 0.1, SIZE, |_| false);
         assert!(c.hidden && !c.bar_shown());
         let pad = |buttons| MenuInput::Pad { pad: 0, player: 0, state: MenuPad { axes: [0.0; 4], buttons } };
-        assert_eq!(c.frame(&[pad(PAD_RB | PAD_Y)], 0.1, SIZE), [Ask::Skip(1), Ask::Hide]);
-        assert!(c.pad && !c.hidden);
-        assert_eq!(c.frame(&[pad(PAD_RB | PAD_Y)], 0.1, SIZE), [], "held, not pressed again");
-        assert_eq!(c.frame(&[pad(0), pad(PAD_B)], 0.1, SIZE), [Ask::Leave]);
-        assert_eq!(c.frame(&[key("Escape")], 0.1, SIZE), [Ask::Leave]);
-        assert!(!c.pad, "the keys' hints again");
+        assert_eq!(c.frame(&[pad(PAD_RB | PAD_Y)], 0.1, SIZE, |_| false), [Ask::Skip(1), Ask::Hide]);
+        assert!(!c.hidden);
+        assert_eq!(c.pad, Some(PadNames::Xbox));
+        assert_eq!(c.frame(&[pad(PAD_RB | PAD_Y)], 0.1, SIZE, |_| false), [], "held, not pressed again");
+        let sony = MenuInput::Pad { pad: 2, player: 0, state: MenuPad { axes: [0.0; 4], buttons: PAD_LB } };
+        assert_eq!(c.frame(&[sony], 0.1, SIZE, |id| id == 2), [Ask::Skip(-1)]);
+        assert_eq!(c.bar(60, 120, false).pad, Some(PadNames::PlayStation));
+        assert_eq!(c.frame(&[pad(0), pad(PAD_B)], 0.1, SIZE, |_| false), [Ask::Leave]);
+        assert_eq!(c.pad, Some(PadNames::Xbox));
+        assert_eq!(c.frame(&[key("Escape")], 0.1, SIZE, |_| false), [Ask::Leave]);
+        assert_eq!(c.pad, None, "the keys' hints again");
     }
 
     #[test]
     fn only_the_first_mismatch_shows_the_idle_bar_and_never_unhides_the_hud() {
         let mut c = Controls::default();
-        c.frame(&[], 10.0, SIZE);
+        c.frame(&[], 10.0, SIZE, |_| false);
         assert!(!c.bar_shown());
         c.show_drift();
         assert!(c.bar_shown() && c.bar(600, 1800, true).drifted);
-        c.frame(&[], SHOW_FOR / 2.0, SIZE);
+        c.frame(&[], SHOW_FOR / 2.0, SIZE, |_| false);
         c.show_drift();
         assert!(c.bar_shown());
-        c.frame(&[], SHOW_FOR / 2.0, SIZE);
+        c.frame(&[], SHOW_FOR / 2.0, SIZE, |_| false);
         c.show_drift();
         assert!(!c.bar_shown(), "the mismatch persists without keeping the bar open");
 
         let mut c = Controls::default();
-        c.frame(&[key("H")], 0.1, SIZE);
-        c.frame(&[], 10.0, SIZE);
+        c.frame(&[key("H")], 0.1, SIZE, |_| false);
+        c.frame(&[], 10.0, SIZE, |_| false);
         c.show_drift();
         assert!(c.hidden && !c.bar_shown());
-        c.frame(&[key("H")], 0.1, SIZE);
+        c.frame(&[key("H")], 0.1, SIZE, |_| false);
         assert!(c.bar_shown() && c.bar(600, 1800, true).drifted);
     }
 
@@ -300,13 +312,16 @@ mod tests {
             MenuInput::MouseButton { button: 0, down: true },
             MenuInput::MouseMove { x: tx + tw * 0.75, y: y - 100.0 },
         ];
-        assert_eq!(c.frame(&input, 0.1, SIZE), []);
+        assert_eq!(c.frame(&input, 0.1, SIZE, |_| false), []);
         assert_eq!(c.held, Some(0.75), "dragged off its height, still held");
-        assert_eq!(c.frame(&[MenuInput::MouseButton { button: 0, down: false }], 0.1, SIZE), [Ask::Seek(0.75)]);
+        assert_eq!(
+            c.frame(&[MenuInput::MouseButton { button: 0, down: false }], 0.1, SIZE, |_| false),
+            [Ask::Seek(0.75)]
+        );
         assert_eq!(c.held, None);
         // (a press off the timeline holds nothing)
         let off = [MenuInput::MouseMove { x: tx, y: 10.0 }, MenuInput::MouseButton { button: 0, down: true }];
-        c.frame(&off, 0.1, SIZE);
+        c.frame(&off, 0.1, SIZE, |_| false);
         assert_eq!(c.held, None);
     }
 

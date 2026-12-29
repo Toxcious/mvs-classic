@@ -1,63 +1,7 @@
 //! The words of the port's own HUD features, which the beta has no line for.
 
-pub const KEY_REVIEW: [&str; 2] = [
-    "SPACE   Play / pause        R   Full replay        F   First hit        S   Speed        Up / Down   Attempts        Esc   Back",
-    "Left / Right   Step        I   Set start        O   Set end        U   Reset range        Yellow marks show hits",
-];
-pub const PAD_REVIEW: [&str; 2] = [
-    "A   Play / pause        X   Full replay        Y   First hit        L3   Speed        LB / RB   Attempts        B   Back",
-    "D-pad   Step        LT   Set start        RT   Set end        R3   Reset range        Yellow marks show hits",
-];
-/// `PAD_REVIEW` by a PlayStation pad's names.
-pub const PS_REVIEW: [&str; 2] = [
-    "Cross   Play / pause      Square   Full replay      Triangle   First hit      L3   Speed      L1 / R1   Attempts      Circle   Back",
-    "D-pad   Step        L2   Set start        R2   Set end        R3   Reset range        Yellow marks show hits",
-];
-/// The replay's button on the device last used, else the other device's.
-pub fn replay_hint(key: Option<&str>, pad_free: bool, using_pad: bool) -> String {
-    match key {
-        _ if pad_free && (using_pad || key.is_none()) => "L3     REPLAY".into(),
-        Some(k) => format!("{k}     REPLAY"),
-        None => "REPLAY KEYS IN USE".into(),
-    }
-}
-pub fn attempt_damage(d: f64) -> String {
-    format!("{d:.1} DMG")
-}
-pub fn attempt_frames(n: u32) -> String {
-    if n == 1 { "1 FRAME".into() } else { format!("{n} FRAMES") }
-}
-pub const ANALYSIS_READY: &str = "ANALYSIS MODE";
-pub const START_ATTEMPT: &str = "Land a hit to start recording automatically.";
-pub const RECORDING: &str = "RECORDING";
-pub const NO_ATTEMPT: &str = "NO ATTEMPTS YET";
-pub const LAND_HIT: &str = "Land a hit to record an attempt.";
-fn hits(n: usize) -> String {
-    format!("{n} {}", if n == 1 { "HIT" } else { "HITS" })
-}
-pub fn attempt_saved(n: usize) -> String {
-    hits(n)
-}
-pub fn review_damage(damage: f32) -> String {
-    format!("BOT   {damage:.1}%")
-}
-pub fn review_title(n: usize, count: usize) -> String {
-    format!("LAB ANALYSIS     /     {n} OF {count}")
-}
-pub fn review_status(t: &super::lab_review::Timeline) -> String {
-    if t.failed {
-        return "Replay diverged. Choose another attempt or go back.".into();
-    }
-    let state = if t.playing { "PLAYING" } else { "PAUSED" };
-    let speed = if t.slow { "0.25x" } else { "1x" };
-    format!(
-        "{state}   {speed}      /      {}      /      FRAME {}      /      RANGE {} - {}",
-        hits(t.hits),
-        t.cursor - t.first,
-        t.lo - t.first,
-        t.hi - t.first
-    )
-}
+pub mod analysis;
+pub mod playback;
 
 /// The countdown card's win condition line under the experimental stock rule. style: the TeamStyle (0 1v1, 1 2v2,
 /// 2 Free For All).
@@ -201,27 +145,6 @@ pub fn replay_clock(seconds: f64) -> String {
 pub fn replay_speed(speed: f64) -> String {
     format!("{speed}x")
 }
-
-/// (replays) The bar's state while the playback holds.
-pub const REPLAY_PAUSED: &str = "PAUSED";
-
-/// (replays) The bar's state once the replay has played to its end.
-pub const REPLAY_ENDED: &str = "END";
-
-/// (replays) Over the timeline's end once the match is no longer the one recorded (a replay of another version).
-pub const REPLAY_DRIFTED: &str = "Plays differently from the recording";
-
-/// (replays) A long seek's line while the match steps to its spot: how far, in percent.
-pub fn replay_seeking(percent: u32) -> String {
-    format!("Seeking... {percent}%")
-}
-
-/// (replays) The controls' keys under the timeline, the keyboard's.
-pub const REPLAY_KEYS: &str =
-    "Space  Play / Pause     Left / Right  5 s     Up / Down  Speed     H  Hide     Esc  Leave";
-
-/// (replays) The controls' buttons under the timeline, a pad's.
-pub const REPLAY_PAD: &str = "A  Play / Pause     LB / RB  5 s     D-pad Up / Down  Speed     Y  Hide     B  Leave";
 
 /// (KO cam) The corner tag while the match's last KO plays again.
 pub const KO_CAM: &str = "KO CAM";

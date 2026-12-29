@@ -432,9 +432,7 @@ impl Attempts {
             return Some(Overlay::Empty);
         }
         Some(match self.notice {
-            Some((hits, damage, frames)) => {
-                Overlay::Saved { hits, damage, frames, key, pad_free, using_pad: pad.is_some(), compact }
-            }
+            Some((hits, damage, frames)) => Overlay::Saved { hits, damage, frames, key, pad_free, pad, compact },
             None if compact => Overlay::Recording,
             None => Overlay::Ready,
         })

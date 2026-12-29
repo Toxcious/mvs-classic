@@ -31,6 +31,7 @@ pub mod lab_review;
 pub mod ping;
 mod pop;
 pub mod replay_bar;
+mod replay_ui;
 mod skill_shot;
 mod victory;
 mod wheel;
@@ -1040,7 +1041,7 @@ impl Hud {
         std::mem::take(&mut self.sounds)
     }
 
-    /// (the port's own) The scoreboard clock's typeface and colours, which a replay's controls bar takes.
+    /// (the port's own) The scoreboard clock's typeface and colours for the Gauntlet.
     pub fn clock_style(&self) -> replay_bar::BarStyle {
         let (clock, _) = self.scoreboard.text_styles();
         replay_bar::BarStyle {

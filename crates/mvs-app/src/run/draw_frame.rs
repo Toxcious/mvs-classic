@@ -533,7 +533,7 @@ impl MatchLoop {
                 && let Ticks::File(p) = &self.ticks
             {
                 let bar = c.bar(p.ticks(), p.length(), p.drifted.is_some());
-                mvs_ui::hud::replay_bar::draw(size, TOP_LAYER + 2, &bar, &u.hud.clock_style(), fonts, &mut s.list);
+                mvs_ui::hud::replay_bar::draw(size, TOP_LAYER + 2, &bar, None, &s.menu, fonts, &mut s.list);
             }
             self.held_bar = from..s.list.elements.len();
         }
@@ -576,16 +576,19 @@ impl MatchLoop {
                 &self.world,
                 lab.review_key,
                 lab.review_pad,
-                sh.devices.label_device(0, self.me, false).filter(|d| d.last_interaction == 0).map(|_| {
-                    use mvs_ui::hud::lab_review::PadNames;
-                    if sh.devices.sony_pad(0) { PadNames::PlayStation } else { PadNames::Xbox }
-                }),
+                sh.devices
+                    .label_device(0, self.me, false)
+                    .filter(|d| d.last_interaction == 0 || (!reviewing && lab.review_key.is_none() && lab.review_pad))
+                    .map(|_| {
+                        use mvs_ui::hud::lab_review::PadNames;
+                        if sh.devices.sony_pad(0) { PadNames::PlayStation } else { PadNames::Xbox }
+                    }),
             )
         {
             if self.menu_list.elements.is_empty() {
-                mvs_ui::hud::lab_review::draw(overlay, size, fonts, &mut s.list);
+                mvs_ui::hud::lab_review::draw(overlay, size, &s.menu, fonts, &mut s.list);
             } else {
-                mvs_ui::hud::lab_review::draw(overlay, size, &mut s.menu_fonts, &mut self.menu_list);
+                mvs_ui::hud::lab_review::draw(overlay, size, &s.menu, &mut s.menu_fonts, &mut self.menu_list);
             }
         }
         let t3 = Instant::now();
