@@ -263,7 +263,7 @@ fn recover_pending(root: &Path, only: Option<&str>) -> Result<(), String> {
     visit_slots(root, |slot| finish(root, slot, only))
 }
 
-pub(super) fn visit_slots(root: &Path, visit: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
+pub(super) fn visit_slots(root: &Path, mut visit: impl FnMut(&Path) -> Result<(), String>) -> Result<(), String> {
     let work = root.join(WORK);
     if !exists(&work)? {
         return Ok(());

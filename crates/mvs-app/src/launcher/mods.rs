@@ -508,7 +508,7 @@ impl Mods {
             self.changed();
             return true;
         };
-        let mut changed = found.reconcile(&mut self.list, |_| false);
+        let mut changed = found.reconcile(&mut self.list, transaction::waiting(&root));
         if changed {
             self.save();
         }

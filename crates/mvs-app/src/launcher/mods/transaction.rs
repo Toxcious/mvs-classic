@@ -149,19 +149,43 @@ pub(super) fn publish(root: &Path, review: &Replacement) -> Result<(), String> {
     result
 }
 
+fn load(slot: &Path) -> Result<Option<Receipt>, String> {
+    let path = slot.join(RECEIPT);
+    let Some((size, ..)) = file_stamp(&path)? else { return Ok(None) };
+    if size > 4096 {
+        return Err(w::library::CHANGED.into());
+    }
+    let receipt = serde_json::from_reader(fs::File::open(path).map_err(io)?.take(4097)).map_err(|e| e.to_string())?;
+    Ok(Some(receipt))
+}
+
+/// Check receipts only if a saved pak disappears. A shared installer can be
+/// between renames, or recovery can be waiting for a conflicting signature.
+pub(super) fn waiting(root: &Path) -> impl Fn(&str) -> bool + '_ {
+    let pending = std::cell::OnceCell::new();
+    move |name| {
+        let Ok(path) = managed::destination(root, name) else { return false };
+        let names = pending.get_or_init(|| {
+            let mut names = Vec::new();
+            managed::visit_slots(root, |slot| {
+                if let Some(receipt) = load(slot)? {
+                    names.push(receipt.name);
+                }
+                Ok(())
+            })
+            .ok()?;
+            Some(names)
+        });
+        // Keep switches if the receipts were unreadable or publication
+        // finished after the inventory but before the receipt check.
+        names.as_ref().is_none_or(|v| v.iter().any(|n| n.eq_ignore_ascii_case(name)))
+            || path.symlink_metadata().is_ok_and(|m| m.is_file())
+    }
+}
+
 /// Both startup and a later install can finish another launcher's interrupted copy.
 pub(in crate::launcher) fn recover(root: &Path, slot: &Path, only: Option<&str>) -> Result<(), String> {
-    let load = || {
-        let path = slot.join(RECEIPT);
-        let Some((size, ..)) = file_stamp(&path)? else { return Ok(None) };
-        if size > 4096 {
-            return Err(w::library::CHANGED.into());
-        }
-        let receipt: Receipt =
-            serde_json::from_reader(fs::File::open(path).map_err(io)?.take(4097)).map_err(|e| e.to_string())?;
-        Ok(Some(receipt))
-    };
-    match load() {
+    match load(slot) {
         Ok(Some(receipt)) if only.is_none_or(|name| name.eq_ignore_ascii_case(&receipt.name)) => {
             receipt.finish(root, slot)
         }
@@ -187,6 +211,11 @@ mod tests {
         fs::write(from.with_extension("sig"), b"new sig").unwrap();
         fs::write(&pak, b"original").unwrap();
         fs::write(&sig, b"old sig").unwrap();
+        fs::write(root.join("Ambience.pak"), b"music").unwrap();
+        fs::write(root.join("Unused.pak"), b"unused").unwrap();
+        let mut mods = super::super::Mods::new(&data);
+        mods.move_to("Voice.pak", 0);
+        mods.toggle("Voice.pak");
         let slot = managed::slot(&root).unwrap();
         let review =
             Replacement { from: from.clone(), to: pak.clone(), old: pair(&pak).unwrap(), new: pair(&from).unwrap() };
@@ -199,11 +228,23 @@ mod tests {
         fs::rename(slot.join(PARTS[1]), &sig).unwrap();
         fs::rename(&sig, data.join("moved.sig")).unwrap();
         fs::write(&sig, b"manual!").unwrap();
+        fs::remove_file(root.join("Unused.pak")).unwrap();
         assert!(managed::recover_cosmetics(&data).is_err());
+        let check = |mods: &super::super::Mods| {
+            let saved = mods.list.mods.iter().map(|m| (m.file.as_str(), m.on)).collect::<Vec<_>>();
+            assert_eq!(saved, [("Voice.pak", false), ("Ambience.pak", true)]);
+        };
+        mods.rescan();
+        check(&mods);
+        check(&super::super::Mods::new(&data));
         assert_eq!(fs::read(&sig).unwrap(), b"manual!");
         assert!(!pak.exists());
         assert_eq!(fs::read(slot.join("Voice.pak")).unwrap(), b"original");
         assert_eq!(fs::read(slot.join("Voice.sig")).unwrap(), b"old sig");
+        fs::remove_file(&sig).unwrap();
+        check(&super::super::Mods::new(&data));
+        assert_eq!(fs::read(&pak).unwrap(), b"original");
+        assert_eq!(fs::read(&sig).unwrap(), b"old sig");
         fs::remove_dir_all(data).unwrap();
     }
 
