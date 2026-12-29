@@ -14,8 +14,8 @@ use crate::skins::{self, ARMOR_OVERLAY, ARMOR_OVERLAY_LOCAL, Skin};
 impl ViewPoser {
     /// Every mesh the views may draw with each material set it may take: per view (the fighters' and the minions'),
     /// and per skin a mode's pawn may be made in later, its skin's meshes (the main mesh, the parts, the props) in the
-    /// red, blue and local sets and in the armor overlays; per character whose draws the views hold, its actors' and props' meshes in each of their sets; the
-    /// static models; then every other mesh the views hold (the actors' components) with its own materials.
+    /// red, blue, local and menu sets and in the armor overlays; per character whose draws the views hold, its
+    /// actors' and props' meshes in each of their sets; the static models; then every other mesh the views hold (the actors' components) with its own materials.
     // Unverified: an actor's mesh drawn with another entry's material (Jake's bottom half takes the body's slot 0)
     // is warmed by the material's own entry; the pair's input layout is made at its first draw when its streams
     // differ from the entry's mesh's.

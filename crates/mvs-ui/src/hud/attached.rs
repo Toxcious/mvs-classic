@@ -1327,6 +1327,11 @@ impl AttachedBottom {
         self.t.widget_mut(r).vis = if v { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
     }
 
+    /// An exit can still be playing when a corrected frame restores the timer.
+    pub fn missing_cooldown(&self, n: usize) -> bool {
+        self.cooldowns.slots.get(n).is_some_and(|c| c.exiting || !self.t.widget(c.container).shown())
+    }
+
     /// (the port's own) No cooldowns on this pawn: its cooldownContainer Hidden, as a pawn that is not local has it.
     pub fn hide_cooldowns(&mut self) {
         let cds = self.t.find("UI_IGv3_Cooldowns");

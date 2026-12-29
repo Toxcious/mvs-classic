@@ -292,6 +292,65 @@ impl BoxSampler {
         Ok(s)
     }
 
+    /// Mesh.SetWorldScale3D on a newly spawned fighter (Watermelon Steven @4987), before actor growth.
+    /// Undo the scale baked by write_shapes about the mesh origin. Shapes on the root capsule are
+    /// already in capsule space. Absolute sizes and the offsets of world-scaled sockets stay fixed.
+    pub(crate) fn rescale_mesh(&self, s: &mut [f32], index: &BoxIndex, mesh: Real) {
+        let k = mesh / crate::math::narrow(index.mesh_scale);
+        let z = crate::math::narrow(index.mesh_z);
+        let up = |v: Real| (v - z) * k + z;
+        s[0] *= k;
+        s[1] *= k;
+        if let Some(c) = self.com {
+            s[at(c)] *= k;
+            s[at(c) + 1] = up(s[at(c) + 1]);
+        }
+        for (sh, &o) in index.shapes.iter().zip(&self.offsets) {
+            if sh.on_capsule == Some(true) {
+                continue;
+            }
+            let o = at(o);
+            let fixed = sh.abs_scale == Some(true);
+            if sh.capsule && fixed {
+                // Both endpoints move with the centre, preserving the length of the segment.
+                for i in o..o + 3 {
+                    let mid = (s[i] + s[i + 3]) * 0.5;
+                    let delta = if i == o + 1 { up(mid) } else { mid * k } - mid;
+                    s[i] += delta;
+                    s[i + 3] += delta;
+                }
+                continue;
+            }
+            s[o] *= k;
+            s[o + 1] = up(s[o + 1]);
+            if sh.kind == BoxKind::Socket {
+                continue;
+            }
+            s[o + 2] *= k;
+            if fixed {
+                continue;
+            }
+            if sh.capsule {
+                s[o + 4] = up(s[o + 4]);
+                s[o + 3] *= k;
+                s[o + 5] *= k;
+                s[o + 6] *= k;
+            } else if sh.is_box == Some(true) {
+                for v in &mut s[o + 3..o + 12] {
+                    *v *= k;
+                }
+            } else {
+                s[o + 3] *= k;
+            }
+        }
+        for p in self.unscaled.as_chunks::<2>().0 {
+            let (o, b) = (at(p[0]), at(p[1]));
+            for i in 0..2 {
+                s[o + i] = s[b + i] + (s[o + i] - s[b + i]) / k;
+            }
+        }
+    }
+
     /// `scale`: a sampled pose at the actor scale k (Comp_SizeManager's SizeScale); a socket on a virtual bone
     /// whose world scale the AnimBP replaces by 1 keeps its offset from the bone.
     pub fn scale(&self, s: &mut [f32], k: Real) {

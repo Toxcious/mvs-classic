@@ -438,6 +438,12 @@ pub fn set_ability_cooldown_on_authority(
 /// taken off.
 pub fn ability_ui(w: &mut World, f: FighterId, slot: i32, pulse: bool, pulse_ammo: bool) {
     let s = slot_of(w, f, slot).expect("an ability container");
+    let op = ability_ui_update(s, pulse, pulse_ammo);
+    emit(w, f, |fighter| Event::UiAbility { fighter, n: slot, op });
+}
+
+/// GetCooldownData for a live update or a HUD that missed the start of the timer.
+pub fn ability_ui_update(s: &AbilityState, pulse: bool, pulse_ammo: bool) -> UiAbilityOp {
     let left = |on: bool, frames: Real, max: Real| {
         if frames > 0.0 {
             js::min(frames * DT, max)
@@ -447,7 +453,7 @@ pub fn ability_ui(w: &mut World, f: FighterId, slot: i32, pulse: bool, pulse_amm
             0.0
         }
     };
-    let op = UiAbilityOp::Update {
+    UiAbilityOp::Update {
         ammo: s.ammo,
         cd: left(s.cooldown, s.cd_frames, s.active_cd),
         cd_max: s.active_cd,
@@ -455,8 +461,7 @@ pub fn ability_ui(w: &mut World, f: FighterId, slot: i32, pulse: bool, pulse_amm
         ammo_max: s.ammo_max,
         pulse,
         pulse_ammo,
-    };
-    emit(w, f, |fighter| Event::UiAbility { fighter, n: slot, op });
+    }
 }
 
 /// `actorSpawnAbility`: SpawnedActorParent's spawn (ubergraph 13212):

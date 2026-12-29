@@ -931,7 +931,10 @@ impl ViewPoser {
         for (h, k) in chars::held_items().zip(&item_keys) {
             (h.prop)(&mut rec, w, k.as_ref().map(|k| &*self.draws[k]), &self.meshes);
         }
-        rec.set_scalar_all("Team", colour.team);
+        // Keep the preview materials' Team defaults too (Iron Giant's eyes use this scalar).
+        if colour.skin_variant() != skins::Variant::Menu {
+            rec.set_scalar_all("Team", colour.team);
+        }
         let rage_comp = render_of(&key).rage_comp;
         #[cfg(feature = "custom-fighters")]
         let rage_comp = rage_comp || rec.presentation.as_ref().is_some_and(|p| p.rage_comp());
@@ -2608,7 +2611,7 @@ pub(crate) fn build_rec(m: RecMake<'_>, clips: &mut Clips, blend: &BlendSpaces, 
     if mvs_data::is_package_key(&key) && body_info.bones().is_empty() {
         return Err(Error::Format { what: format!("{key} body"), why: "expected a skeletal mesh".into() });
     }
-    let variant = colour.variant;
+    let variant = colour.skin_variant();
     let mats = |l: Vec<Option<String>>| l.iter().map(|m| m.as_deref().map(|p| draws.material(p))).collect::<Vec<_>>();
     let own_slots = |info: &MeshInfo, mut l: Vec<Option<String>>| {
         draws.pad_own(&mut l, info);

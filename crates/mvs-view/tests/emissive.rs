@@ -8,10 +8,11 @@ use mvs_data::GameData;
 use mvs_sim::World;
 use mvs_sim::input::InputState;
 use mvs_sim::setup::{MatchPlayer, MatchSetup};
+use mvs_view::skins::ViewPrefs;
 use mvs_view::{FighterPose, ViewPoser};
 
 /// The Emissive_Mult written on each material of the first drawn mesh (the body) of each fighter; None: not written.
-fn body_glow(keys: [&str; 2]) -> Option<Vec<Vec<Option<f32>>>> {
+fn body_glow(keys: [&str; 2], team_skins: bool) -> Option<Vec<Vec<Option<f32>>>> {
     let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
         eprintln!("no dev store: skipped");
         return None;
@@ -19,7 +20,8 @@ fn body_glow(keys: [&str; 2]) -> Option<Vec<Vec<Option<f32>>>> {
     let data = Arc::new(GameData::load(&store, &keys, "trainingroomsmall").expect("the gamedata kind loads"));
     let players = keys.map(|k| MatchPlayer { character: Some(k.into()), ..MatchPlayer::default() }).to_vec();
     let mut w = World::new(data, 7, &MatchSetup { players, ..MatchSetup::default() }).expect("binds");
-    let mut poser = ViewPoser::new(&store, &w).expect("the views");
+    let prefs = ViewPrefs { team_skins, ..ViewPrefs::default() };
+    let mut poser = ViewPoser::new_local(&store, &w, 0, false, &prefs).expect("the views");
     let (mut fighters, mut actors) = (Vec::<FighterPose>::new(), Vec::new());
     for _ in 0..30 {
         w.step(&[InputState::default(), InputState::default()]);
@@ -29,6 +31,11 @@ fn body_glow(keys: [&str; 2]) -> Option<Vec<Vec<Option<f32>>>> {
     }
     let glow = |id: u32| {
         let f = fighters.iter().find(|f| f.fighter == id).expect("the fighter is drawn");
+        // Team overrides the Iron Giant's eye colour even when both sets use C017_Base_MIC.
+        for mat in &f.meshes[0].materials {
+            let tinted = mat.scalars.iter().any(|(name, _)| &**name == "Team");
+            assert_eq!(tinted, team_skins, "Team override on {}", mat.path);
+        }
         let value = |s: &[(Arc<str>, f32)]| s.iter().find(|(n, _)| &**n == "Emissive_Mult").map(|x| x.1);
         f.meshes[0].materials.iter().map(|m| value(&m.scalars)).collect()
     };
@@ -37,9 +44,11 @@ fn body_glow(keys: [&str; 2]) -> Option<Vec<Vec<Option<f32>>>> {
 
 #[test]
 fn only_the_rage_component_puts_the_glow_out() {
-    let Some(glow) = body_glow(["irongiant", "shaggy"]) else { return };
-    assert!(!glow[0].is_empty() && glow[0].iter().all(Option::is_none), "the Iron Giant's body: {:?}", glow[0]);
-    assert!(!glow[1].is_empty() && glow[1].iter().all(|v| *v == Some(0.0)), "Shaggy's body: {:?}", glow[1]);
+    for team_skins in [true, false] {
+        let Some(glow) = body_glow(["irongiant", "shaggy"], team_skins) else { return };
+        assert!(!glow[0].is_empty() && glow[0].iter().all(Option::is_none), "the Iron Giant's body: {:?}", glow[0]);
+        assert!(!glow[1].is_empty() && glow[1].iter().all(|v| *v == Some(0.0)), "Shaggy's body: {:?}", glow[1]);
+    }
 }
 
 #[test]

@@ -49,7 +49,7 @@ use mvs_sim::combat::pop_text::GraphPopText;
 use mvs_sim::consts::MAX_EVADE_COUNT;
 use mvs_sim::events::{EndPhase, Fid, PopKind, PopParams as SimPop, UiStateOp};
 use mvs_sim::fighter::FighterId;
-use mvs_sim::fighter::control::ability_row;
+use mvs_sim::fighter::control::{ability_row, ability_ui_update};
 use mvs_sim::names::Name;
 use mvs_sim::{Event, World};
 use mvs_view::Camera;
@@ -1416,7 +1416,21 @@ impl Hud {
                 );
             }
             self.facing_left[k] = f.body.facing_dir < 0.0;
-            for (slot_n, op) in self.ability_ops.get_mut(&id).map(std::mem::take).unwrap_or_default() {
+            let mut ops = self.ability_ops.get_mut(&id).map(std::mem::take).unwrap_or_default();
+            // A replay seek or rollback can leave a running timer without its enter pulse.
+            // Keep the normal broker path for both locations, including a package's hidden slots.
+            for (i, a) in f.abilities.abilities.iter().enumerate() {
+                let timed = a.cooldown && a.cd_frames > 0.0 && a.active_cd > 0.0;
+                let refilling = a.ammo_cooldown && a.ammo_frames > 0.0 && a.ammo_max > 0.0;
+                if (timed || refilling)
+                    && h.missing_cooldown(i)
+                    && let Ok(n) = i32::try_from(i)
+                    && !ops.iter().any(|(slot, _)| *slot == n)
+                {
+                    ops.push((n, HudAbilityOp::Op(ability_ui_update(a, true, false))));
+                }
+            }
+            for (slot_n, op) in ops {
                 #[cfg(feature = "custom-fighters")]
                 if self.res.packages.get(w.names.str(f.ch)).is_some_and(|hud| hud.internal(slot_n)) {
                     continue;

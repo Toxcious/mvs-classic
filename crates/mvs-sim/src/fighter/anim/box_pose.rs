@@ -108,7 +108,11 @@ pub(crate) fn scaled_boxes(w: &World, f: FighterId, anim: Name, time: Real, out:
 
 /// `scaleBoxes`: a sampled pose at the actor's scale, sizeScale, or actorScale where a graph set a non-uniform one.
 pub fn scale_boxes(w: &World, f: FighterId, s: &mut [f32]) {
-    let b = &w.fighter(f).body;
+    let fi = w.fighter(f);
+    if let Some(mesh) = fi.base_mesh_scale {
+        sampler(w, f).rescale_mesh(s, &w.char_data(f).boxes, mesh);
+    }
+    let b = &fi.body;
     if let Some([xy, z]) = b.actor_scale {
         sampler(w, f).scale3(s, xy, z);
     } else if b.size_scale != 1.0 {

@@ -174,6 +174,43 @@ fn tazs_cloud_shows_its_mate_the_neutral_attack() {
     }
 }
 
+/// Black Adam's up attack and neutral special start separate lightning clocks. A corrected frame
+/// or replay seek can reach the HUD after the frame that started both.
+#[test]
+fn black_adam_lightning_cooldowns_survive_a_missing_start_event() {
+    use mvs_sim::fighter::control::use_ability;
+    use mvs_sim::setup::{MatchPlayer, MatchSetup};
+
+    let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else { return };
+    let (Ok(text), Ok(bundle)) = (GameText::load(&store), Bundle::load(&store, "hud")) else { return };
+    let player = |c: &str| MatchPlayer { character: Some(c.to_owned()), ..MatchPlayer::default() };
+    let ms = MatchSetup { players: vec![player("blackadam"), player("shaggy")], ..MatchSetup::default() };
+    let Some(mut h) = mvs_sim_trace::harness::fresh(&ms, 1) else { return };
+    let mut s = setup(1, &[0, 1], &[false, false]);
+    s.players[0].character = Some("blackadam".to_owned());
+    s.online = true;
+    let f = h.w.players[0];
+    h.w.events.clear();
+    use_ability(&mut h.w, f, 0);
+    use_ability(&mut h.w, f, 5);
+    for events in [h.w.events.as_slice(), &[]] {
+        let mut hud = Hud::new(&bundle, &text, &h.w, &s).expect("the HUD");
+        hud.observe(&h.w, events, 1.0, 1.0);
+        hud.huds[0].tick(&hud.res, 1.5, 1.5, false);
+        let t = &hud.huds[0].t;
+        let cds = t.find("UI_IGv3_Cooldowns");
+        assert!(t.widget(t.find_in(cds, "visibilityPreference")).shown());
+        assert!(t.widget(t.find_in(cds, "cooldownContainer")).shown());
+        for i in [0, 5] {
+            let slot = t.find_in(cds, &format!("UI_IGv3_Cooldown{i}"));
+            let v = t.widget(t.find_in(slot, "visibilityContainer"));
+            assert!(v.shown() && v.opacity > 0.0, "slot {i} with {} events", events.len());
+            let icon = t.widget(t.find_in(slot, "icon"));
+            assert!(icon.tex.as_deref().is_some_and(|path| path.contains("UI_AbilityIcons_C021_")));
+        }
+    }
+}
+
 /// The car's BPI_NonItemSetPickupIcon and BPI_NonItemHidePickupUI use the same event sequence as an item.
 /// Each list can start at zero. Only the local player's approach should show a prompt.
 #[test]

@@ -1212,6 +1212,15 @@ fn air_rules(w: &mut World, f: FighterId) {
     }
 }
 
+/// Base_AnimBP SetHorizontalAndVerticalSpeed @1993 and @2342 use the smallest world scale of the
+/// main mesh. Watermelon Steven overrides the mesh scale, then grows with Green Thumb.
+/// Deviation: without a mesh override the port still uses the character's unmodified scale.
+fn run_mesh_scale(w: &World, f: FighterId, baked: f64) -> Real {
+    let fi = w.fighter(f);
+    let Some(mesh) = fi.base_mesh_scale else { return crate::math::narrow(baked) };
+    mesh * fi.body.actor_scale.map_or(fi.body.size_scale, |[xy, z]| math::min(xy, z))
+}
+
 /// `runPlayRate`: RunPlayRate = max(HorizontalSpeed / RunBaseSpeed / min(mesh scale), 0.6),
 /// RunBaseSpeed the instance's own class default (the set's).
 pub fn run_play_rate(w: &World, f: FighterId) -> Real {
@@ -1220,7 +1229,7 @@ pub fn run_play_rate(w: &World, f: FighterId) -> Real {
     math::max(
         w.fighter(f).body.vx.abs()
             / crate::math::narrow(p.an.run_base_speed)
-            / crate::math::narrow(p.cd.boxes.mesh_scale),
+            / run_mesh_scale(w, f, p.cd.boxes.mesh_scale),
         0.6,
     )
 }
@@ -1233,7 +1242,7 @@ pub fn crouch_run_play_rate(w: &World, f: FighterId) -> Real {
     let p = parts_of(&d, w, f);
     let cr = p.ex.crouch_run.as_ref().expect("a set with UseCrouchRun");
     math::max(
-        w.fighter(f).body.vx.abs() / crate::math::narrow(cr.base_speed) / crate::math::narrow(p.cd.boxes.mesh_scale),
+        w.fighter(f).body.vx.abs() / crate::math::narrow(cr.base_speed) / run_mesh_scale(w, f, p.cd.boxes.mesh_scale),
         0.4,
     )
 }

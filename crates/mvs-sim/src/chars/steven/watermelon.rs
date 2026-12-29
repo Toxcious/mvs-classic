@@ -694,8 +694,7 @@ fn on_loaded(w: &mut World, f: FighterId, at: PendingSpawn) {
 /// @4987, Comp_Actor_Damage.Weight = 0.01 @5054, SetRTPCValue(mix_duck_off_vo_steven, 1) on its Ak @5287 (Steven's VO
 /// ActorMixer takes it to about -96 dB: the Watermelon says nothing), the OnBFDefeated binding @5448
 /// (`minion_defeated`).
-/// Deviation: the Mesh's world scale 0.85 is taken as the fighter's `scaled.mesh_scale` (what CharDef.meshScale
-/// holds); the run rate and the hit shapes read the character data's, so they keep Steven's.
+/// The box pose takes the mesh override before Green Thumb's actor scale.
 /// Not ported: SpotDodgeAnim = null @5340, AIControllerClass @4690 (read by nothing after the spawn).
 fn set_up(w: &mut World, f: FighterId, m: FighterId) {
     steven_w(w, f).pawn.watermelon_steven = Some(m);

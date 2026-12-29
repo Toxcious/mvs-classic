@@ -40,6 +40,8 @@ pub struct FighterColour {
     /// GetColorIndex Index: 1 blue, 0 red.
     pub color_index: u8,
     pub variant: Variant,
+    /// Use the skin's original colours instead of LocalPlayer's highlights.
+    pub(crate) original_skin: bool,
     /// SelectFloat(0.6, ColorIndex, IsLocalOnlinePlayer): the body materials' Team scalar.
     pub team: f64,
     /// BaseFighter YouOutline 4, Ally Outline 2, EnemyOutline 3, Team3Outline 5, Team4Outline 6.
@@ -58,6 +60,15 @@ pub struct FighterColour {
     pub local_human: bool,
     /// The outline preference's test of `stencil` (MatchHost.outlineShown: `outline_shown`).
     pub outline: bool,
+}
+
+impl FighterColour {
+    // Deviation: with team skins off SelectMaterialColor uses LocalPlayer, which still colours some skins
+    // (ShaggyBase_Blue_MIC on Shaggy's body and shirt). Use the preview's original materials for the skin
+    // and its parts. Actors and effects keep their own sets, which need not have a menu entry.
+    pub(crate) fn skin_variant(self) -> Variant {
+        if self.original_skin && self.variant == Variant::Local { Variant::Menu } else { self.variant }
+    }
 }
 
 /// The UI preferences the match's views read (Struct_Preferences_UI's world-useTeamColoredSkins, the outline toggles
@@ -349,6 +360,7 @@ pub fn fighter_colours(setup: &MatchSetup, me: usize, playing_online: bool, team
             FighterColour {
                 color_index,
                 variant,
+                original_skin: !team_skins,
                 team: if local_online { 0.6 } else { f64::from(color_index) },
                 stencil,
                 // Unverified: a bot on the hosting machine is taken as not locally controlled (IsLocalOrMeOnline).
@@ -790,12 +802,12 @@ impl FighterDraws {
     }
 
     /// Every mesh key of skin `skin` (the main mesh '', its parts' and props' keys) with its slot materials in each
-    /// variant a match draws (red, blue, local): the warm-up's sets.
+    /// variant a match draws (red, blue, local, menu): the warm-up's sets.
     pub fn skin_sets(&self, skin: &str) -> Vec<(String, Vec<Vec<Option<String>>>)> {
         let Some(s) = self.skin_slots.get(skin).and_then(|s| s.as_object()) else { return Vec::new() };
         s.iter()
             .map(|(key, m)| {
-                let sets = [Variant::Red, Variant::Blue, Variant::Local]
+                let sets = [Variant::Red, Variant::Blue, Variant::Local, Variant::Menu]
                     .iter()
                     .filter_map(|v| m.get(v.key()).map(|l| self.drawn(l)))
                     .collect();
@@ -886,6 +898,22 @@ mod tests {
         let lp = MatchSetup { local_play: true, ..ffa };
         let c = fighter_colours(&lp, 0, false, true);
         assert_eq!(c.iter().map(|c| c.stencil).collect::<Vec<_>>(), [2, 3, 5, 6, 3, 5, 6, 3]);
+    }
+
+    #[test]
+    fn team_skins_off_uses_preview_materials_without_recolouring_actors_or_outlines() {
+        let players = vec![MatchPlayer::default(), MatchPlayer { bot: true, ..MatchPlayer::default() }];
+        let setup = MatchSetup { players, ..MatchSetup::default() };
+        let on = fighter_colours(&setup, 0, true, true);
+        let off = fighter_colours(&setup, 0, true, false);
+        assert_eq!(on[0].skin_variant(), Variant::Local);
+        assert_ne!(on[1].skin_variant(), Variant::Menu);
+        for (normal, original) in on.iter().zip(off) {
+            assert_eq!(original.skin_variant(), Variant::Menu);
+            assert_eq!(original.variant, Variant::Local);
+            assert_eq!(original.stencil, normal.stencil);
+            assert_eq!(original.team, normal.team);
+        }
     }
 
     #[test]

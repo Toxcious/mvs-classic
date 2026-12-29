@@ -73,6 +73,7 @@ const NO_FIGHTER: FighterId = Id::new(u32::MAX, 0);
 const MENU_COLOUR: FighterColour = FighterColour {
     color_index: 0,
     variant: Variant::Menu,
+    original_skin: true,
     team: 0.0,
     stencil: 0,
     armor_local: false,
