@@ -1,8 +1,7 @@
 //! HarleyBomb and HarleyJackInTheBox met by an enemy projectile's hit body: the clank of pfgDoDamage @20004 and its hit
 //! back (Handle Projectile Clank @582: each class's own packet), the bomb's queued Detonate Server (HarleyBomb
-//! @6382-6408, @8956-9052), the two as the dealer, and the bomb blocked by a shield (Blocked @5114, its blast sparing
-//! the blocker). No match runs these. On fresh Worlds; without a store they
-//! check nothing.
+//! @6382-6408, @8956-9052), the two as the dealer, the bomb blocked by a shield (Blocked @5114, its blast sparing
+//! the blocker), and a thrown bomb's PlayerAttachCollision. On fresh Worlds; without a store they check nothing.
 //! Unverified: no oracle probe exists; the asserts are the build's graphs and data.
 
 use std::sync::Arc;
@@ -12,13 +11,17 @@ use mvs_sim::actors::world_actor::WorldActorState;
 use mvs_sim::actors::{ActorId, ActorRef, ProjectileId};
 use mvs_sim::chars::harley::actors::JackBox;
 use mvs_sim::chars::harley::bomb::Bomb;
+use mvs_sim::chars::steven::{steven_of, watermelon};
 use mvs_sim::combat::hits::{DamageCall, do_damage};
-use mvs_sim::events::NotifyRef;
+use mvs_sim::events::{Event, NotifyRef};
 use mvs_sim::fighter::match_side::{Foreign, SpawnRequest};
 use mvs_sim::fighter::moves::V2;
 use mvs_sim::input::NO_INPUT;
 use mvs_sim::names::Name;
-use mvs_sim::setup::{MatchPlayer, MatchSetup};
+use mvs_sim::setup::{INPUT_OPEN_TICKS, MatchPlayer, MatchSetup, Rules};
+use mvs_sim::snapshot::SnapshotRing;
+use mvs_sim::state::hash_of;
+use mvs_sim::world::capsules_in_sphere;
 use mvs_sim::world::spawning::{comp_spawn_projectile, spawn_world_actor};
 use mvs_sim_trace::harness::{self, Harness};
 
@@ -248,4 +251,142 @@ fn a_blocked_bomb_spares_the_blocker() {
     assert_eq!(bomb(&h, id).blocking, Some(ActorRef::Fighter(blocker)));
     assert_eq!(h.w.fighter(blocker).stats.damage, 0.0, "the blocker is not in the blast");
     assert!(h.w.fighter(other).stats.damage > 0.0, "the other enemy is");
+}
+
+/// Sky Arena from the first playable tick. Watermelon uses the match's own behaviour tree.
+fn bomb_duel(opponent: &str, harley_slot: usize) -> Option<Harness> {
+    let player = |c: &str, team| MatchPlayer { character: Some(c.to_owned()), team: Some(team), ..Default::default() };
+    let [a, b] = if harley_slot == 0 { ["harley", opponent] } else { [opponent, "harley"] };
+    let setup = MatchSetup {
+        players: vec![player(a, 0), player(b, 1)],
+        rules: Some(Rules { knockouts_to_win: 3.0, duration: 420.0, stocks: false }),
+        flow: true,
+        local_play: true,
+        allow_hazards: true,
+        ..Default::default()
+    };
+    let mut h = harness::fresh_on(&setup, 28505, "m011")?;
+    h.w.bot_trees = Some(Arc::new(h.w.data.bot_trees.clone()));
+    for _ in 1..INPUT_OPEN_TICKS {
+        h.step(&[NO_INPUT; 2]);
+    }
+    Some(h)
+}
+
+fn thrown_bomb(h: &Harness) -> ActorId {
+    h.w.actors
+        .actors
+        .iter()
+        .find(|(_, a)| !a.dead && matches!(a.state, WorldActorState::HarleyBomb(_)))
+        .map(|(id, _)| id)
+        .expect("Harley threw the bomb")
+}
+
+/// Rewind across the attempted attachment and replay through detonation.
+fn replay(h: &mut Harness, run: impl Fn(&mut Harness)) {
+    let mut ring = SnapshotRing::new(1, &h.w);
+    ring.save(0, &h.w);
+    // These are confirmed steps. The Watermelon's controller advances outside the snapshot.
+    let controllers = h.w.pawn_ctl.clone();
+    let result = |h: &mut Harness| {
+        h.w.events.clear();
+        run(h);
+        let blast = h.w.events.iter().find_map(|e| match e {
+            Event::ProjectileDeath { cls, fighter, x, y, .. } if h.w.names.str(*cls) == BOMB => {
+                Some((*fighter, *x, *y))
+            }
+            _ => None,
+        });
+        (hash_of(&h.w), blast.expect("bomb explosion"))
+    };
+    let first = result(h);
+    assert!(ring.load(0, &mut h.w));
+    h.w.pawn_ctl = controllers;
+    assert_eq!(result(h), first);
+}
+
+#[test]
+fn a_bomb_above_finn_ignores_his_movement_capsule() {
+    for (opponent, jump, attaches) in
+        [("finn", 15, false), ("finn", 19, false), ("finn", -1, true), ("steven", 35, true)]
+    {
+        let Some(mut h) = bomb_duel(opponent, 0) else { return };
+        let target = h.fighter(1);
+        for t in 0..50 {
+            let mut input = [NO_INPUT; 2];
+            input[0].special = matches!(t, 0 | 41);
+            input[1].jump = t == jump;
+            if t <= 43 {
+                input[1].x = -1.0;
+            }
+            h.step(&input);
+        }
+        let id = thrown_bomb(&h);
+        replay(&mut h, |h| {
+            for t in 50..=115 {
+                let mut input = [NO_INPUT; 2];
+                input[0].special = t == 107;
+                h.step(&input);
+                if t == 60 && jump == 15 {
+                    let b = bomb(h, id);
+                    assert!(!capsules_in_sphere(&h.w, &[target], b.x, b.y, b.attach_r).is_empty());
+                }
+                if t == 114 {
+                    assert_eq!(bomb(h, id).carrier, attaches.then_some(target), "{opponent}, jump {jump}");
+                }
+            }
+            assert!(gone(h, id));
+            assert_eq!(h.w.fighter(target).stats.damage > 0.0, attaches, "{opponent}, jump {jump}");
+        });
+    }
+}
+
+#[test]
+fn a_thrown_bomb_sticks_to_watermelon_and_follows_it_until_detonation() {
+    for owner in [0, 1] {
+        let Some(mut h) = bomb_duel("steven", owner) else { return };
+        let steven = h.fighter(1 - owner);
+        for t in 0..230 {
+            let mut input = [NO_INPUT; 2];
+            if t == 0 {
+                input[1 - owner].special = true;
+                input[1 - owner].y = -1.0;
+            }
+            input[owner].special = matches!(t, 149 | 190);
+            h.step(&input);
+        }
+        let id = thrown_bomb(&h);
+        let melon = steven_of(&h.w, steven).unwrap().pawn.watermelon_steven.expect("the summon");
+        let before = h.w.clone();
+        for remote in [251, 230] {
+            h.w = before.clone();
+            replay(&mut h, |h| {
+                for t in 230..=remote + 8 {
+                    let mut input = [NO_INPUT; 2];
+                    input[owner].special = t == remote;
+                    h.step(&input);
+                    if (236..remote + 8).contains(&t) {
+                        assert_eq!(bomb(h, id).carrier, Some(melon));
+                    }
+                }
+                assert!(gone(h, id));
+                assert!(h.w.fighter(melon).stats.damage > 0.0);
+                assert_eq!(h.w.fighter(steven).stats.damage, 0.0);
+                assert_eq!(h.w.fighter(h.fighter(owner)).stats.damage, 0.0);
+            });
+        }
+
+        h.w = before;
+        replay(&mut h, |h| {
+            for _ in 230..=236 {
+                h.step(&[NO_INPUT; 2]);
+            }
+            assert_eq!(bomb(h, id).carrier, Some(melon));
+            watermelon::reset(&mut h.w, steven);
+            h.step(&[NO_INPUT; 2]);
+            assert!(!h.w.all_ids().contains(&melon));
+            h.step(&[NO_INPUT; 2]);
+            assert!(gone(h, id), "the carrier disappeared before the fuse");
+        });
+    }
 }

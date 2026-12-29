@@ -74,7 +74,8 @@ use crate::combat::buffs::{
     BuffExt, BuffRef, buff, buff_actor_light_hit, buff_mut, buff_signal, hit_by_ally_bound, inst_def_of, inst_view,
 };
 use crate::combat::hit::knockback::timer_ticks;
-use crate::combat::hits::{apply_projectile_hit, dealer};
+use crate::combat::hits::{apply_dealer_hit, apply_projectile_hit, dealer};
+use crate::combat::perks::PerkDealer;
 use crate::combat::{BuffClass, HitPacket};
 use crate::events::{ElectricKind, Event, SoundKey};
 use crate::fighter::FighterId;
@@ -87,7 +88,7 @@ use crate::registry::entries::{BuffEntry, BuffHooks};
 use crate::registry::props::{num, obj};
 use crate::registry::signals::{BuffSignal, BuffSignalArg};
 use crate::registry::{Registry, RegistryError};
-use crate::world::{World, capsules_in_sphere};
+use crate::world::{World, capsules_in_sphere, capsules_in_sphere_at};
 
 pub const ELECTRIC: Name = name!("Buff_Damage_Electric_C");
 pub const LOW_ELECTRIC: Name = name!("Buff_Low_Damage_Electric_C");
@@ -135,6 +136,77 @@ fn refused(w: &mut World, o: FighterId, h: &HitPacket, by: Option<FighterId>) {
     }
 }
 
+fn can_damage(w: &mut World, o: FighterId, h: &HitPacket, by: Option<FighterId>) -> bool {
+    if invulnerable(w, o) {
+        return false;
+    }
+    if w.fighter(o).invuln.damage_disabled {
+        refused(w, o, h, by);
+        return false;
+    }
+    true
+}
+
+/// BuffParentActor @3684 -> @3939 requests destruction when the owner has no state manager.
+/// Destruction waits for BeginPlay to return, so Electric still runs Trigger @303 once.
+/// The timer @340 dies with the buff. No fighter acquires stacks or a looping effect.
+pub(crate) fn stage_pulse(w: &mut World, by: FighterId, cls: Name, root: [Real; 3]) {
+    let Some(def) = crate::fighter::common::buff_def(w, ActorRef::Fighter(by), cls) else { return };
+    let (Some(damage), Some(range)) = (obj(def, "Damage"), num(def, "ChainLightningRange")) else { return };
+    let hit = HitPacket::from_props(&w.names, damage, None);
+    let team = w.fighter(by).team.team;
+    let mut targets = capsules_in_sphere_at(w, w.pawns.as_deref().unwrap_or(&w.players), root, range);
+    targets.retain(|&o| w.fighter(o).team.team != team);
+    // The stage owns this buff actor. Its handler credits the instigator and has neither charge
+    // nor attack decay. The electric defaults have no dealer flags (as for a fighter's buff).
+    let mut d = PerkDealer {
+        cls,
+        owner: by,
+        p: Default::default(),
+        attack_id: hit.attack_id.unwrap_or(0),
+        hit,
+        x: root[0],
+        y: root[1],
+        facing: 1.0,
+        charge: None,
+        buff_actor: true,
+        dodge: Default::default(),
+    };
+    for &o in &targets {
+        if can_damage(w, o, &d.hit, Some(by)) {
+            d.x = w.fighter(o).body.x;
+            d.y = actor_y(w, o);
+            apply_dealer_hit(w, &d, o, &d.hit, V2 { x: d.x, y: d.y }, V2::default());
+        }
+    }
+    for o in targets {
+        beam(w, by, o, [root[0], root[1]], true);
+    }
+}
+
+/// TriggerVFX @3403–4060. A stage owner has no fighter mesh or sound emitter.
+fn beam(w: &mut World, source: FighterId, target: FighterId, [x, y]: [Real; 2], stage: bool) {
+    let fighter = w.fighter(source).id;
+    // Deviation: a stage beam uses the instigator's team colour and projects the endpoint onto the play plane.
+    w.events.push(Event::ElectricFx {
+        fighter,
+        kind: ElectricKind::Beam,
+        on: None,
+        target: Some(w.fighter(target).id),
+        x: Some(x),
+        y: Some(y),
+    });
+    w.events.push(Event::Sound {
+        fighter,
+        ev: name!("sfx_shared_combat_electric_chain_buff_tendril_cast"),
+        x: stage.then_some(x),
+        y: stage.then_some(y),
+        hit: None,
+        pooled: stage,
+        key: None,
+    });
+}
+
 /// Trigger @398 and TriggerVFX @2500.
 fn trigger(w: &mut World, f: FighterId, b: BuffRef, team: i32, by: Option<FighterId>) {
     let (h, range) = {
@@ -159,11 +231,7 @@ fn trigger(w: &mut World, f: FighterId, b: BuffRef, team: i32, by: Option<Fighte
         if !chained.contains(&o) {
             chained.push(o);
         }
-        if invulnerable(w, o) {
-            continue;
-        }
-        if w.fighter(o).invuln.damage_disabled {
-            refused(w, o, &h, by);
+        if !can_damage(w, o, &h, by) {
             continue;
         }
         let (ox, oy) = (w.fighter(o).body.x, actor_y(w, o));
@@ -201,24 +269,7 @@ fn trigger(w: &mut World, f: FighterId, b: BuffRef, team: i32, by: Option<Fighte
                 y: None,
             });
         } else {
-            let target = Some(w.fighter(o).id);
-            w.events.push(Event::ElectricFx {
-                fighter: fid,
-                kind: ElectricKind::Beam,
-                on: None,
-                target,
-                x: Some(fx),
-                y: Some(fy),
-            });
-            w.events.push(Event::Sound {
-                fighter: fid,
-                ev: name!("sfx_shared_combat_electric_chain_buff_tendril_cast"),
-                x: None,
-                y: None,
-                hit: None,
-                pooled: false,
-                key: None,
-            });
+            beam(w, f, o, [fx, fy], false);
         }
     }
 }

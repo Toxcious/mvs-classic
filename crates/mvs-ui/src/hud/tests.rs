@@ -213,11 +213,13 @@ fn tazs_cloud_shows_its_mate_the_neutral_attack() {
 }
 
 /// Black Adam's up attack and neutral special start separate lightning clocks. A corrected frame
-/// or replay seek can reach the HUD after the frame that started both.
+/// or replay seek can miss either start. A correction can remove the special, shorten the up
+/// attack's timer and restore a charge while its separate reload is still running.
 #[test]
 fn black_adam_lightning_cooldowns_survive_a_missing_start_event() {
-    use mvs_sim::fighter::control::use_ability;
+    use mvs_sim::fighter::control::{reset_ability, set_ability_cooldown, use_ability};
     use mvs_sim::setup::{MatchPlayer, MatchSetup};
+    use mvs_sim::world::pawns::flush_events;
 
     let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else { return };
     let (Ok(text), Ok(bundle)) = (GameText::load(&store), Bundle::load(&store, "hud")) else { return };
@@ -227,25 +229,73 @@ fn black_adam_lightning_cooldowns_survive_a_missing_start_event() {
     let mut s = setup(1, &[0, 1], &[false, false]);
     s.players[0].character = Some("blackadam".to_owned());
     s.online = true;
+    s.ui.hud_show_cooldowns = true;
     let f = h.w.players[0];
+    flush_events(&mut h.w, f);
     h.w.events.clear();
     use_ability(&mut h.w, f, 0);
+    use_ability(&mut h.w, f, 3);
+    flush_events(&mut h.w, f);
+    let mut corrected = h.w.clone();
+    set_ability_cooldown(&mut corrected, f, 0, 9.0);
+    use_ability(&mut h.w, f, 3);
     use_ability(&mut h.w, f, 5);
+    flush_events(&mut h.w, f);
+    assert!(h.w.events.iter().any(|e| matches!(e, Event::UiAbility { n: 5, .. })));
+    let tick = |hud: &mut Hud, now| {
+        hud.huds[0].tick(&hud.res, now, now, false);
+        hud.scoreboard.tick(&hud.res, now, now, 300.0, &mut hud.sounds);
+    };
+    let check = |hud: &Hud, special: bool, ammo: &str| {
+        let attached = &hud.huds[0].t;
+        let (fixed, _) = hud.scoreboard.slot_parts(0).expect("player on scoreboard");
+        for (t, root) in [(attached, attached.root()), (&hud.scoreboard.t, fixed)] {
+            let cds = t.find_in(root, "UI_IGv3_Cooldowns");
+            assert!(t.widget(t.find_in(cds, "visibilityPreference")).shown());
+            assert!(t.widget(t.find_in(cds, "cooldownContainer")).shown());
+            let reload = t.find_in(cds, "UI_IGv3_Cooldown3");
+            assert!(t.widget(t.find_in(reload, "visibilityContainer")).shown());
+            assert_eq!(t.widget(t.find_in(reload, "ammoLabel")).text, ammo);
+            for i in [0, 5] {
+                let slot = t.find_in(cds, &format!("UI_IGv3_Cooldown{i}"));
+                let v = t.widget(t.find_in(slot, "visibilityContainer"));
+                assert_eq!(v.shown(), i == 0 || special, "slot {i}");
+                if v.shown() {
+                    assert!(v.opacity > 0.0);
+                }
+                let icon = t.widget(t.find_in(slot, "icon"));
+                assert!(icon.tex.as_deref().is_some_and(|path| path.contains("UI_AbilityIcons_C021_")));
+                if i == 0 && !special {
+                    let timer = t.widget(t.find_in(slot, "timer")).mid.as_ref().expect("timer material");
+                    let (_, fill) = timer.scalars.iter().find(|(k, _)| k == "Percentage").expect("fill");
+                    assert!((0.49..0.51).contains(fill), "retimed slot {i} at {fill}");
+                }
+            }
+        }
+    };
     for events in [h.w.events.as_slice(), &[]] {
         let mut hud = Hud::new(&bundle, &text, &h.w, &s).expect("the HUD");
         hud.observe(&h.w, events, 1.0, 1.0);
-        hud.huds[0].tick(&hud.res, 1.5, 1.5, false);
-        let t = &hud.huds[0].t;
-        let cds = t.find("UI_IGv3_Cooldowns");
-        assert!(t.widget(t.find_in(cds, "visibilityPreference")).shown());
-        assert!(t.widget(t.find_in(cds, "cooldownContainer")).shown());
-        for i in [0, 5] {
-            let slot = t.find_in(cds, &format!("UI_IGv3_Cooldown{i}"));
-            let v = t.widget(t.find_in(slot, "visibilityContainer"));
-            assert!(v.shown() && v.opacity > 0.0, "slot {i} with {} events", events.len());
-            let icon = t.widget(t.find_in(slot, "icon"));
-            assert!(icon.tex.as_deref().is_some_and(|path| path.contains("UI_AbilityIcons_C021_")));
-        }
+        tick(&mut hud, 1.5);
+        check(&hud, true, "0");
+        hud.observe(&corrected, &[], 1.6, 1.6);
+        tick(&mut hud, 1.6);
+        check(&hud, false, "1");
+        assert!(!hud.take_sounds().iter().any(|s| s == "ui_ability_ready"));
+
+        // A genuine recast can enter again, and a real reset still posts once per location.
+        let mut recast = corrected.clone();
+        recast.events.clear();
+        use_ability(&mut recast, f, 5);
+        flush_events(&mut recast, f);
+        hud.observe(&recast, &recast.events, 1.7, 1.7);
+        tick(&mut hud, 2.2);
+        check(&hud, true, "1");
+        recast.events.clear();
+        reset_ability(&mut recast, f, 5);
+        flush_events(&mut recast, f);
+        hud.observe(&recast, &recast.events, 2.3, 2.3);
+        assert_eq!(hud.take_sounds().iter().filter(|s| *s == "ui_ability_ready").count(), 2);
     }
 }
 
@@ -300,7 +350,9 @@ fn car_pickup_prompt_keeps_local_counts_and_corrects_online_events() {
     let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else { return };
     let (Ok(text), Ok(bundle)) = (GameText::load(&store), Bundle::load(&store, "hud")) else { return };
     let player = |c: &str| MatchPlayer { character: Some(c.to_owned()), ..MatchPlayer::default() };
-    let ms = MatchSetup { players: vec![player("gizmo"), player("shaggy")], ..MatchSetup::default() };
+    let mut gizmo = player("gizmo");
+    gizmo.input.attack_picks_up_items = false;
+    let ms = MatchSetup { players: vec![gizmo, player("shaggy")], ..MatchSetup::default() };
     let Some(mut h) = mvs_sim_trace::harness::fresh(&ms, 1) else { return };
     let owner = h.fighter(0);
     let cls = h.w.lit(CAR);
@@ -314,11 +366,28 @@ fn car_pickup_prompt_keeps_local_counts_and_corrects_online_events() {
     let mut s = setup(1, &[0, 1], &[false, false]);
     s.local_play = true;
     let mut local = Hud::new(&bundle, &text, &h.w, &s).expect("local HUD");
+    // Both keyboards have Attack but neither has a dedicated pickup key. Only the second player uses Attack to pick up.
+    let mut keyboards = ["J", "K"].map(|attack| {
+        let mut input = LabelInput { kind: 1, ..LabelInput::default() };
+        input.slots[0].k1 = Some(attack.into());
+        input
+    });
+    let key = |hud: &Hud| {
+        let t = &hud.inputs.labels().next().expect("car prompt").t;
+        let label = t.find("UI_InputLabel");
+        t.widget(t.find_in(label, "keyboardContainer"))
+            .shown()
+            .then(|| t.widget(t.find_in(label, "keyLabel")).text.clone())
+    };
+    local.set_label_input(&bundle, keyboards.to_vec());
     local.observe(&h.w, &[send(0, true), send(0, false)], 1.0, 1.0);
     assert!(visible(&local));
+    assert_eq!(key(&local), None);
     // The build's shared counter lets a local enemy's unsuccessful approach hide the first prompt.
     local.observe(&h.w, &[send(1, true), send(1, true)], 1.1, 1.1);
     assert!(!visible(&local));
+    local.observe(&h.w, &[send(1, false)], 1.2, 1.2);
+    assert_eq!(key(&local).as_deref(), Some("K"));
 
     s.local_play = false;
     s.online = true;
@@ -331,8 +400,13 @@ fn car_pickup_prompt_keeps_local_counts_and_corrects_online_events() {
     assert!(visible(&online), "corrected reach without a fresh show");
     assert_eq!(online.pickup_anchors(&h.w, 0.5), vec![(!item, [0.0, -150.0, 20.0])]);
     s.online = false;
-    let seek = Hud::new(&bundle, &text, &h.w, &s).expect("rebuilt replay HUD");
+    let mut seek = Hud::new(&bundle, &text, &h.w, &s).expect("rebuilt replay HUD");
     assert!(visible(&seek));
+    seek.set_label_input(&bundle, keyboards.to_vec());
+    assert_eq!(key(&seek), None, "the restored car must not keep the default key");
+    keyboards[0].slots[4].k1 = Some("G".into());
+    seek.set_label_input(&bundle, keyboards.to_vec());
+    assert_eq!(key(&seek).as_deref(), Some("G"));
     h.w.actors.reach[0].closest = None;
     online.observe(&h.w, &[], 1.4, 1.4);
     assert!(!visible(&online), "corrected reach without a fresh hide");

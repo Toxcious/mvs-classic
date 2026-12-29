@@ -401,6 +401,30 @@ mod tests {
 
     /// A device that moves, jumps and attacks, the same for a slot each run.
     fn device(slot: usize, frame: u32) -> InputState {
+        use mvs_sim::input::{AttackBtn, Btn, Order};
+        // Put both directions and their releases across the first replay hash, in each slot's press order.
+        if frame == 599 {
+            let mut keys = [Some(Btn::Attack), Some(Btn::Special), None, None, None];
+            if slot == 1 {
+                keys.swap(0, 1);
+            }
+            let mut i = InputState {
+                x: 1.,
+                attack: true,
+                special: true,
+                order: Some(Order { len: 2, btns: keys, ..Order::default() }),
+                ..NO_INPUT
+            };
+            i.set_press_dir(AttackBtn::Attack, 0, true);
+            i.set_press_dir(AttackBtn::Special, 3, false);
+            return i;
+        }
+        if frame == 600 {
+            let mut i = NO_INPUT;
+            i.release(AttackBtn::Attack);
+            i.release(AttackBtn::Special);
+            return i;
+        }
         let slot = u32::try_from(slot).unwrap();
         let phase = (frame / 20 + slot) % 3;
         InputState {

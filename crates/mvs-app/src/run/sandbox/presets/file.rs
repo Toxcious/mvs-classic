@@ -219,7 +219,11 @@ impl Scenario {
         };
         for wire in steps.iter().chain(self.tracks.iter().flatten()) {
             let frame = input(wire);
-            if frame.taunt.is_some_and(|t| t > 3) || frame.force_dir.is_some_and(|d| d > 4) || encode(&frame) != *wire {
+            if frame.taunt.is_some_and(|t| t > 3)
+                || frame.force_dir.is_some_and(|d| d > 4)
+                || frame.other_force_dir.is_some_and(|d| d > 4)
+                || encode(&frame) != *wire
+            {
                 return Err(words::INVALID.into());
             }
         }

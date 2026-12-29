@@ -449,8 +449,8 @@ fn block_timer(w: &mut World, f: FighterId, b: BuffRef) -> bool {
 // where its cooked array says Ignore, so the shield meets the sandwich.
 // A body whose object type is a custom channel past Item is taken as not met (the profile leaves those at their
 // channel default).
-// Deviation: the port tests an item's root while its hitbox is active. Idle items, other item components, world
-// actors and portals have no overlap here. The build receives each component overlap with BlockCollision.
+// Deviation: only an owned item's root is tested here. Other item components, world actors and portals have no
+// overlap here. The build receives each component overlap with BlockCollision.
 
 /// `EVADE_MEETS`: the object types OverlapAllDynamic overlaps (WorldStatic, WorldDynamic, Pawn, PhysicsBody, Vehicle,
 /// Destructible, Item).
@@ -477,8 +477,9 @@ fn evade_body(comp: Option<&Props>) -> Option<BodyInfo> {
 /// as in the item traces, with the point on its axis nearest the box.
 fn evade_meets_item(w: &World, it: ItemId, region: &Region) -> bool {
     let Some(i) = w.actors.items.get(it) else { return false };
-    // HitAlly clears IsThrown (ItemActorParent @7501–7609) while the Batarang keeps flying @3757.
-    if i.dead || i.holder >= 0 || i.owner.is_none() || !i.box_on() {
+    // ItemActorParent @7314 turns off the tagged hitbox on an enemy hit. The root still overlaps as the item
+    // bounces (@5148–5253). HitAlly also clears IsThrown while the Batarang keeps flying (@3757).
+    if i.dead || i.holder >= 0 || i.owner.is_none() || i.no_collision == Some(true) {
         return false;
     }
     let Region::Box { y, .. } = *region else { return false };

@@ -2190,8 +2190,8 @@ impl MatchLoop {
     }
 
     /// A rebind made on a Controls screen of the match's menus (the pause menu's, the Lab menu's) reaches the match:
-    /// the devices and the HUD's input labels read the program's bindings as they are now. A label drawn before
-    /// keeps its keys until its input type changes (UI_InputLabel Refresh).
+    /// the devices and pickup prompts use the new bindings. Other labels keep their keys until the input type
+    /// changes (UI_InputLabel Refresh).
     fn follow_bindings(&mut self, sh: &mut Shell) {
         let Shell { ui, devices, .. } = sh;
         let Some(s) = ui else { return };

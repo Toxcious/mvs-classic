@@ -740,8 +740,14 @@ pub fn first_ticks(w: &mut World, at: FirstTicks) {
 
 /// `Pawns.flushEvents`: a fighter's queued events and UI ops into the frame's.
 pub fn flush_events(w: &mut World, f: FighterId) {
-    let World { fighters, events, .. } = w;
+    let World { fighters, events, scratch, .. } = w;
     let fr = fighters.get_mut(f).expect("a live fighter id");
+    for cue in &mut scratch.hit_feedback {
+        if cue.queue == Some(f) {
+            cue.index += events.len();
+            cue.queue = None;
+        }
+    }
     events.append(&mut fr.events);
     let fighter = fr.id;
     events.extend(fr.controls.ui_state_ops.drain(..).map(|op| Event::UiState { fighter, op }));

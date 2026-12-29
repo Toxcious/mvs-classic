@@ -97,8 +97,6 @@
 // ProjectileMovement homes in 3D.
 // The beam's start is the owner's mesh socket Gem; a character whose data lacks it falls back to the mesh's own
 // place, with a warning (Creature's data has it).
-// Deviation: the ally's OnExitedArena / OnDestroyed are read at the tether's next step (the ally's ring-out: `dead`),
-// as Arya's knife reads its target's.
 // The pull's Delay(T) is the tether's own (`end_at`): it fires at T whatever became of the move. On the frame the
 // move's timeline also ends (a Delay made in ActivateObject counts the same frames as the timeline) the end waits for
 // the move's last step (the tether's PULL_ENDS entry, [`pull_end`], from `holds::pull_tick`), as the rescue's.
@@ -136,10 +134,11 @@ use crate::name;
 use crate::names::Name;
 use crate::registry::entries::{ActorEntry, ActorHooks, ProjectileHooks, ProjectileReceiveHit};
 use crate::registry::props::{arr, num, obj};
+use crate::registry::signals::FighterSignal;
 use crate::registry::{Registry, RegistryError};
 use crate::world::World;
 use crate::world::flow::{reset_pass, tutorial_event};
-use crate::world::spawning::destroy_projectile;
+use crate::world::spawning::{destroy_projectile, k2_destroy_actor};
 use crate::world::stage_query::{StageShapes, static_solid_shapes};
 use indexmap::IndexSet;
 
@@ -553,7 +552,8 @@ fn receive_hit(_w: &mut World, _id: ProjectileId, _nx: Real, _ny: Real, _t: Real
 fn step(w: &mut World, id: ProjectileId) -> bool {
     let age = pr(w, id).age;
     let a = crate::real(age);
-    // AttachedAllyExitedArena / AttachedTargetDestroyed.
+    // Deviation: a target destroyed without OnExitedArena is still caught here on the next step
+    // instead of by AttachedTargetDestroyed (@1161).
     if let Some(al) = t(w, id).ally
         && w.fighter(al).life.dead > 0.0
     {
@@ -753,6 +753,13 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         begin: Some(begin),
         receive_hit: Some(ProjectileReceiveHit { boxes: hit_boxes, hit: receive_hit }),
         step: Some(step),
+        // The attach binds OnExitedArena @1097. AttachedAllyExitedArena @15217 destroys the tether
+        // before the next special can select the pull.
+        fighter_signal: Some(|w, id, f, sig, _, _, _, _| {
+            if sig == FighterSignal::ExitedArena && t(w, id).ally == Some(f) {
+                k2_destroy_actor(w, ActorRef::Projectile(id));
+            }
+        }),
         blocked: Some(blocked),
         activate: Some(activate),
         destroyed: Some(destroyed),

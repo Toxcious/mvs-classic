@@ -36,13 +36,11 @@ use crate::registry::entries::{ActorEntry, ActorHooks, ProjectileHooks};
 use crate::registry::props::num;
 use crate::registry::{Registry, RegistryError};
 use crate::world::World;
-use crate::world::pawns::match_fighters;
+use crate::world::pawns::{all_list, put_fighters};
 
 const BUBBLE: &str = "C016_SassBubble_C";
 const FENCE: &str = "C016ProjectileBarrier_C";
-const BALL: &str = "BasketBallProjectile_C";
-const BALL_SHOT: &str = "BasketBallProjectile_Shot_C";
-const BALL_PASS: &str = "BasketBallProjectile_Pass_C";
+const BALL: Name = name!("BasketBallProjectile_C");
 
 // A ParentProjectilePhysics child (EnableProjectileMovement false) attached to the owner's Root socket, 150 up, at
 // scale 5 (Comp_Spawner HandleActorPostSpawn @10581 / @10515): the world's Projectile is the parent (the attach,
@@ -202,7 +200,9 @@ pub fn box_hits(w: &mut World, pr: ProjectileId, b: Rect) {
     }
     let Some(f) = pr_ref(w, pr).owner else { return };
     let rows = class_rows(w, me);
-    for o in match_fighters(w) {
+    // OnComponentBeginOverlap @7502 also fires for a summoned fighter's hurt boxes.
+    let fighters = all_list(w);
+    for &o in &fighters {
         let oid = w.fighter(o).id;
         if o == f || !alive(w, o) || crate::combat::phases::no_hit_by(w, f, o) || pr_ref(w, pr).hit_set.contains(&oid) {
             continue;
@@ -258,6 +258,7 @@ pub fn box_hits(w: &mut World, pr: ProjectileId, b: Rect) {
             actor_hit_enemy(w, &dealer(w, me), o);
         }
     }
+    put_fighters(w, fighters);
     let mut i = 0;
     while let Some(o) = w.actors.projectiles.nth(i) {
         i += 1;
@@ -449,13 +450,13 @@ fn bubble_kind() -> ProjectileHooks {
 
 // ---- C016ProjectileBarrier
 
-/// `isBall`: the ShouldActorBeBlockedAndDestroyed of C016ProjectileBarrier tests the actor as a BasketBallProjectile
-/// by a soft reference @57 or by ClassIsChildOf @202: any team's ball, his own included. The port has no class tree:
-/// the two children his data has are named here (ball.rs enters each as a kind of its own, with or without
-/// `parents`), and a child entered later passes by its entry's `parents`.
+/// C016ProjectileBarrier ShouldActorBeBlockedAndDestroyed accepts the basketball class @57 and its children
+/// @202 (ClassIsChildOf), including a teammate's AllyPass. The actor registry lists hooks separately for each.
 pub fn is_ball(w: &World, cls: Name) -> bool {
-    let s = w.names.str(cls);
-    matches!(s, BALL | BALL_SHOT | BALL_PASS) || w.registry.actors.get(s).is_some_and(|e| e.parents.contains(&BALL))
+    cls == BALL
+        || crate::combat::hits::class_def(w, None, cls)
+            .and_then(|d| d.supers.as_deref())
+            .is_some_and(|chain| chain.split(' ').any(|parent| parent == w.names.str(BALL)))
 }
 
 /// ShouldActorBeBlockedAndDestroyed (C016ProjectileBarrier): the parent's result @0, or any team's ball. The rest is

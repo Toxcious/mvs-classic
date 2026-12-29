@@ -104,6 +104,7 @@ above the ordinary ring-out limit.
 
 ## Custom stage and rule agreement
 
+Protocol 47 preserves two action directions, releases and re-presses in one 22-byte sample.
 Protocol 46 checks the build and validates each member's enabled fighters independently.
 The host sends a `lobby.mods` offer per member when someone joins or changes their list.
 Each carries up to 64 enabled fighters, stages and rules per category, with names and revisions.

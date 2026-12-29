@@ -232,19 +232,25 @@ impl PreMatch {
             self.player_locked_perks(cx, i);
         }
         self.check_all_perks(cx);
-        if self.me().perks_locked || self.state != CHOOSING_PERKS {
+        let mine = slots(self.setup.me);
+        // A local lock can cross match.start. The server may have taken an earlier preview at the deadline.
+        if self.me().perks_locked {
+            if self.me().perks != mine {
+                self.set_local_loadout(cx, mine);
+                self.refresh_loadout_stacks(cx);
+            }
             return;
         }
-        // the local player had not locked: the page's picks when it is up (its Ready, as the timer's), else the
-        // server's slots of the player
+        if self.state != CHOOSING_PERKS {
+            return;
+        }
+        // Ready saves the page's choices for next time. This match uses the server's slots.
         if self.equipper_bound {
             let eq = self.equipper(cx);
             if cx.view.visible_in_hierarchy(eq) {
                 cx.visit::<PerksEquipper, _>(eq, |e, cx| e.ready(cx, true));
-                return;
             }
         }
-        let mine = slots(self.setup.me);
         self.lock_mine(cx, mine);
     }
 }

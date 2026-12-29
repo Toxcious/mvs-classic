@@ -90,6 +90,7 @@ fn releasing_then_pressing_ends_an_active_charge_and_holds_an_upcoming_one() {
             btns: [Some(Btn::Attack), None, None, None, None],
             len: 1,
             repressed: Some(AttackBtn::Attack),
+            ..Order::default()
         }),
         ..NO_INPUT
     };
@@ -116,6 +117,35 @@ fn releasing_then_pressing_ends_an_active_charge_and_holds_an_upcoming_one() {
 
     h.step(&[HELD, HELD]);
     assert!(!h.w.fighter(upcoming).charge.charge_released, "the new press stays down");
+}
+
+#[test]
+fn trace_keeps_directions_releases_and_new_presses_for_both_buttons() {
+    let Some(mut h) = grounded_pair() else { return };
+    let mut again = attack_then_up_special();
+    again.set_press_dir(AttackBtn::Attack, 3, false);
+    let order = again.order.as_mut().unwrap();
+    order.repress(AttackBtn::Special);
+    order.repress(AttackBtn::Attack);
+    let mut up = InputState { x: 1., special: true, ..DOWN_ATTACK };
+    up.set_press_dir(AttackBtn::Special, 3, false);
+    up.release(AttackBtn::Attack);
+    up.release(AttackBtn::Special);
+
+    let mut restored = grounded_pair().expect("same setup");
+    // Load the next, older-style read over the extended one. No second direction or release can leak into it.
+    for pair in [[again, up], [DOWN_ATTACK, RELEASE_ONE]] {
+        h.step(&pair);
+        let frame = h.record();
+        let loaded = mvs_sim_trace::load_frame(&mut restored.w, &restored.book, &frame);
+        assert_eq!(loaded.inputs, pair);
+        for n in 0..2 {
+            let controls = &h.w.fighter(h.fighter(n)).controls;
+            let back = &restored.w.fighter(restored.fighter(n)).controls;
+            assert_eq!(back.inp, controls.inp);
+            assert_eq!(back.prev, controls.prev);
+        }
+    }
 }
 
 fn check_press(repress: InputState) {

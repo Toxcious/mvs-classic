@@ -100,12 +100,14 @@ struct Playback {
 fn mirrored(mut i: InputState) -> InputState {
     i.x = -i.x;
     i.rsx = i.rsx.map(|x| -x);
-    // atk_dir is relative to the facing. force_dir uses screen coordinates.
-    i.force_dir = match i.force_dir {
+    // Both press directions use screen coordinates. atk_dir is relative to facing.
+    let mirror = |dir| match dir {
         Some(2) => Some(3),
         Some(3) => Some(2),
         d => d,
     };
+    i.force_dir = mirror(i.force_dir);
+    i.other_force_dir = mirror(i.other_force_dir);
     i
 }
 

@@ -152,11 +152,21 @@ fn is_generic_usb_button(k: &str) -> bool {
     k.strip_prefix("GenericUSBController_Button").is_some_and(|n| matches!(n, "1" | "2" | "3" | "4"))
 }
 
-/// UI_Functions "Pickup Item Input Action For Player"(PlayerIndex) (@54-1049): with AttackPicksUpItems (on by
-/// default), by GetLastInteractionType (@154): a gamepad (@373-711) 10 when "Pickup Item"'s stored mapping has a
+/// The match preference belongs to the fighter. Its HUD player index selects the device and bindings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PickupInput {
+    pub player: usize,
+    pub attack_picks_up_items: bool,
+}
+
+/// UI_Functions "Pickup Item Input Action For Player" (@54-108, @348): with AttackPicksUpItems off always use
+/// Pickup Item. Otherwise, by GetLastInteractionType (@154): a gamepad (@373-711) 10 when "Pickup Item" has a
 /// gamepad key in either slot (@634), else 0 (Attack, @711); keyboard or mouse (@736-1049) the same with a keyboard
 /// key (@997); any other type 0 (@343). Not fed: the keyboard with the default "H".
-pub fn pickup_item_action(player: usize, src: &LabelSources) -> u8 {
+fn pickup_item_action(player: usize, attack_picks_up_items: bool, src: &LabelSources) -> u8 {
+    if !attack_picks_up_items {
+        return 10;
+    }
     let action = "Pickup Item";
     let s = src.slots(action, player);
     let has = match src.kind(player) {
@@ -168,18 +178,28 @@ pub fn pickup_item_action(player: usize, src: &LabelSources) -> u8 {
     if has { 10 } else { 0 }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LabelAction {
+    Fixed(u8),
+    Pickup { attack_picks_up_items: bool },
+}
+
 const TINT: [f64; 4] = [0.68, 0.8, 0.85, 1.0];
 const KEY_TEXT: [f64; 4] = [0.0, 0.003922, 0.015686, 1.0];
 
 /// UI_InputLabel's Refresh: a change of CurrentInputType (`drawn`) redraws the label. keyboardContainer and
 /// buttonIcon collapsed; ButtonValue (type 0): buttonIcon = the gamepad key's icon and shown; KeyboardValue (else):
 /// keyLabel = the key name and keyboardContainer shown. No key or no icon leaves both collapsed.
-fn refresh_label(t: &mut Tree, l: WidgetId, action: &str, player: usize, src: &LabelSources, drawn: &mut i32) {
+fn refresh_label(t: &mut Tree, l: WidgetId, action: LabelAction, player: usize, src: &LabelSources, drawn: &mut i32) {
     let kind = src.kind(player);
     if i32::from(kind) == *drawn {
         return;
     }
     *drawn = i32::from(kind);
+    let action = action_name(match action {
+        LabelAction::Fixed(a) => a,
+        LabelAction::Pickup { attack_picks_up_items } => pickup_item_action(player, attack_picks_up_items, src),
+    });
     let bx = t.find_in(l, "keyboardContainer");
     let icon = t.find_in(l, "buttonIcon");
     t.widget_mut(bx).vis = Vis::Collapsed;
@@ -222,7 +242,7 @@ fn label_colors(t: &mut Tree, l: WidgetId, icon_size: f64) {
 #[derive(Debug)]
 pub struct PlacedInputLabel {
     l: WidgetId,
-    action: &'static str,
+    action: u8,
     player: Option<usize>,
     /// CurrentInputType (-1: none yet).
     input_type: i32,
@@ -239,12 +259,12 @@ impl PlacedInputLabel {
         let icon = t.find_in(l, "buttonIcon");
         t.widget_mut(bx).vis = Vis::Collapsed;
         t.widget_mut(icon).vis = Vis::Collapsed;
-        PlacedInputLabel { l, action: "", player: None, input_type: -1 }
+        PlacedInputLabel { l, action: 0, player: None, input_type: -1 }
     }
 
     /// Params.Action / PlayerIndex written and ForceRefresh.
     pub fn set(&mut self, t: &mut Tree, action: u8, player: usize, src: &LabelSources) {
-        self.action = action_name(action);
+        self.action = action;
         self.player = Some(player);
         self.input_type = -1;
         self.refresh(t, src);
@@ -254,7 +274,7 @@ impl PlacedInputLabel {
     /// CurrentInputType redraws the label; nothing before the first `set`.
     pub fn refresh(&mut self, t: &mut Tree, src: &LabelSources) {
         let Some(player) = self.player else { return };
-        refresh_label(t, self.l, self.action, player, src, &mut self.input_type);
+        refresh_label(t, self.l, LabelAction::Fixed(self.action), player, src, &mut self.input_type);
     }
 }
 
@@ -287,7 +307,7 @@ pub struct PopInputLabel {
     /// AddToViewport(0)'s place among the viewport's widgets.
     pub order: u64,
     label: WidgetId,
-    action: &'static str,
+    action: LabelAction,
     player: usize,
     custom_icon: Option<String>,
     drawn_type: i32,
@@ -312,14 +332,14 @@ pub struct LabelParams {
 
 impl LabelParams {
     /// SetPickupIcon (ItemActorParent @809 and C023A_Car_SpawnedActor @3604-4472).
-    pub fn item(action: u8, on_ground: bool) -> LabelParams {
+    fn item(player: usize, on_ground: bool) -> LabelParams {
         LabelParams {
-            action,
+            action: 10,
             location: [0.0, 0.0, if on_ground { 100.0 } else { 0.0 }],
             label: String::new(),
             text_size: 16.0,
             attach: None,
-            player: 0,
+            player,
             icon_size: 32.0,
             custom_icon: None,
             modifier: String::new(),
@@ -328,7 +348,7 @@ impl LabelParams {
 }
 
 impl PopInputLabel {
-    fn new(proto: &Tree, p: LabelParams, real: f64, order: u64, src: &LabelSources) -> PopInputLabel {
+    fn new(proto: &Tree, p: LabelParams, real: f64, order: u64) -> PopInputLabel {
         let mut t = proto.clone();
         let container = t.find("Container");
         let l = t.find("UI_InputLabel");
@@ -370,25 +390,24 @@ impl PopInputLabel {
             size: [0.0; 2],
             order,
             label: l,
-            action: action_name(p.action),
+            action: LabelAction::Fixed(p.action),
             player: p.player,
             custom_icon: p.custom_icon,
             drawn_type: -1,
         };
-        s.refresh(src);
         // Init: AddToViewport(0), UpdatePositioning, Enter. Lifetime 0: no exit timer.
         s.enter(real);
         s
     }
 
     /// (the port's own) Another action and player for a live label, redrawn at once (InputLabels.show_item_for).
-    fn retarget(&mut self, action: u8, player: usize, src: &LabelSources) {
-        let name = action_name(action);
-        if name == self.action && player == self.player {
+    fn retarget(&mut self, input: PickupInput, src: &LabelSources) {
+        let action = LabelAction::Pickup { attack_picks_up_items: input.attack_picks_up_items };
+        if action == self.action && input.player == self.player {
             return;
         }
-        self.action = name;
-        self.player = player;
+        self.action = action;
+        self.player = input.player;
         self.drawn_type = -1;
         self.refresh(src);
     }
@@ -563,12 +582,32 @@ impl InputLabels {
 
     /// SetPickupIcon (ItemActorParent @809-1677): only while InputUI is not valid. (the port's own) A label whose
     /// Exit has begun is not a valid InputUI: a rollback's corrected create makes a new widget in its place.
-    pub fn create(&mut self, item: i64, action: u8, on_ground: bool, real: f64, order: &mut u64, src: &LabelSources) {
+    pub fn create(
+        &mut self,
+        item: i64,
+        input: PickupInput,
+        on_ground: bool,
+        real: f64,
+        order: &mut u64,
+        src: &LabelSources,
+    ) {
         if self.labels.get(&item).is_some_and(|l| l.exit.is_none()) {
             return;
         }
-        let l = PopInputLabel::new(&self.proto, LabelParams::item(action, on_ground), real, next(order), src);
+        let mut l = PopInputLabel::new(&self.proto, LabelParams::item(input.player, on_ground), real, next(order));
+        l.retarget(input, src);
         self.labels.insert(item, l);
+    }
+
+    /// A replay seek can restore a car before the app supplies bindings. Resolve its pickup action again even if
+    /// the device type stays the same. A rebind in a live match takes the same path.
+    pub fn refresh_pickups(&mut self, src: &LabelSources) {
+        for l in self.labels.values_mut() {
+            if matches!(l.action, LabelAction::Pickup { .. }) {
+                l.drawn_type = -1;
+                l.refresh(src);
+            }
+        }
     }
 
     pub fn hide(&mut self, item: i64, hide: bool, real: f64) {
@@ -599,10 +638,10 @@ impl InputLabels {
     }
 
     /// Deviation: the build fixes an item label's action when the first fighter to reach the item makes it, and
-    /// reads player 0's keys; the port gives a shown label the action and keys of the local human it is shown for.
-    pub fn show_item_for(&mut self, item: i64, action: u8, player: usize, src: &LabelSources) {
+    /// reads player 0's keys. The port follows the local human shown the label, including device and binding changes.
+    pub fn show_item_for(&mut self, item: i64, input: PickupInput, src: &LabelSources) {
         if let Some(l) = self.labels.get_mut(&item) {
-            l.retarget(action, player, src);
+            l.retarget(input, src);
         }
     }
 
@@ -619,7 +658,8 @@ impl InputLabels {
     /// (SetVisibility(Hidden), then Exit): its ExitAnim stands still while Hidden and Exit's Delay(1.0) destroys it a
     /// second later, unseen; the port drops it at once.
     pub fn show_for(&mut self, key: i64, p: LabelParams, real: f64, order: &mut u64, src: &LabelSources) {
-        let l = PopInputLabel::new(&self.proto, p, real, next(order), src);
+        let mut l = PopInputLabel::new(&self.proto, p, real, next(order));
+        l.refresh(src);
         self.labels.insert(key, l);
     }
 
@@ -741,10 +781,30 @@ mod tests {
         assert_eq!(src.key_name("Attack", 0), "Space Bar");
         // (a player index with no input: type 0, no keys)
         assert_eq!((src.kind(1), src.icon("Pickup Item", 1)), (0, None));
-        assert_eq!(pickup_item_action(0, &src), 10);
-        assert_eq!(pickup_item_action(1, &src), 0);
+        assert_eq!(pickup_item_action(0, true, &src), 10);
+        assert_eq!(pickup_item_action(1, true, &src), 0);
         let none = LabelSources::default();
         assert_eq!((none.kind(0), none.key_name("Attack", 3).as_str()), (1, "J"));
-        assert_eq!(pickup_item_action(0, &none), 10);
+        assert_eq!(pickup_item_action(0, true, &none), 10);
+    }
+
+    #[test]
+    fn attack_can_replace_pickup_only_if_enabled_and_unbound_on_this_device() {
+        let mut src = fed(1);
+        for kind in [0, 1, 2] {
+            src.set_kind(0, kind);
+            let pickup = &mut src.players.as_mut().unwrap()[0].slots[4];
+            *pickup = if kind == 0 {
+                Slots { k1: Some("H".into()), ..Slots::default() }
+            } else {
+                Slots { g1: Some("Gamepad_LeftTrigger".into()), ..Slots::default() }
+            };
+            assert_eq!(pickup_item_action(0, false, &src), 10);
+            assert_eq!(pickup_item_action(0, true, &src), 0);
+            let pickup = &mut src.players.as_mut().unwrap()[0].slots[4];
+            pickup.k2 = Some("G".into());
+            pickup.g2 = Some("Gamepad_DPad_Left".into());
+            assert_eq!(pickup_item_action(0, true, &src), 10);
+        }
     }
 }

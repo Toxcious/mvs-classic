@@ -100,9 +100,6 @@ pub(super) fn latch(next: &mut InputState, prior: InputState) {
     next.neutral_evade |= prior.neutral_evade;
     next.taunt = next.taunt.or(prior.taunt);
     next.atk_dir = next.atk_dir.or(prior.atk_dir);
-    next.force_dir = next.force_dir.or(prior.force_dir);
-    next.force_press = next.force_press.or(prior.force_press);
-    next.force |= prior.force;
 }
 
 pub(super) fn hold(w: &mut World, inputs: &[InputState]) -> bool {
@@ -428,5 +425,18 @@ mod tests {
         assert!(down.force_release.is_none() && down.released(AttackBtn::Attack));
         latch(&mut down, InputState { force_release: Some(AttackBtn::Special), ..up });
         assert_eq!(down.force_release, Some(AttackBtn::Special));
+
+        // Two releases span the pause. Only Special is pressed again on the advancing frame.
+        let mut pair = InputState { force_release: Some(AttackBtn::Special), ..up };
+        latch(&mut pair, up);
+        assert!(pair.released_last(AttackBtn::Attack) && pair.released_last(AttackBtn::Special));
+        let mut fresh = InputState { special: true, ..InputState::default() };
+        fresh.set_press_dir(AttackBtn::Special, 4, false);
+        latch(&mut fresh, pair);
+        assert!(fresh.released_last(AttackBtn::Attack));
+        assert!(fresh.released(AttackBtn::Special) && !fresh.released_last(AttackBtn::Special));
+        let predicted = crate::input::held(&fresh);
+        assert!(predicted.special && predicted.force_dir.is_none());
+        assert!(!predicted.released(AttackBtn::Attack) && !predicted.released(AttackBtn::Special));
     }
 }

@@ -27,10 +27,8 @@
 //!   destroyed (its EndPlay: DetachedFromJakeBuffCheck destroys the aim too) and K2_DestroyActor @9286.
 //!   ActivateObject (Comp_Spawner ActivateActors, SpitTimeEnd) -> ActivateServer @8891 -> @8119: the launch.
 //! - ReceiveEndPlay @7242: MoveBuff and IsMoving are written by nothing: no effect (`moving` stays false).
-// Unverified: InputPreTriggered (the head of each press logic, BaseFighter @126257 attack, @136859 special,
-// @122732 jump, @123338 / @188521 dodge, ahead of every state test) is read here as the ally's buttons' rising
-// edges at the aim's tick, in the order attack, special, jump, dodge (the first one acts), as Iron Giant's turret
-// reads its ally; a bot ally's presses count.
+// Deviation: consume InputPreTriggered presses in controller order at the aim's tick, after the controller pass
+// that broadcasts them in the build (BaseFighter @126257, @136859, @122732, @123338 / @188521).
 // Deviation: the Delays (0.3, 0.033) and the DetachedFromJakeBuffCheck broadcast are taken at the aim's tick,
 // not in the frame's latent pass or inside the buff's EndPlay.
 // Unverified: AllySpitMontageMulticast @8379: CreateProxyObjectForPlayMontage(the attach parent's (the ally's)
@@ -67,10 +65,11 @@ use crate::combat::packet::{DataEnum, DataVec, VacuumInfo};
 use crate::combat::phases::{alive, give_vbuf, victim_pose};
 use crate::consts as C;
 use crate::fighter::anim::montages::start_montage;
-use crate::fighter::common::{actor_data, latent_frames, warn_text};
-use crate::fighter::control::{attack_dodged, dodge_over, force_attack};
+use crate::fighter::common::{actor_data, latent_frames, peers, warn_text};
+use crate::fighter::control::{attack_dodged, dodge_over, force_attack, ordered_presses};
 use crate::fighter::moves::V2;
 use crate::fighter::{FighterId, actor_y, in_hitstun, invulnerable, weight};
+use crate::input::Btn;
 use crate::math::ue::{SMALL_NUMBER, deg_atan2, normal, rotate_angle_axis, round_to_int, safe_normal};
 use crate::math::{max, min, to_int32};
 use crate::name;
@@ -130,7 +129,7 @@ pub struct JakeEatAllyAim {
     pub shown_at: Real,
     /// AimSpline's visibility (for a locally controlled owner).
     pub shown: bool,
-    /// The owner's buttons at the last tick (attack 1, special 2, jump 4, dodge 8).
+    /// The trace's held buttons (attack 1, special 2, jump 4, dodge 8). One held bit can span several presses.
     pub prev: i32,
     /// LastVectorIndex.
     pub last_index: i32,
@@ -260,7 +259,8 @@ fn dir(x0: Real, y0: Real, x1: Real, y1: Real) -> (Real, Real) {
 fn closest_enemy_aim(w: &World, a: &JakeEatAllyAim) -> Option<(Real, Real)> {
     let mut best: Real = 1_000_000.0;
     let mut found: Option<FighterId> = None;
-    for o in match_fighters(w) {
+    // GetAllActorsOfClass(BaseFighter) @84 includes summons such as Watermelon Steven.
+    for &o in peers(w) {
         if !alive(w, o) {
             continue;
         }
@@ -466,6 +466,8 @@ fn aim_step(w: &mut World, id: ActorId) {
     let t = crate::real(w.flow.tick);
     let cur_buttons = buttons(w, ally);
     let Some(a) = aim_of(w, id) else { return };
+    // The controller already sent this tick's presses when the Delay binds ActivatedLaunch @438-461.
+    let was_bound = a.bound;
     if a.bind_at >= 0.0 && t >= a.bind_at {
         let v = closest_enemy_aim(w, a);
         let Some(a) = aim_mut(w, id) else { return };
@@ -473,7 +475,6 @@ fn aim_step(w: &mut World, id: ActorId) {
         a.aim_y = v.map_or(-0.5, |v| v.0); // facingLeft is always false: (0, -0.5, 0.5)
         a.aim_z = v.map_or(0.5, |v| v.1);
         a.bound = true;
-        a.prev = cur_buttons;
         a.shown_at = t + latent_frames(0.033) - 1.0;
     }
     let Some(a) = aim_mut(w, id) else { return };
@@ -483,15 +484,15 @@ fn aim_step(w: &mut World, id: ActorId) {
         a.shown = true;
     }
     if a.bound {
-        let pr = cur_buttons & !a.prev;
         a.prev = cur_buttons;
-        if pr & 3 != 0 {
-            launch(w, id);
-            return;
-        }
-        if pr & 12 != 0 {
-            escape(w, id);
-            return;
+    }
+    if was_bound {
+        for button in ordered_presses(w, ally) {
+            match button {
+                Btn::Attack | Btn::Special => return launch(w, id),
+                Btn::Jump | Btn::Dodge => return escape(w, id),
+                Btn::Item => {}
+            }
         }
     }
     let p = actor_p(w, ActorRef::Actor(id)).clone();

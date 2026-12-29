@@ -272,7 +272,7 @@ pub fn charge_held(w: &World, f: FighterId) -> Option<bool> {
             };
             // InputReleased may run before button_releases. At a later charge notify, a different
             // binding can still hold the physical level even though ButtonRelease @131572 cleared it.
-            held && inp.force_release != Some(b) && me.branching.button_states.is_none_or(|s| s & mask != 0)
+            held && !inp.released_last(b) && me.branching.button_states.is_none_or(|s| s & mask != 0)
         }
         ChargeBtn::Jump => inp.jump,
         ChargeBtn::Dodge => inp.dodge,

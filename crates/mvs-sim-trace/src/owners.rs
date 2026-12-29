@@ -464,6 +464,7 @@ const FIGHTER_REST: &[(&str, &str)] = &[
     ("surfaceTraces", "fighter::tick"),
     ("sweptBase", "fighter::body"),
     ("tempHealth", "fighter::match_side"),
+    ("tempHealthFree", "combat::defense"),
     ("timedArmor", "combat::defense"),
     ("uncontrolled", "fighter::match_side"),
     ("voLines", "fighter::match_side"),

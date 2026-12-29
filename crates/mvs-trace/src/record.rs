@@ -34,7 +34,7 @@ record! {
         pub jump_local: Option<bool>,
         /// `InputState.item`
         pub item: Option<bool>,
-        /// `InputState.order`: the press names in order (`attack`, `special`, `jump`, `dodge`, `item`)
+        /// `InputState.order`: the press names in order. `attackAgain` and `specialAgain` include a preceding release.
         pub order: Option<Vec<String>>,
         /// `InputState.downBtn`
         pub down_btn: Option<bool>,
@@ -42,9 +42,9 @@ record! {
         pub atk_dir: Option<f64>,
         /// `InputState.forceDir`
         pub force_dir: Option<f64>,
-        /// `InputState.forcePress` (`attack` / `special`)
+        /// `InputState.forcePress` (`attack` / `special`). A second direction follows `+`, with `!` for a forced turn.
         pub force_press: Option<String>,
-        /// `InputState.forceRelease`
+        /// `InputState.forceRelease` (`attack`, `special` or `both`)
         pub force_release: Option<String>,
         /// `InputState.force`
         pub force: Option<bool>,

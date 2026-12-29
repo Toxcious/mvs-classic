@@ -21,7 +21,7 @@ use mvs_sim::fighter::{FighterId, PlatformRef};
 use mvs_sim::input::{InputState, NO_INPUT};
 use mvs_sim::names::Name;
 use mvs_sim::registry::CharHooks;
-use mvs_sim::setup::{MatchPlayer, MatchSetup};
+use mvs_sim::setup::{INPUT_OPEN_TICKS, MatchPlayer, MatchSetup, TeamStyle};
 use mvs_sim::world::spawning::{comp_spawn_projectile, spawn_world_actor};
 use mvs_sim::world::stage_actors::{StageActor, StageActorOwn};
 use mvs_sim::{Real, World};
@@ -254,6 +254,93 @@ fn a_tunnel_carries_an_allied_harley_bomb_and_leaves_an_enemy_bomb_alone() {
         } else {
             assert_eq!(bx, x);
         }
+    }
+}
+
+/// BugsBunnyTunnelParent @10766 takes the moving slingshot shot. The carry disables
+/// Jerry's hit box on the way past Rick, even if the exit expires during transit.
+#[test]
+fn a_tunnel_carries_allied_jerry_past_an_enemy_without_hitting() {
+    use mvs_sim::actors::tunnel_carry::carry_hidden;
+
+    for (slot, fire, aim, contact) in [(2, 151, 7, 171), (2, 670, 7, 690), (3, 175, 8, 197)] {
+        let ally = slot == 2;
+        let (left, right) = if ally { ("tomandjerry", "finn") } else { ("finn", "tomandjerry") };
+        let setup = MatchSetup {
+            players: vec![
+                player("bugs", 0, false),
+                player("rick", 1, false),
+                player(left, 0, false),
+                player(right, 1, false),
+            ],
+            team_style: TeamStyle::TwoVsTwo,
+            flow: true,
+            local_play: true,
+            ..Default::default()
+        };
+        let Some(mut h) = harness::fresh_on(&setup, 2812120, "m011") else { return };
+        for _ in 1..INPUT_OPEN_TICKS {
+            h.step(&[NO_INPUT; 4]);
+        }
+        for t in 0..=contact {
+            let mut input = [NO_INPUT; 4];
+            input[0] = match t {
+                0 => InputState { y: -1.0, special: true, ..NO_INPUT },
+                46..=77 => InputState { x: 1.0, ..NO_INPUT },
+                78 => InputState { jump: true, ..NO_INPUT },
+                _ => NO_INPUT,
+            };
+            if ally && (102..158).contains(&t) {
+                input[1].x = -1.0;
+            } else if !ally && (102..138).contains(&t) {
+                input[slot].x = -1.0;
+            }
+            input[slot].special = (fire..fire + 16).contains(&t);
+            if (fire + 1..=fire + aim).contains(&t) {
+                input[slot].y = -1.0;
+            }
+            h.step(&input);
+        }
+        let ids = tunnels_of(&h.w, h.fighter(0));
+        assert_eq!(ids.len(), 2);
+        let (exit_x, exit_y, _) = tunnel(&h.w, ids[1]).unwrap();
+        let shot = |w: &World| {
+            let (id, actor) = w
+                .actors
+                .actors
+                .iter()
+                .find(|(_, a)| matches!(a.state, WorldActorState::JerryActor(_)))
+                .expect("Jerry in flight");
+            let WorldActorState::JerryActor(j) = &actor.state else { unreachable!() };
+            (id, (actor.owner, j.x, j.y, j.vx, j.vy, j.no_collision, carry_hidden(w, ActorRef::Actor(id))))
+        };
+        let (id, (owner, x, _, _, _, off, hidden)) = shot(&h.w);
+        assert_eq!(owner, h.fighter(slot));
+        assert_eq!((off, hidden), (ally, ally));
+        for &mouth in &ids {
+            assert_eq!(stamped(&h, &[mouth], ActorRef::Actor(id)), ally);
+        }
+        if !ally {
+            assert!((x - exit_x).abs() < 220.0, "the opposing shot passes the second mouth");
+            continue;
+        }
+        let rick = h.fighter(1);
+        for _ in 0..5 {
+            h.step(&[NO_INPUT; 4]);
+        }
+        assert_eq!(h.w.fighter(rick).stats.damage, 0.0, "no hit during the carry");
+        assert_eq!(tunnels_of(&h.w, h.fighter(0)).len(), if fire == 670 { 1 } else { 2 });
+        let Some(mut restored) = harness::fresh_on(&setup, 2812120, "m011") else { return };
+        mvs_sim_trace::load_frame(&mut restored.w, &restored.book, &h.record());
+        for _ in 0..13 {
+            assert_eq!(shot(&restored.w).1, shot(&h.w).1, "carry restored at tick {contact} + 5");
+            h.step(&[NO_INPUT; 4]);
+            restored.step(&[NO_INPUT; 4]);
+        }
+        let (owner, x, y, vx, vy, off, hidden) = shot(&h.w).1;
+        assert_eq!(owner, h.fighter(slot));
+        assert!(!off && !hidden);
+        assert!(x > exit_x && y > exit_y + 350.0 && vx > 0.0 && vy > 0.0, "up and right after the exit");
     }
 }
 

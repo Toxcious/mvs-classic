@@ -1,14 +1,17 @@
-//! Black Adam's chain meets the safe at its damage box. Direct hit events isolate the remaining
+//! Black Adam's chain against fighters and spawned actors. Direct hit events isolate the
 //! IsActorChainable checks from the order in which the collision pass visits the bodies.
 
 use mvs_sim::Real;
 use mvs_sim::actors::projectile::ProjectileExt;
 use mvs_sim::actors::{ActorRef, ItemId, ProjectileId};
 use mvs_sim::chars::tom_and_jerry::jerry::spawn_jerry;
+use mvs_sim::combat::buffs::has_buff;
 use mvs_sim::combat::elem::ElemExt;
 use mvs_sim::combat::hits::{hit_anything, hit_by};
-use mvs_sim::input::NO_INPUT;
-use mvs_sim::setup::{MatchPlayer, MatchSetup};
+use mvs_sim::input::{InputState, NO_INPUT};
+use mvs_sim::setup::{INPUT_OPEN_TICKS, MatchPlayer, MatchSetup, Rules, TeamStyle};
+use mvs_sim::snapshot::SnapshotRing;
+use mvs_sim::state::hash_of;
 use mvs_sim::world::items::{item_throw_hits, spawn_item};
 use mvs_sim::world::spawning::comp_spawn_projectile;
 use mvs_sim_trace::harness::{self, Harness};
@@ -46,6 +49,70 @@ fn caught(h: &Harness, link: ProjectileId) -> Option<ActorRef> {
         panic!("expected an electric chain")
     };
     c.caught
+}
+
+/// C021_ElectricChain @2453: a blocked victim buff leaves the active WarpEnemy intact.
+#[test]
+fn a_blocked_chain_preserves_marvins_pull_until_the_throw_or_expiry() {
+    let player = |c: &str, team| MatchPlayer { character: Some(c.into()), team: Some(team), ..MatchPlayer::default() };
+    let setup = MatchSetup {
+        players: vec![player("marvin", 0), player("irongiant", 1), player("blackadam", 0), player("harley", 1)],
+        team_style: TeamStyle::TwoVsTwo,
+        rules: Some(Rules { knockouts_to_win: 4.0, duration: 420.0, stocks: false }),
+        flow: true,
+        local_play: true,
+        allow_hazards: true,
+        ..MatchSetup::default()
+    };
+    let Some(mut h) = harness::fresh_on(&setup, 2_821_000, "m011") else { return };
+    for _ in 1..INPUT_OPEN_TICKS {
+        h.step(&[NO_INPUT; 4]);
+    }
+    let (giant, adam) = (h.fighter(1), h.fighter(2));
+    let bolts = h.w.lit("Buff_C017_Passive_C");
+    let pull = h.w.lit("Buff_C018ProjectileWarpEnemy_C");
+    let stun = h.w.lit("C021_Buff_ElectricChainVictim_C");
+    let start = h.w.clone();
+    // The starter catches Giant directly, or catches Marvin first and sends a link to Giant.
+    for (starter, protected) in [(true, true), (false, true), (true, false)] {
+        h.w.clone_from(&start);
+        let (giant_walk, adam_walk, cast, catch, until) =
+            if starter { (24, 45, 83, 96, 120) } else { (30, 38, 80, 103, 112) };
+        for t in 0..catch {
+            let marvin = InputState { x: if t < 24 || t == 60 { 1.0 } else { 0.0 }, special: t == 60, ..NO_INPUT };
+            let giant =
+                InputState { x: if t < giant_walk { -1.0 } else { 0.0 }, special: protected && t == 42, ..NO_INPUT };
+            let adam = InputState { x: if t < adam_walk { 1.0 } else { 0.0 }, special: t == cast, ..NO_INPUT };
+            h.w.events.clear();
+            h.step(&[marvin, giant, adam, NO_INPUT]);
+        }
+        assert!(has_buff(&h.w, giant, pull));
+        assert_eq!(has_buff(&h.w, giant, bolts), protected);
+        let mut ring = SnapshotRing::new(1, &h.w);
+        ring.save(catch, &h.w);
+        let run = |h: &mut Harness| {
+            let x = h.w.fighter(giant).body.x;
+            for _ in catch..=until {
+                h.w.events.clear();
+                h.step(&[NO_INPUT; 4]);
+                assert!(h.w.actors.projectiles.iter().any(|(_, p)| {
+                    p.owner == Some(adam)
+                        && matches!(&p.ext, ProjectileExt::Chain(c)
+                        if c.starter == starter && c.caught == Some(ActorRef::Fighter(giant)))
+                }));
+                assert_eq!(has_buff(&h.w, giant, stun), !protected);
+                assert_eq!(has_buff(&h.w, giant, pull), protected);
+            }
+            if protected {
+                assert!(has_buff(&h.w, giant, bolts));
+                assert!(h.w.fighter(giant).body.x < x - 100.0, "the pull kept moving Giant");
+            }
+            hash_of(&h.w)
+        };
+        let before_throw = run(&mut h);
+        assert!(ring.load(catch, &mut h.w));
+        assert_eq!(run(&mut h), before_throw);
+    }
 }
 
 fn safe_state(h: &Harness, id: ProjectileId) -> &mvs_sim::chars::bugs::safe::BugsBunnySafe {

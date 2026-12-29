@@ -1,5 +1,4 @@
-//! Velma's police paths that no match runs (`chars/velma/police.rs`), on a fresh World of Velma against Shaggy: the call
-//! (the minion, her flags, the Delay 1), and the arrest (Buff_Arrested on the targeted enemy, the car's hold on it).
+//! Velma's police call and arrest, beam evidence, slow grenade and carry pose.
 //! Without a store the tests check nothing and say so.
 
 use mvs_sim::chars::velma::police::call_police;
@@ -25,6 +24,84 @@ fn pair() -> Option<(Harness, FighterId, FighterId)> {
     }
     let (v, s) = (h.fighter(0), h.fighter(1));
     Some((h, v, s))
+}
+
+/// VelmaChildBeam inherits SpawnProjectile from VelmaHealBeam. Its final blast drops one clue
+/// on either Steven or Watermelon. The charging hits drop none.
+#[test]
+fn the_relay_drops_evidence_on_steven_and_watermelon() {
+    use mvs_sim::actors::{ActorRef, WorldActorState};
+    use mvs_sim::chars::steven::steven_of;
+    use mvs_sim::chars::velma::evidence::{EVIDENCE_N, evidence_count};
+    use mvs_sim::setup::{INPUT_OPEN_TICKS, Rules, TeamStyle};
+    use mvs_sim::snapshot::SnapshotRing;
+    use mvs_sim::state::hash_of;
+
+    const FINAL: u32 = 207;
+    let setup = MatchSetup {
+        players: vec![player("velma", false), player("steven", false), player("shaggy", false), player("finn", false)],
+        team_style: TeamStyle::TwoVsTwo,
+        rules: Some(Rules { knockouts_to_win: 4.0, duration: 420.0, stocks: false }),
+        flow: true,
+        local_play: true,
+        allow_hazards: true,
+        ..MatchSetup::default()
+    };
+    let Some(mut h) = harness::fresh_on(&setup, 282204, "m011") else { return };
+    h.w.bot_trees = Some(std::sync::Arc::new(h.w.data.bot_trees.clone()));
+    let (velma, steven, shaggy) = (h.fighter(0), h.fighter(1), h.fighter(2));
+    for _ in 1..INPUT_OPEN_TICKS {
+        h.w.events.clear();
+        h.step(&[NO_INPUT; 4]);
+    }
+
+    // Shaggy steps into Velma's beam and Finn clears the line of fire. Only Steven's plant changes.
+    for plant in [false, true] {
+        let mut w = h.w.clone();
+        for t in 0..FINAL {
+            let mut input = [NO_INPUT; 4];
+            input[0].special = (95..169).contains(&t);
+            if t == 0 && plant {
+                input[1] = InputState { special: true, y: -1.0, ..NO_INPUT };
+            }
+            if (55..74).contains(&t) {
+                input[1].x = 1.0;
+            }
+            if t < 38 {
+                input[2].x = 1.0;
+            }
+            if t < 19 {
+                input[3].x = 1.0;
+            }
+            w.events.clear();
+            w.step(&input);
+            assert!(!w.actors.actors.iter().any(|(_, a)| a.cls == EVIDENCE_N), "early clue at {t}");
+        }
+        let melon = steven_of(&w, steven).unwrap().pawn.watermelon_steven;
+        assert_eq!(melon.is_some(), plant);
+        let target = melon.unwrap_or(steven);
+        let damage = w.fighter(target).stats.damage;
+        let count = evidence_count(&w, velma);
+        w.events.clear();
+        let mut ring = SnapshotRing::new(1, &w);
+        ring.save(FINAL, &w);
+        // The Watermelon's controller advances on confirmed ticks and lives outside the snapshot.
+        let controllers = w.pawn_ctl.clone();
+        w.step(&[NO_INPUT; 4]);
+        assert!(w.actors.actors.iter().any(|(_, a)| matches!(&a.state, WorldActorState::Beam(b)
+            if b.holder == Some(shaggy) && !b.on && b.last_hit == Some(ActorRef::Fighter(target)))));
+        assert_eq!(w.fighter(target).stats.damage - damage, 10.0);
+        let owners: Vec<_> =
+            w.actors.actors.iter().filter(|(_, a)| a.cls == EVIDENCE_N && !a.dead).map(|(_, a)| a.owner).collect();
+        assert_eq!(owners, [velma], "plant={plant}");
+        assert_eq!(evidence_count(&w, velma), count, "the clue must still be collected");
+        let after = hash_of(&w);
+        assert!(ring.load(FINAL, &mut w));
+        w.pawn_ctl = controllers;
+        w.events.clear();
+        w.step(&[NO_INPUT; 4]);
+        assert_eq!(hash_of(&w), after, "replay the final blast and its random draws");
+    }
 }
 
 /// SpawnPoliceServer: the minion made, her flag down, the call's Delay 1 running; a second call while it runs does

@@ -1068,6 +1068,15 @@ impl Bundle {
                     }
                 }
             }
+        } else if entry == "hud" {
+            // Wonder Woman's projectile dodge and Steven's fourth ability use the menu's star.
+            // Bind the existing texture or the cooldown widget keeps its Batman bomb brush.
+            const STAR: &str = "/Game/Panda_Main/UI/Assets/Icons/ui_icons_star.ui_icons_star";
+            if store.kind("texture").is_ok_and(|pack| pack.has(STAR)) {
+                b.textures
+                    .entry("ui_icons_star".into())
+                    .or_insert_with(|| TextureInfo { path: Some(STAR.into()), ..TextureInfo::default() });
+            }
         }
         Ok(b)
     }
@@ -1318,6 +1327,20 @@ impl Bundle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hud_binds_wonder_womans_dodge_star_and_batmans_bomb_separately() {
+        let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else { return };
+        let hud = Bundle::load(&store, "hud").expect("the HUD bundle");
+        let textures = store.kind("texture").expect("the texture pack");
+        for name in
+            ["ui_icons_star", "UI_AbilityIcons_WW_Whip", "UI_AbilityIcons_WW_Shield", "UI_AbilityIcons_Batman_Bomb"]
+        {
+            let path = hud.textures[name].entry();
+            assert_eq!(path.rsplit('.').next(), Some(name));
+            assert!(textures.has(path), "{path}");
+        }
+    }
 
     #[test]
     fn hand_placed_ground_still_needs_valid_scenery() {

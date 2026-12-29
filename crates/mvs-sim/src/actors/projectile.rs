@@ -95,9 +95,9 @@ pub struct Projectile {
     pub tl_playing: bool,
     pub attached: bool,
     pub socket: Option<i32>,
-    /// Attached to the owner's Disguise mesh (Comp_Spawner @720, @10581: a Spawner while BPI_CheckIsDisguised attaches
-    /// to the DisguiseMesh at its socket): `socket` is an index of the victim's sampler, read at the copy's pose.
-    pub on_copy: bool,
+    /// The victim whose DisguiseMesh supplied `socket` at spawn (Comp_Spawner @720, @10581).
+    /// The index belongs to that victim's sampler even if Trophy replaces the face.
+    pub on_copy: Option<FighterId>,
     /// `rel`: Y, Z.
     pub rel: (Real, Real),
     pub buff_home: Option<BuffHome>,
@@ -306,7 +306,7 @@ impl Projectile {
             tl_playing: false,
             attached: false,
             socket: None,
-            on_copy: false,
+            on_copy: None,
             rel: (0.0, 0.0),
             buff_home: None,
             sped_up: false,
@@ -1363,7 +1363,7 @@ pub fn make_projectile(
     } else {
         None
     };
-    pr.on_copy = copy_of.is_some();
+    pr.on_copy = copy_of;
     let bs = sampler(w, copy_of.unwrap_or(df));
     let si = socket_index(w, bs, &format!("socket:{}", n_socket.unwrap_or("")));
     pr.socket = sock(si);
@@ -1784,10 +1784,14 @@ fn follow_at(w: &World, p: &Projectile) -> (Real, Real, Real) {
         let b = &w.fighter(f).body;
         return (b.facing_dir, b.x + b.facing_dir * p.rel.0, crate::fighter::actor_y(w, f) + p.rel.1);
     }
-    if p.on_copy {
-        // Unverified: with the Disguise gone (its mesh component destroyed with the buff) the actor is taken to stay
-        // where it was.
-        return crate::combat::disguise::copy_attach_at(w, f, p.socket, p.rel).unwrap_or((p.facing, p.x, p.y));
+    if let Some(from) = p.on_copy {
+        // Unverified: when the original DisguiseMesh goes away, retain the last transform.
+        // Another face can have a different socket at the very same index.
+        let last = (p.facing, p.x, p.y);
+        if crate::combat::disguise::victim(w, f) != Some(from) {
+            return last;
+        }
+        return crate::combat::disguise::copy_attach_at(w, f, p.socket, p.rel).unwrap_or(last);
     }
     let s = char_def(w, f).mesh_scale;
     let (facing, _, _, _, _) = fighter_body(w, f);
@@ -1839,6 +1843,7 @@ pub fn attach_to_socket(w: &mut World, id: ProjectileId, f: FighterId, socket: &
     p.spawn_side = None;
     p.parent_fighter = if own { None } else { Some(f) };
     p.socket = si;
+    p.on_copy = None;
     p.rel = (rel_y, rel_z);
     p.attached_vel = Some((p.vx, p.vy));
     p.attached = true;

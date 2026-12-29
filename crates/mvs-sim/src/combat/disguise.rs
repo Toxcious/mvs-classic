@@ -1233,7 +1233,7 @@ pub fn victim(w: &World, f: FighterId) -> Option<FighterId> {
 /// under the socket times the mesh's world scale: the victim Mesh's RelativeScale3D (SDM@1073-1676, the mesh's
 /// relative transform) times the owner's size scale. At scale zero (outside a copied move: "Set Disguise Scale For
 /// Hit And Hurt Boxes" @59 SetRelativeScale3D(0)) the socket and the relative place collapse onto the mesh's
-/// origin. `None` without a Disguise.
+/// origin. `None` without a Disguise or if the socket index cannot be sampled on the active mesh.
 // Unverified: the socket's rotation is not applied to `rel` (as the pawn's own attached spawns: `rel` along the
 // facing and up).
 pub fn copy_attach_at(w: &World, f: FighterId, si: Option<i32>, rel: (Real, Real)) -> Option<(Real, Real, Real)> {
@@ -1246,12 +1246,20 @@ pub fn copy_attach_at(w: &World, f: FighterId, si: Option<i32>, rel: (Real, Real
     let k = crate::math::narrow(char_data(w, w.fighter(d.from).ch).def.mesh_scale) * fi.body.size_scale;
     let (mut fwd, mut up) = (0.0, 0.0);
     let b = sampler_of(w, d.from);
-    let at = si.and_then(|si| usize::try_from(si).ok()).map(|si| b.offsets[si] as usize);
+    let at = match si {
+        Some(i) => {
+            let offset = b.offsets.get(usize::try_from(i).ok()?)?;
+            Some(*offset as usize)
+        }
+        None => None,
+    };
     match (at, clone_pose(w, f, None, false)) {
         (Some(o), Some(pose)) => {
-            fwd = crate::real(pose[o]);
-            up = crate::real(pose[o + 1]);
+            let xy = pose.get(o..).and_then(|v| v.first_chunk::<2>()).copied();
             put_pose(w, pose);
+            let [x, y] = xy?;
+            fwd = crate::real(x);
+            up = crate::real(y);
         }
         (_, pose) => {
             if let Some(p) = pose {

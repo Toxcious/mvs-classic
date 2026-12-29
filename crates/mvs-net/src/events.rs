@@ -7,6 +7,7 @@
 
 use indexmap::IndexMap;
 use mvs_sim::Event;
+use mvs_sim::combat::hits::HitFeedback;
 use mvs_sim::events::{ElectricKind, Fid, NotifyRef, PopKind, SoundKey, UiAbilityOp, UiStateOp};
 use mvs_sim::names::Name;
 
@@ -423,12 +424,41 @@ pub fn hits_waiting(events: &[Event], remote: impl Fn(Fid) -> bool, any: bool) -
     waits.contains(&true).then_some(waits)
 }
 
+/// Include the hit's plain sounds, voice lines, rumble and decay text. Only the sim knows which of these the hit caused.
+/// A move's own cue can name the same fighter and play in the same tick.
+pub(crate) fn hits_waiting_with_feedback(
+    events: &[Event],
+    feedback: &[HitFeedback],
+    remote: impl Fn(Fid) -> bool,
+    any: bool,
+) -> Option<Vec<bool>> {
+    let mut waits = hits_waiting(events, &remote, any);
+    if any {
+        for cue in feedback {
+            if cue.queue.is_none() && (remote(cue.victim) || cue.attacker.is_some_and(&remote)) {
+                waits.get_or_insert_with(|| vec![false; events.len()])[cue.index] = true;
+            }
+        }
+    }
+    waits
+}
+
 /// Events of a predicted tick that wait for its confirmation whatever the tick holds: what a guess can get wrong and
 /// nothing takes back. The match's end (`MatchOver`, `MatchEnd`) and the losers it abducts (`Abduct`: a time-up's
 /// winners come from the scores, which a guess can move); every score the HUD keeps until the next (`TeamScore`: a
 /// ring-out's point in each team style, a Free For All bonus, its leader moved by a hit's damage; `Stocks`;
 /// `MatchPoint`). The port's own: the beta's servers ruled the scores.
 pub fn confirmed_only(e: &Event) -> bool {
+    // A predicted impact can destroy a projectile that a ruled dodge leaves flying. Its loop may have started
+    // before the rollback window, so there is no start to replay. Hold the stop until the end is confirmed.
+    // These keys include the spawn sequence (also the rocket's descent loop), so the stop cannot cut off the
+    // next shot. A predicted launch still plays at once and undo can stop it if the launch itself disappears.
+    if let Event::SoundStop { key, .. } = e {
+        // InterruptVO must also wait for a hit's line to start. Each speaker numbers its lines in order.
+        return key.tag == mvs_sim::name!("proj")
+            || key.tag == mvs_sim::name!("proj#d")
+            || key.tag == mvs_sim::name!(":vo");
+    }
     matches!(
         e,
         Event::MatchOver { .. }
@@ -449,8 +479,8 @@ pub fn confirmed_only(e: &Event) -> bool {
 /// takes back ([`undo`]: its death voice, its `mix_stop_all_character_sfx`, its sound stops); the scores wait in any
 /// tick ([`confirmed_only`]). A guess the ruled run turns into a recovery would otherwise have shown the blast and
 /// given the point to a fighter that comes back. Switches that `undo` takes back are left to it, and so are a keyed
-/// sound and another fighter's ends (holding a start, or an end ahead of a new start of the same thing, would let the
-/// tick that does not wait come first). They play the frame the tick is confirmed, a round trip late at the most, and
+/// sound and another fighter's ends except for stops held by [`confirmed_only`]. Holding an end ahead of a new
+/// start with the same key would let the start come first. The held events play when the tick is confirmed, and
 /// never when the ruled run has no ring-out there. The port's own: the beta's servers ruled the ring-outs.
 pub fn ring_out_waiting(events: &[Event], any: bool) -> Option<Vec<bool>> {
     if !any {
@@ -634,7 +664,17 @@ mod tests {
     /// A tick shown as the session shows it: on a predicted tick (`fin` false) the hit one-shots of slot 1 (the remote
     /// player; 0 is this peer's, 2 a bot), a ring-out's events and the `confirmed_only` ones wait.
     fn show(log: &mut EventLog, tick: u32, events: &[Event], fin: bool) -> Vec<Event> {
-        let waits = if fin { None } else { hits_waiting(events, |f| f == 1, true) };
+        show_with_feedback(log, tick, events, fin, &[])
+    }
+
+    fn show_with_feedback(
+        log: &mut EventLog,
+        tick: u32,
+        events: &[Event],
+        fin: bool,
+        feedback: &[HitFeedback],
+    ) -> Vec<Event> {
+        let waits = if fin { None } else { hits_waiting_with_feedback(events, feedback, |f| f == 1, true) };
         let rings = if fin { None } else { ring_out_waiting(events, true) };
         let only = |i: usize| !fin && confirmed_only(&events[i]);
         let taken = log.take(tick, events, |i| {
@@ -695,6 +735,131 @@ mod tests {
 
     fn hit_sounds(out: &[Event]) -> usize {
         out.iter().filter(|e| matches!(e, Event::Sound { hit: Some(_), .. })).count()
+    }
+
+    #[test]
+    fn a_moves_startup_stays_immediate_when_its_impact_waits() {
+        let rumble = |fighter, name| Event::Rumble {
+            fighter,
+            name: Name(name),
+            looping: false,
+            tag: Name::NONE,
+            ignore_time_dilation: false,
+            play_while_paused: false,
+        };
+        for (attacker, victim) in [(0, 1), (1, 0)] {
+            let mut log = EventLog::new();
+            let startup = vec![rumble(attacker, 1), sound(attacker, 2)];
+            let mut hit = hit_of(attacker, victim);
+            let first = startup.len() + hit.len();
+            hit.extend([
+                sound(attacker, 3),
+                sound(attacker, 4),
+                rumble(attacker, 5),
+                rumble(victim, 6),
+                Event::PopText { fighter: attacker, kind: PopKind::AttackDecay, stacks: 4.0, gain: None, params: None },
+            ]);
+            let mut all = startup.clone();
+            all.extend(hit.clone());
+            let feedback: Vec<_> = (first..all.len())
+                .map(|index| HitFeedback { index, queue: None, attacker: Some(attacker), victim })
+                .collect();
+            let mut dodge = startup.clone();
+            dodge.extend(dodge_of(victim));
+            assert_eq!(show_with_feedback(&mut log, 10, &all, false, &feedback), startup);
+            assert_eq!(show(&mut log, 10, &dodge, true), dodge_of(victim));
+            assert_eq!(show(&mut log, 11, &dodge, false), startup);
+            assert_eq!(show(&mut log, 11, &all, true), hit);
+            assert!(show(&mut log, 11, &all, true).is_empty());
+            assert_eq!(show_with_feedback(&mut log, 12, &all, false, &feedback), startup);
+            assert_eq!(show(&mut log, 12, &all, true), hit);
+            assert!(show(&mut log, 12, &all, true).is_empty());
+            assert_eq!(hits_waiting_with_feedback(&all, &feedback, |_| false, true), None);
+        }
+    }
+
+    #[test]
+    fn a_dodged_sandwich_keeps_only_the_later_destruction_sound() {
+        use mvs_sim::input::NO_INPUT;
+        use mvs_sim::setup::{INPUT_OPEN_TICKS, MatchPlayer, MatchSetup, Rules, TeamStyle};
+        use mvs_sim::{InputState, World};
+
+        let setup = MatchSetup {
+            players: [("shaggy", 0), ("batman", 1)]
+                .into_iter()
+                .map(|(key, team)| MatchPlayer { character: Some(key.into()), team: Some(team), ..Default::default() })
+                .collect(),
+            team_style: TeamStyle::OneVsOne,
+            rules: Some(Rules { knockouts_to_win: 3.0, duration: 420.0, stocks: false }),
+            flow: true,
+            allow_hazards: true,
+            ..Default::default()
+        };
+        // The hit also wins the roll for the attacker's voice line.
+        let Some(mut h) = mvs_sim_trace::harness::fresh_on(&setup, 2_800_102, "m011") else { return };
+        let w = &mut h.w;
+        for _ in 1..INPUT_OPEN_TICKS {
+            w.events.clear();
+            w.step(&[NO_INPUT; 2]);
+        }
+        for t in 0..50 {
+            w.events.clear();
+            let throw = InputState { y: -1.0, special: true, ..NO_INPUT };
+            w.step(&[if t == 4 { throw } else { NO_INPUT }, NO_INPUT]);
+        }
+        w.events.clear();
+        let mut predicted = w.clone();
+        predicted.predicted = true;
+        predicted.step(&[NO_INPUT; 2]);
+        let cues = |world: &World, events: &[Event]| {
+            let mut counts = [0; 4];
+            for e in events {
+                match e {
+                    Event::Rumble { fighter: 1, .. } => counts[0] += 1,
+                    Event::Sound { ev, hit: None, .. } => match world.names.str(*ev) {
+                        "sfx_cha_shaggy_sandwich_hit" => counts[1] += 1,
+                        "sfx_cha_shaggy_sandwich_impact" => counts[2] += 1,
+                        _ => {}
+                    },
+                    Event::SoundStart { fighter: 0, key, .. } if key.tag == mvs_sim::name!(":vo") => counts[3] += 1,
+                    _ => {}
+                }
+            }
+            counts
+        };
+        let mut log = EventLog::new();
+        let guessed = show_with_feedback(&mut log, 50, &predicted.events, false, &predicted.scratch.hit_feedback);
+        assert_eq!(cues(&predicted, &predicted.events), [1; 4]);
+        assert_eq!(cues(&predicted, &guessed), [0; 4]);
+        w.step(&[NO_INPUT, InputState { x: -1.0, dodge: true, ..NO_INPUT }]);
+        let ruled = show(&mut log, 50, &w.events, true);
+        assert!(ruled.iter().any(|e| matches!(e, Event::EvadeFx { fighter: 1 })));
+        assert_eq!(cues(w, &ruled), [0; 4]);
+        w.predicted = true;
+        for t in 51..=71 {
+            w.events.clear();
+            w.step(&[NO_INPUT; 2]);
+            let shown = show_with_feedback(&mut log, t, &w.events, false, &w.scratch.hit_feedback);
+            assert_eq!(cues(w, &shown), [0, 0, i32::from(t == 71), 0]);
+        }
+    }
+
+    #[test]
+    fn a_hit_voice_plays_before_its_interruption() {
+        let mut log = EventLog::new();
+        let key = SoundKey { tag: mvs_sim::name!(":vo"), n: 1 };
+        let start = [Event::SoundStart { fighter: 0, ev: Name(42), key }];
+        let stop = [Event::SoundStop { fighter: 0, key, fade: Some(0.01), ev: None, curve: None, cut: false }];
+        let feedback = [HitFeedback { index: 0, queue: None, attacker: Some(0), victim: 1 }];
+        assert!(show_with_feedback(&mut log, 50, &start, false, &feedback).is_empty());
+        assert!(show(&mut log, 51, &stop, false).is_empty());
+        assert_eq!(show(&mut log, 50, &start, true), start);
+        assert_eq!(show(&mut log, 51, &stop, true), stop);
+        assert!(show(&mut log, 51, &stop, true).is_empty());
+        // A line outside the hit still starts immediately and can be taken back.
+        let next = [Event::SoundStart { fighter: 0, ev: Name(43), key: SoundKey { n: 2, ..key } }];
+        assert_eq!(show(&mut log, 52, &next, false), next);
+        assert_eq!(show(&mut log, 52, &[], true), [undo(&next[0]).expect("the next line's stop")]);
     }
 
     #[test]
@@ -816,6 +981,43 @@ mod tests {
             vec![Event::TeamScore { team: 2, score: 1.0, is_leader: true, tied: true }, Event::Abduct { fighter: 1 }];
         assert_eq!(show(&mut log, 30, &tick, false), vec![]);
         assert_eq!(show(&mut log, 30, &tick, true), tick);
+    }
+
+    #[test]
+    fn a_projectile_loop_survives_a_predicted_hit_until_the_ruled_end() {
+        let mut log = EventLog::new();
+        let key = SoundKey { tag: mvs_sim::name!("proj"), n: 7 };
+        let start = [Event::SoundStart { fighter: 0, ev: mvs_sim::name!("sfx_cha_shaggy_sandwich_loop"), key }];
+        let stop = [Event::SoundStop { fighter: 0, key, fade: None, ev: None, curve: None, cut: false }];
+        assert_eq!(show(&mut log, 22, &start, false), start);
+        assert!(show(&mut log, 22, &start, true).is_empty());
+        log.forget(22);
+        // The defender dodged. The corrected line never starts this loop again.
+        assert!(show(&mut log, 50, &stop, false).is_empty());
+        assert!(show(&mut log, 50, &[], true).is_empty());
+        // The actual end waits, then goes out once even on a second pass over that tick.
+        assert!(show(&mut log, 71, &stop, false).is_empty());
+        assert_eq!(show(&mut log, 71, &stop, true), stop);
+        assert!(show(&mut log, 71, &stop, true).is_empty());
+    }
+
+    #[test]
+    fn a_projectile_loop_ends_once_with_its_owner_or_its_retracted_launch() {
+        let mut log = EventLog::new();
+        let key = SoundKey { tag: mvs_sim::name!("proj#d"), n: 8 };
+        let start = [Event::SoundStart { fighter: 0, ev: mvs_sim::name!("sfx_cha_bugs_rocketride_loop_down"), key }];
+        let stop = undo(&start[0]).expect("the launch can be taken back");
+        let end = [stop.clone(), Event::Ko { fighter: 0 }];
+        assert_eq!(show(&mut log, 10, &start, false), start);
+        assert!(show(&mut log, 11, &end[..1], false).is_empty());
+        assert!(show(&mut log, 11, &end, false).is_empty());
+        assert_eq!(show(&mut log, 10, &[], true), [stop]);
+        assert!(show(&mut log, 11, &[], true).is_empty());
+
+        let mut log = EventLog::new();
+        assert_eq!(show(&mut log, 10, &start, true), start);
+        assert!(show(&mut log, 11, &end, false).is_empty());
+        assert_eq!(show(&mut log, 11, &end, true), end);
     }
 
     #[test]

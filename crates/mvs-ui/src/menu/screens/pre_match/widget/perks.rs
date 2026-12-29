@@ -22,7 +22,7 @@ impl PreMatch {
         })
     }
 
-    /// A player's card: the selection's info and the perks it locked (none yet: empty slots).
+    /// A player's card: the selection's info and the perks previewed or locked (none yet: empty slots).
     pub(super) fn fill_loadout(&self, cx: &mut Cx<'_>, lo: WidgetId, a: usize, perks: bool) {
         let sel = self.selection_of(cx, a);
         cx.visit::<PerksLoadout, _>(lo, |l, _| l.selection = sel);
@@ -84,7 +84,6 @@ impl PreMatch {
             l.equipped_perks(true).into_iter().flatten().map(|p| p.id).collect()
         };
         let eq = find(cx, "UI_Perks_Equipper_P0");
-        let own_lo = cx.view.tree().find_in(eq, "UI_Perks_Loadout");
         let ally_lo = find(cx, ALLY_PREVIEW);
         let [p0, p1, p2, p3] = LOADOUTS.map(|n| find(cx, n));
         let set = |cx: &mut Cx<'_>, w: WidgetId, list: &[String]| {
@@ -92,6 +91,12 @@ impl PreMatch {
         };
         if !layout.lone_own() {
             // PM@117659-117774
+            // After match.start the local card holds the accepted slots. The page can have a later edit.
+            let own_lo = if self.start_perks.is_some() && matches!(self.state, PERKS_CONFIRMED | REVEALING_PERKS) {
+                p0
+            } else {
+                cx.view.tree().find_in(eq, "UI_Perks_Loadout")
+            };
             let own = cx.visit::<PerksLoadout, _>(own_lo, ids).unwrap_or_default();
             set(cx, ally_lo, &own);
             set(cx, p2, &own);
@@ -202,6 +207,10 @@ impl PreMatch {
         } else if (CONFIRMING_CHARACTER..=MATCHMAKING).contains(&s) {
             set_vis_all(cx, &["EditPerksP0", "ShowMoveListP0"], Vis::Visible);
         } else if s == CHOOSING_PERKS {
+            if self.start_perks.is_some() {
+                // apply_start_perks supplies the local lock once the server has started the match.
+                return;
+            }
             // HandlePerksLocked (the server's): the four slots, '' an empty one
             self.hook(cx, PreMatchCmd::PerksLocked(ids.iter().map(|x| x.clone().unwrap_or_default()).collect()));
             self.lock_mine(cx, ids);
@@ -213,19 +222,23 @@ impl PreMatch {
         cx.view.delay(0.2, Handler { owner: me, id: D_PERKS_FOCUS });
     }
 
-    pub(super) fn lock_mine(&mut self, cx: &mut Cx<'_>, ids: Vec<Option<String>>) {
+    pub(super) fn set_local_loadout(&mut self, cx: &mut Cx<'_>, ids: Vec<Option<String>>) {
         let at = self.setup.me;
         self.sels[at].perks = ids;
+        let lo = self.loadout(cx, 0);
+        self.fill_loadout(cx, lo, at, true);
+        self.reveal_card(cx, at);
+    }
+
+    pub(super) fn lock_mine(&mut self, cx: &mut Cx<'_>, ids: Vec<Option<String>>) {
         let p0 = Self::player_info_w(cx, 0);
         cx.visit::<PMPlayerInfo, _>(p0, |p, cx| p.force_show_diamond(cx));
         for p in 0..=3 {
             Manager::unfocus_all(cx, p);
         }
-        let lo = self.loadout(cx, 0);
-        self.fill_loadout(cx, lo, at, true);
-        self.reveal_card(cx, at);
+        self.set_local_loadout(cx, ids);
         self.set_state(cx, PERKS_CONFIRMED);
-        self.player_locked_perks(cx, at);
+        self.player_locked_perks(cx, self.setup.me);
     }
 
     /// The bots' perks (a local game): CoopVsAIManager OnPlayersReadyForMatchmaking CO@6475 -> PerkSelectDelay 5.0 s

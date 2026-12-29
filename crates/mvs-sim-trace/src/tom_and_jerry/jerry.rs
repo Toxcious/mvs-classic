@@ -26,7 +26,7 @@ macro_rules! jerry_keys {
             "pickWait" = pick_wait, "prevHitTime" = prev_hit_time, "prevNx" = prev_nx, "prevNy" = prev_ny,
             "racket" = racket, "resetJerry" = reset_jerry, "rocket" = rocket, "rotPitch" = rot_pitch,
             "rotYaw" = rot_yaw, "sliding" = sliding, "tennisBall" = tennis_ball, "trail" = trail,
-            "wallSliding" = wall_sliding, "wasRungOut" = was_rung_out,
+            "wallSliding" = wall_sliding, "wasRungOut" = was_rung_out, "noCollision" ~ no_collision,
         )
     };
 }

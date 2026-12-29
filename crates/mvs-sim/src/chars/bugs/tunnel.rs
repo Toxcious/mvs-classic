@@ -103,7 +103,8 @@
 // body that generates overlap events and answers HitBox (`capsule_x_begin_overlaps`), inside the moves of the
 // projectiles (the safe included, not BugsBunny_SafeDrop's marker); an item (its Sphere, out of a hand) is met at the
 // tunnel's step, a frame after the move the build meets it in. Harley's bomb is tested after its step and buff pass.
-// Other world actors are not met. A projectile spawned inside it is met after its first move.
+// Jerry is tested after his move, before pickup and hits. Other world actors are not met. A projectile spawned
+// inside it is met after its first move.
 // Deviation: (b) the Box's overlaps are tested once a frame in the tunnel's step (begin / end by the list of the last
 // step); the engine updates them inside each mover's move. GetOverlappingActors' order is the trace gather's
 // (`box_overlap_actors`). Unverified: that a fighter's capsule overlaps the Portal channel and a projectile's HurtBox
@@ -856,10 +857,12 @@ fn tunnel_step(w: &mut World, id: ActorId) {
     }
 }
 
-/// HarleyBomb's ProjectileDestructible HurtBox can meet ProjectileOverlap even with its Capsule set to PhysicsOnly.
+/// HarleyBomb's HurtBox and Jerry's ProjectileHurtBox both answer ProjectileOverlap. The movement
+/// check at @10913â€“11196 admits the bomb's simulating root or Jerry's active ProjectileMovement.
 fn spawned_moved(w: &mut World, id: ActorId, other: ActorRef) {
     if let ActorRef::Actor(i) = other
-        && w.actors.actors.get(i).is_some_and(|a| a.class == WorldActorClass::HarleyBomb)
+        && let Some(a) = w.actors.actors.get(i)
+        && (a.class == WorldActorClass::HarleyBomb || matches!(a.state, WorldActorState::JerryActor(_)))
     {
         let now = overlapping(w, id);
         overlap_test(w, id, other, &now);

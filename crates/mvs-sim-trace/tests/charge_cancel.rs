@@ -13,6 +13,7 @@ fn repress() -> InputState {
             btns: [Some(Btn::Special), None, None, None, None],
             len: 1,
             repressed: Some(AttackBtn::Special),
+            ..Order::default()
         }),
         ..HELD
     }
@@ -51,6 +52,15 @@ fn releasing_then_pressing_special_jumps_the_active_rage_section() {
     h.step(&[repress(), HELD]);
     assert!(h.w.fighter(held).rage.rage_charging);
     assert_eq!(position(&h, active), released, "the release precedes the fresh Special press");
+
+    // Both releases occur while another binding holds Special. The active listener still receives Special.
+    assert!(ring.load(0, &mut h.w));
+    let mut both = HELD;
+    both.release(AttackBtn::Attack);
+    both.release(AttackBtn::Special);
+    h.step(&[both, HELD]);
+    assert_eq!(position(&h, active), released);
+    assert_eq!(h.w.fighter(active).branching.button_states.unwrap_or(0) & 2, 0);
 }
 
 #[test]

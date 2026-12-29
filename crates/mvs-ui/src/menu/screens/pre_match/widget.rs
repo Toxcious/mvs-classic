@@ -1410,8 +1410,8 @@ impl PreMatch {
                 set_vis(cx, "GN_PerkSpacer", Vis::Collapsed);
                 if let Some(a) = self.ally() {
                     let lo = self.loadout(cx, 4);
-                    let locked = self.sels[a].perks_locked;
-                    self.fill_loadout(cx, lo, a, locked);
+                    // A preview can reach us during the face-off, before either player locks.
+                    self.fill_loadout(cx, lo, a, true);
                     cx.visit::<PerksLoadout, _>(lo, |l, cx| l.update_character_info(cx));
                 }
                 // a rematch PM@40666: ShowPerksNow at once; a queue PM@40681-40745: the map's reveal first, then ShowPerksNow

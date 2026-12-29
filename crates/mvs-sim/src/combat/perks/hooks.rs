@@ -212,6 +212,15 @@ pub fn armor_pack(w: &World, d: impl Vals, field: &str) -> ArmorPack {
 // Unverified: a Destructible is taken as on every spawned actor (SpawnedActorParent's); every port actor that deals a
 // hit as a SpawnedActorParent child.
 
+/// BuffOwner.GetInstigator() at impact. A teammate can own a projectile whose instigator is the original passer.
+// Unverified: other actors use their owner, including a thrown item's last thrower.
+pub(super) fn projectile_instigator(w: &World, a: ActorRef) -> Option<FighterId> {
+    match a {
+        ActorRef::Projectile(id) => w.actors.projectiles.get(id).and_then(crate::actors::projectile::instigator),
+        _ => crate::actors::world_actor::actor_owner(w, a),
+    }
+}
+
 /// `projectileDealer`.
 pub fn projectile_dealer(w: &World, a: ActorRef) -> bool {
     if matches!(a, ActorRef::Item(_)) {

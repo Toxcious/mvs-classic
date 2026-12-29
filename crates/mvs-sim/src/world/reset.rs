@@ -479,7 +479,7 @@ pub fn new_pawn(w: &mut World, f: FighterId, x: Real, y: Real, facing: Real) {
         // a new pawn's DamageManager: both DoOnce gates open (@957-982 / @4793)
         fr.charge.charge_hit_small_at = 0.0;
         fr.charge.charge_hit_large_at = 0.0;
-        fr.stats.temp_health.clear(); // a new pawn's Comp_Armor has no TempHealthPack
+        fr.stats.clear_temp_health(); // a new pawn's Comp_Armor has no TempHealthPack
         // A new pawn's Comp_Pawn_AbilityManager: new containers, and CreateAbilities' Delay(1.0) before
         // HandlePreSpawnCooldowns again. The old pawn's cooldowns end with it.
         fr.abilities.abilities = abilities;

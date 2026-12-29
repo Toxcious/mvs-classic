@@ -4,13 +4,13 @@
 use mvs_sim::World;
 use mvs_sim::chars::steven::state::PendingSpawn;
 use mvs_sim::chars::steven::{steven_of, steven_w};
-use mvs_sim::combat::buffs::buff_signal;
+use mvs_sim::combat::buffs::{buff_signal, has_buff};
 use mvs_sim::combat::phases::{PendingHit, run_pending_hits};
 use mvs_sim::fighter::FighterId;
 use mvs_sim::fighter::control::set_ability_cooldown;
-use mvs_sim::input::NO_INPUT;
+use mvs_sim::input::{InputState, NO_INPUT};
 use mvs_sim::registry::signals::{BuffSignal, BuffSignalArg};
-use mvs_sim::setup::{MatchPlayer, MatchSetup, TeamStyle};
+use mvs_sim::setup::{INPUT_OPEN_TICKS, MatchPlayer, MatchSetup, Rules, TeamStyle};
 use mvs_sim::world::spawning::comp_spawn_projectile;
 use mvs_sim_trace::harness;
 
@@ -87,6 +87,51 @@ fn refund(projectile: bool) {
 #[test]
 fn dodge_refund_skips_the_watermelon() {
     refund(false);
+}
+
+#[test]
+fn aryas_neutral_dodge_grants_turn_attack_to_steven_but_skips_his_watermelon() {
+    let players = ["marvin", "arya", "superman", "steven"]
+        .into_iter()
+        .zip([0, 1, 0, 1])
+        .map(|(name, team)| MatchPlayer { character: Some(name.into()), team: Some(team), ..MatchPlayer::default() })
+        .collect();
+    let setup = MatchSetup {
+        players,
+        team_style: TeamStyle::TwoVsTwo,
+        rules: Some(Rules { knockouts_to_win: 4.0, duration: 420.0, stocks: false }),
+        flow: true,
+        local_play: true,
+        allow_hazards: true,
+        ..MatchSetup::default()
+    };
+    let Some(mut h) = harness::fresh_on(&setup, 2_804_560, "m011") else { return };
+    h.w.bot_trees = Some(std::sync::Arc::new(h.w.data.bot_trees.clone()));
+    let (marvin, arya, steven) = (h.fighter(0), h.fighter(1), h.fighter(3));
+    for _ in 1..INPUT_OPEN_TICKS {
+        h.step(&[NO_INPUT; 4]);
+    }
+    for t in 0..=211 {
+        let mut input = [NO_INPUT; 4];
+        if t == 0 {
+            input[3] = InputState { special: true, y: -1.0, ..NO_INPUT };
+        }
+        if (5..=94).contains(&t) || t == 204 {
+            input[2].x = 1.0;
+        }
+        input[2].attack = t == 204;
+        input[1].dodge = t == 209;
+        h.step(&input);
+    }
+    let melon = steven_of(&h.w, steven).unwrap().pawn.watermelon_steven.expect("Watermelon spawned");
+    let turn = h.w.lit("Buff_TurnEnemyAwayOnHit_C");
+    assert_eq!([arya, steven, melon].map(|f| has_buff(&h.w, f, turn)), [true, true, false]);
+    for _ in 212..=385 {
+        h.step(&[NO_INPUT; 4]);
+    }
+    let target = h.w.fighter(marvin);
+    assert_eq!(target.stats.damage, 5.0, "the Watermelon's punch still hits");
+    assert_eq!(target.body.facing_dir, 1.0, "the punch leaves Marvin facing right");
 }
 
 #[test]

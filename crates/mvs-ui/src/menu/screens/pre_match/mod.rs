@@ -28,6 +28,7 @@ use crate::menu::pictures::{roster_pictures, skin_pictures};
 use crate::menu::scene::SceneCmd;
 use crate::menu::screen::MenuScreen;
 use crate::menu::view::MenuView;
+use crate::menu::widgets::end_of_game::EogState;
 use crate::slate::WidgetId;
 use setup::{PreMatchCall, PreMatchEnd, PreMatchSetup, PreMatchStart};
 
@@ -105,6 +106,14 @@ fn is_rematch(setup: &PreMatchSetup) -> bool {
     }
 }
 
+/// UI_PreMatch @13647-13730 clears EOGDataCache on a new set. A fresh search from Home can
+/// follow an abandoned rematch. Returning from the Lab continues the same search.
+fn clear_previous_set(setup: &PreMatchSetup, eog: &mut EogState) {
+    if setup.net.as_ref().and_then(|n| n.queue.as_ref()).is_some_and(|q| q.resume.is_none()) {
+        eog.cache.clear();
+    }
+}
+
 /// A bot's name is its character's DisplayName, from the same data on every peer; a character
 /// the menu data does not have keeps the lobby's name.
 /// Deviation: in the build the name is the backend's User.Username of the bot, which no file of it holds.
@@ -132,6 +141,7 @@ pub fn bot_username(
 pub fn show(screen: &mut MenuScreen, run: &mut MenuRun<'_>, start: PreMatchStart) -> PreMatchScreen {
     let PreMatchStart { mut setup, lobby } = start;
     screen.with_cx(run, |cx| {
+        clear_previous_set(&setup, &mut cx.view.session.eog);
         cx.view.manager.fader = 1.0;
         // (an arcade round's bot keeps the run's name)
         let arcade = setup.arcade.is_some();
@@ -383,6 +393,30 @@ fn start_match(
 mod tests {
     use super::*;
     use setup::PreMatchPlayer;
+
+    #[test]
+    fn a_fresh_search_discards_the_old_set_but_a_rematch_and_lab_return_keep_it() {
+        use crate::menu::online::{PreMatchNet, QueueResume, QueueSetup};
+        use mvs_protocol::online::QueueMode;
+
+        for mode in [QueueMode::OneVOne, QueueMode::TwoVTwo] {
+            for won in [false, true] {
+                let mut eog = EogState { cache: vec![won], ..Default::default() };
+                let mut setup = PreMatchSetup { net: Some(PreMatchNet { queue: None }), ..Default::default() };
+                clear_previous_set(&setup, &mut eog);
+                assert_eq!(eog.cache, [won], "rematch");
+                let search =
+                    |resume| PreMatchNet { queue: Some(QueueSetup { modes: vec![mode], party: None, resume }) };
+                setup.net = Some(search(Some(QueueResume { start: 0.0, pick: None })));
+                clear_previous_set(&setup, &mut eog);
+                assert_eq!(eog.cache, [won], "return from the Lab");
+                setup.net = Some(search(None));
+                clear_previous_set(&setup, &mut eog);
+                eog.cache.push(won);
+                assert_eq!(eog.set_scores(), (i32::from(won), i32::from(!won)), "first game of the new set");
+            }
+        }
+    }
 
     fn member(id: &str) -> PartyMember {
         PartyMember { id: id.into(), name: format!("{id} name"), icon: format!("{id} icon") }

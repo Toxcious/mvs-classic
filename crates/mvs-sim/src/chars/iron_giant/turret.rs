@@ -27,7 +27,7 @@ use crate::fighter::anim::grouped::play_grouped;
 use crate::fighter::anim::visibility::{add_invisibility, remove_invisibility};
 use crate::fighter::anim::{OpenPose, put_pose, sampled_boxes};
 use crate::fighter::common::{actor_def, data_of, warn_text};
-use crate::fighter::control::{has_ability_resources, raw_press_dir, trigger_ability};
+use crate::fighter::control::{has_ability_resources, pressed, trigger_ability};
 use crate::fighter::moves::{
     V2, clear_gravity_override, disable_movement, enable_falling, override_gravity, recall_move, reset_jump_counts,
 };
@@ -35,7 +35,7 @@ use crate::fighter::{
     FighterId, actor_collision_off, actor_y, cap_radius, capsule_half, facing, grapple_off, grapple_on, hold_def,
     in_hitstun, latent, mesh_wx, mesh_wy, no_collision,
 };
-use crate::input::Dir;
+use crate::input::{AttackBtn, Btn};
 use crate::math::ue::{SMALL_NUMBER, safe_normal, size2d};
 use crate::math::{max, to_int32};
 use crate::name;
@@ -98,7 +98,9 @@ pub struct AllyTurret {
     /// The teammates overlapping at the last tick, by their ids (`Fighter.id`).
     pub over: Vec<i32>,
     pub jump_on_ally: Option<FighterId>,
-    /// jumpOnAlly's attack (1) and item (2) buttons at the last tick.
+    /// JumpIn accepted a press. The turret applies it on this frame's component tick.
+    boarding: bool,
+    /// The trace's snapshot of JumpOnAlly's attack (1) and item (2) buttons.
     pub ally_prev: i32,
     pub has_pilot: bool,
     pub pilot: Option<FighterId>,
@@ -147,6 +149,7 @@ impl Default for AllyTurret {
             seed: false,
             over: Vec::new(),
             jump_on_ally: None,
+            boarding: false,
             ally_prev: 0,
             has_pilot: false,
             pilot: None,
@@ -277,6 +280,7 @@ fn block_pilot_enter(t: &mut AllyTurret) {
     t.seed = false;
     t.over.clear();
     t.jump_on_ally = None;
+    t.boarding = false;
 }
 
 /// JumpOnUiMulticast(ally, false) (@8055): AutoFireTimer cleared, the label destroyed.
@@ -423,10 +427,6 @@ fn overlap_events(w: &mut World, f: FighterId, ready: bool) {
     for &o in &all {
         let oid = w.fighter(o).id;
         let alt = giant_of(w, o).is_some_and(|g| g.alternate_mode);
-        let bits = {
-            let i = &w.fighter(o).controls.inp;
-            i32::from(i.attack) | (i32::from(i.item) << 1)
-        };
         let t = state(w, f);
         let (was, is) = (t.over.contains(&oid), now.contains(&oid));
         if is && !was {
@@ -438,13 +438,16 @@ fn overlap_events(w: &mut World, f: FighterId, ready: bool) {
                 continue;
             }
             t.jump_on_ally = Some(o);
-            t.ally_prev = bits;
         } else if was && !is && t.jump_on_ally == Some(o) {
             jump_on_ui_off(t);
             t.jump_on_ally = None;
         }
     }
     state(w, f).over = now;
+    if let Some(a) = state(w, f).jump_on_ally {
+        let i = w.fighter(a).controls.inp;
+        state(w, f).ally_prev = i32::from(i.attack) | (i32::from(i.item) << 1);
+    }
 }
 
 /// The ally's bound inputs. JumpInCheck (@13394), on InputPreTriggered: input type 0 (the normal attack) with
@@ -456,31 +459,21 @@ fn overlap_events(w: &mut World, f: FighterId, ready: bool) {
 /// 500)) (@6364) and PlayMontageMulticast(C017_WeaponMode_In_Tenticle_Montage) (@6669). The reticle's BeginPlay calls
 /// SetReticleControl(self) (C017_Pilot_Reticle @1204 -> @9226): AimLocation = its location and the component's tick
 /// on.
-// Deviation: the ally's presses are read at the component's tick from the buttons' rising edges (InputPreTriggered is
-// the first statement of NormalAttackPressedLogic, BaseFighter @126257, before any state test; the press's own attack
-// has started by then and the buff's stun stops it); ItemInputPressed (ItemInputPressMulticast @173979, from the item
-// press's flow @68465) is taken as every Item press, the flow's own gate ahead of it is not read. A bot ally never
-// climbs in.
+// Deviation: a bot ally never climbs in.
 // Unverified: the corners are taken as the bounds of BlastBoxPlayerExit's CollisionComp (the World's blast).
 /// The reticle's start is the spawner's place for a spawn without a socket and without a world transform (Comp_Spawner
 /// HandleActorPostSpawn @1083-2417: the owner's location - (0, 0, 100) + the translation, its Y to the owner's front).
-fn ally_inputs(w: &mut World, f: FighterId) {
-    let Some(a) = state(w, f).jump_on_ally else { return };
-    let i = w.fighter(a).controls.inp;
-    let cur = i32::from(i.attack) | (i32::from(i.item) << 1);
-    let t = state(w, f);
-    let pressed = cur & !t.ally_prev;
-    t.ally_prev = cur;
-    if w.fighter(a).controls.bot_controlled || pressed == 0 {
-        return;
-    }
-    // The attack press (@13394-13989): Neutral and the ally's own AttackPicksUpItems.
-    if pressed & 2 == 0 && (raw_press_dir(w, a) != Dir::Neutral || !w.fighter(a).controls.prefs.attack_picks_up_items) {
+fn request_boarding(w: &mut World, f: FighterId, a: FighterId) {
+    if !turret(w, f).is_some_and(|t| t.enter && t.jump_on_ally == Some(a)) || w.fighter(a).controls.bot_controlled {
         return;
     }
     if in_hitstun(w, a) || giant_of(w, a).is_some_and(|g| g.alternate_mode) {
         return;
     }
+    state(w, f).boarding = true;
+}
+
+fn jump_in(w: &mut World, f: FighterId, a: FighterId) {
     state(w, f).pilot = Some(a);
     let b = spawn_buff(w, a, name!("Buff_C017_Ally_Pilot_C"), 0.0, Some(0), Some(f), true, None);
     let t = state(w, f);
@@ -662,30 +655,28 @@ fn large_attack(w: &mut World, f: FighterId, p: Vals) {
     spawn_turret_bomb(w, f, x, y, p.projectile_speed);
 }
 
-/// PilotInputs(InputType) (@8263), bound by the buff to the pilot's InputPreTriggered (Buff_C017_Ally_Pilot @4935 ->
-/// @7529), and PilotInputReleased (@4999 -> @7659 -> @11441: button 0 -> IsNormalAttackHeld off).
-/// 0 (@8475): IsNormalAttackHeld; with AutoFireTimer not active, the looping timer of AutoFireRate (callback @12822:
-/// not held -> the timer cleared, else TryPilotFastShot) and TryPilotFastShot now (@8638).
+/// PilotInputs(0) @8475. The buff binds to InputPreTriggered at @4935, after the boarding press.
+/// A second binding can start fire even with the first still down. An active or pending timer
+/// keeps its cadence. With a nonpositive rate there is no timer, so each press fires once.
+/// PilotInputReleased @4999 -> @7659 -> @11441 clears IsNormalAttackHeld on any normal
+/// release. A re-press in the same read leaves it set unless followed by another release.
 /// 1 -> CheckCooldownLargeAttack (@9707): the owner's HasAbilityResources(1) -> TriggerAbilityActual(1) and
 /// PilotLargeAttackServer (@8653: the charge emitter, sfx_cha_C017_weaponmode_bomb_leadin on the owner @9013,
 /// Delay(0.3)); else LargeAttackCooldownServer (@12846: ui_ability_cooldown for a locally controlled pilot).
 /// 2 and 3 (jump, evade) -> KickPilot(true) (@8444).
-// Deviation: as the ally's, the pilot's presses are the buttons' edges at the component's tick, in the fixed order
-// attack, special, jump, evade; a bot pilot's presses are not read.
-/// The timer set here is pending until the frame's timer pass ([`ally_turret_timers`]); K2_IsTimerActiveHandle counts
-/// a pending timer (fire not 0). A Rate of 0 or less sets no timer (knockback's timerTicks rule), so each press then
-/// fires its own shot.
+// Deviation: special, jump and evade still use the buttons' edges at the component tick.
+// A bot pilot's presses are not read.
 fn pilot_inputs(w: &mut World, f: FighterId, pilot: FighterId, p: Vals) {
     let i = w.fighter(pilot).controls.inp;
     let cur = i32::from(i.attack) | (i32::from(i.special) << 1) | (i32::from(i.jump) << 2) | (i32::from(i.dodge) << 3);
     let t = state(w, f);
-    let (pressed, released) = (cur & !t.pilot_prev, t.pilot_prev & !cur);
+    let (down, released) = (cur & !t.pilot_prev, t.pilot_prev & !cur);
     t.pilot_prev = cur;
     let buff = t.buff;
     if buff.is_none_or(|b| frames(w, b) <= 0.0) || w.fighter(pilot).controls.bot_controlled {
         return;
     }
-    if pressed & 1 != 0 {
+    if pressed(w, pilot, Btn::Attack) {
         let t = state(w, f);
         t.held = true;
         if t.fire == 0 {
@@ -696,7 +687,7 @@ fn pilot_inputs(w: &mut World, f: FighterId, pilot: FighterId, p: Vals) {
             fast_shot(w, f, p);
         }
     }
-    if pressed & 2 != 0 {
+    if down & 2 != 0 {
         if has_ability_resources(w, f, 1) {
             trigger_ability(w, f, 1);
             sfx(w, f, name!("sfx_cha_C017_weaponmode_bomb_leadin"));
@@ -708,10 +699,10 @@ fn pilot_inputs(w: &mut World, f: FighterId, pilot: FighterId, p: Vals) {
             sfx(w, pilot, name!("ui_ability_cooldown"));
         }
     }
-    if released & 1 != 0 {
+    if released & 1 != 0 || i.released_last(AttackBtn::Attack) {
         state(w, f).held = false;
     }
-    if pressed & 12 != 0 {
+    if down & 12 != 0 {
         kick_pilot(w, f, true);
     }
 }
@@ -775,7 +766,11 @@ fn component_tick(w: &mut World, f: FighterId) {
         return;
     }
     let p = defaults(w, f);
-    if state(w, f).enter {
+    let t = state(w, f);
+    let boarding = t.boarding;
+    if boarding && let Some(a) = t.jump_on_ally {
+        jump_in(w, f, a);
+    } else if t.enter {
         overlap_events(w, f, p.is_some());
     }
     // KickPilot's Delay (@15).
@@ -798,11 +793,10 @@ fn component_tick(w: &mut World, f: FighterId) {
             large_attack(w, f, p);
         }
     }
-    if state(w, f).enter {
-        ally_inputs(w, f);
-    }
     let Some(pilot) = state(w, f).pilot else { return };
-    pilot_inputs(w, f, pilot, p);
+    if !boarding {
+        pilot_inputs(w, f, pilot, p);
+    }
     if state(w, f).pilot != Some(pilot) {
         return;
     }
@@ -971,6 +965,7 @@ fn pilot_end(w: &mut World, vic: FighterId, b: BuffRef) {
 /// The hooks of this file in Iron Giant's CharHooks (`mod.rs` character: worldTick allyTurretTick, timerTick
 /// allyTurretTimers).
 pub fn hooks(h: &mut CharHooks) {
+    h.ally_pickup = Some(request_boarding);
     h.world_tick = Some(ally_turret_tick);
     h.timer_tick = Some(ally_turret_timers);
 }

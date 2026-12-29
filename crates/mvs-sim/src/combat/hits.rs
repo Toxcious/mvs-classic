@@ -33,9 +33,12 @@ use mvs_data::value::{Props, Value};
 
 mod dealers;
 mod direct;
+mod feedback;
 mod vacuum;
 pub use dealers::*;
 pub use direct::*;
+pub use feedback::HitFeedback;
+pub(crate) use feedback::HitScope;
 pub use vacuum::*;
 
 /// `DamageCall`: what pfgDoDamage has beside the dealer, the HitActor and the packet.

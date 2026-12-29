@@ -65,7 +65,7 @@ use crate::fighter::common::{actor_class_def, actor_data, latent_frames, owner_t
 use crate::fighter::match_side::post_vo;
 use crate::fighter::moves::V2;
 use crate::fighter::{FighterId, actor_y, cap_half, capsule_half, facing};
-use crate::math::max;
+use crate::math::{max, to_int32};
 use crate::name;
 use crate::names::Name;
 use crate::registry::entries::{
@@ -488,6 +488,9 @@ fn no_bmo_condition(w: &mut World, f: FighterId) -> bool {
 /// of its own; the view draws BMOMesh at the root's scale. The follow offsets are the owner's (world).
 pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
     let hooks = WorldActorHooks {
+        // ParentProjectilePhysics HitNonPlayer @282 casts BMO to SpawnedActorParent. Its inherited
+        // BPI_GetProjectileAttackType returns Normal even though the capsule is a Pawn.
+        attack_type: Some(|w, id| num(actor_p(w, ActorRef::Actor(id)), "ProjectileAttackType").map_or(0, to_int32)),
         size: Some(SizeHooks::default()),
         step: Some(bmo_step),
         owner_signal: Some(bmo_owner_signal),

@@ -553,6 +553,52 @@ mod tests {
     }
 
     #[test]
+    fn a_replay_keeps_one_or_both_attack_directions() {
+        use mvs_sim::input::{AttackBtn, Btn, NO_INPUT, Order};
+        let mut f = file();
+        // The original 22-byte read. Up Attack, a new Special press, then release Attack.
+        let mut original = [0; 22];
+        original[..6].copy_from_slice(&[0x30, 0x48, 0x41, 0x30, 0x80, 0x10]);
+        let mut order =
+            Order { btns: [Some(Btn::Attack), Some(Btn::Special), None, None, None], len: 2, ..Order::default() };
+        order.repress(AttackBtn::Special);
+        let first = InputState {
+            attack: true,
+            special: true,
+            force_press: Some(AttackBtn::Attack),
+            force_dir: Some(0),
+            force: true,
+            force_release: Some(AttackBtn::Attack),
+            order: Some(order),
+            ..NO_INPUT
+        };
+        f.header.protocol = 42;
+        f.streams[0].runs[0].input = original;
+        let old = ReplayFile::from_bytes(&f.to_bytes()).unwrap();
+        assert_eq!(mvs_net::codec::decode(&old.streams[0].runs[0].input), first);
+        assert_eq!(mvs_net::codec::encode(&first), original);
+
+        // A later read keeps the travel direction even when both buttons have a direction of their own.
+        let mut both = InputState { x: 1., force_release: None, ..first };
+        both.set_press_dir(AttackBtn::Special, 3, false);
+        both.order.as_mut().unwrap().repress(AttackBtn::Attack);
+        let mut up = NO_INPUT;
+        up.release(AttackBtn::Special);
+        up.release(AttackBtn::Attack);
+        let mut f = file();
+        f.streams[0] = Stream::default();
+        for i in [first, both, both, up, NO_INPUT] {
+            f.streams[0].push(&i);
+        }
+        let new = ReplayFile::from_bytes(&f.to_bytes()).unwrap();
+        let runs = &new.streams[0].runs;
+        assert_eq!(runs.len(), 4);
+        assert_eq!(runs[1].ticks, 2);
+        assert_eq!(mvs_net::codec::decode(&runs[1].input), both);
+        assert_eq!(mvs_net::codec::decode(&runs[2].input), up);
+    }
+
+    #[test]
     fn only_the_last_recording_releases_a_revision() {
         use crate::mod_cache::{Session, lookup, remember_bytes};
         use mvs_protocol::agreement::RuleRef;

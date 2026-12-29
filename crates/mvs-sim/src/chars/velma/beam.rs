@@ -510,7 +510,8 @@ fn do_damage(w: &mut World, id: ActorId, a: ActorRef, packet: &HitPacket, rows: 
 
 /// SpawnProjectile(SpawnEvidenceOnHit, HitBoxDamageParam, OnHitBuffs) @0-795 (`spawnProjectile`): DoCast from the
 /// socket; a valid actor gets pfgDoDamage, then HitEffect(the end, HitSuccessful, the actor) @588; with
-/// SpawnEvidenceOnHit and a hit on a BP_FighterCharacter, SpawnEvidence @760.
+/// SpawnEvidenceOnHit and a hit on a BP_FighterCharacter, SpawnEvidence @760. The cast @681
+/// includes minions such as Watermelon Steven. VelmaEvidence checks player data on pickup.
 fn spawn_projectile(w: &mut World, id: ActorId, evidence: bool, packet: &HitPacket, rows: &[OnHitBuffRow]) {
     update_place(w, id);
     let (bx, by) = beam(w, id).map_or((0.0, 0.0), |b| (b.x, b.y));
@@ -526,7 +527,6 @@ fn spawn_projectile(w: &mut World, id: ActorId, evidence: bool, packet: &HitPack
     if evidence
         && ok
         && let Some(ActorRef::Fighter(v)) = c.actor
-        && !w.fighter(v).life.not_player_character
     {
         spawn_evidence(w, id, v);
     }

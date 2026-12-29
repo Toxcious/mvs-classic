@@ -63,7 +63,7 @@ use crate::actors::actor_montage::{
 use crate::actors::projectile::{
     ProjectileExt, class_def, class_p, data_fighter, hit_xy, hurt_x, hurt_y, receive_damage,
 };
-use crate::actors::world_actor::{actor_cls, actor_owner, actor_p};
+use crate::actors::world_actor::{actor_cls, actor_owner, actor_p, spawned_dead};
 use crate::actors::{ActorClass, ActorRef, Projectile, ProjectileClass, ProjectileId};
 use crate::combat::boxes::{BoxSampler, WorldSphere, actor_boxes, push_actor_shapes};
 use crate::combat::buff_class::BuffClass;
@@ -71,14 +71,14 @@ use crate::combat::{BuffRef, HitPacket};
 use crate::consts::DELTA_SECONDS;
 use crate::events::Event;
 use crate::fighter::common::{
-    actor_is_a, instigator_of, latent_frames, owner_team, sound_at_for, warn_once, warn_parts, warn_text,
+    actor_def, actor_is_a, instigator_of, latent_frames, owner_team, sound_at_for, warn_once, warn_parts, warn_text,
 };
 use crate::fighter::match_side::SpawnRequest;
 use crate::fighter::moves::V2;
 use crate::fighter::traces::solids::sphere_static;
 use crate::fighter::traces::{
-    OBJ_DAMAGE_DESTRUCTIBLE, OBJ_PAWN, OBJ_PHYSICS_BODY, OBJ_WORLD_DYNAMIC, TRACE_PROJECTILE_GROUND, TraceBody,
-    body_info, box_overlap_actors, sphere_overlap_actors, sphere_trace_single,
+    OBJ_DAMAGE_DESTRUCTIBLE, OBJ_ITEM, OBJ_PAWN, OBJ_PHYSICS_BODY, OBJ_PLATFORM, OBJ_WORLD_DYNAMIC,
+    TRACE_PROJECTILE_GROUND, TraceBody, body_info, box_begin_overlaps, capsule_x_begin_overlaps, sphere_trace_single,
 };
 use crate::fighter::{FighterId, facing, in_hitstun};
 use crate::math::{max, min, to_int32};
@@ -168,9 +168,9 @@ pub struct MeeseeksSummon {
     pub inst: i32,
     /// The enemy fighters OverlapCheck overlaps (ids).
     pub over_f: Vec<i32>,
-    /// The spawned actors OverlapCheck overlaps (ids).
+    /// The spawned actors OverlapCheck overlaps (keys from `swing_actor`).
     pub over_a: Vec<i32>,
-    /// The spawned actors Box overlaps (ids).
+    /// The spawned actors Box overlaps (keys from `swing_actor`).
     pub box_a: Vec<i32>,
     /// The fighters whose DamageManager.KnockedBack is bound to CheckGolfSwing (ids).
     pub bind_f: Vec<i32>,
@@ -676,10 +676,38 @@ fn unbind(s: &mut MeeseeksSummon, f: i32) {
     }
 }
 
+/// Box @3388 and OverlapCheck @4114 test BPI_SpawnedActor on an enemy. Whether the swing can reflect it is a
+/// separate decision. Spawned actors share actorSeq, except for items whose own sequence is stored complemented.
+fn swing_actor(w: &World, a: ActorRef, team: i32) -> Option<i32> {
+    if spawned_dead(w, a) != Some(false) || owner_team(w, a) == team {
+        return None;
+    }
+    let interfaces = actor_def(w, a, actor_cls(w, a)?)?.ifaces.as_deref()?;
+    if !interfaces.split_ascii_whitespace().any(|i| i == "BPI_SpawnedActor_C") {
+        return None;
+    }
+    Some(match a {
+        ActorRef::Projectile(id) => w.actors.projectiles.get(id)?.seq,
+        ActorRef::Actor(id) => w.actors.actors.get(id)?.seq,
+        ActorRef::Item(id) => {
+            let item = w.actors.items.get(id)?;
+            if item.no_collision == Some(true) {
+                return None;
+            }
+            !item.seq
+        }
+        ActorRef::Ship(id) => w.actors.ships.get(id)?.seq,
+        ActorRef::Mortar(id) => w.actors.mortars.get(id)?.seq,
+        ActorRef::Marker(id) => w.actors.markers.get(id)?.seq,
+        ActorRef::AimPunch(id) => w.actors.aim_punches.get(id)?.seq,
+        ActorRef::Accelerator(id) => w.actors.accelerators.get(id)?.seq,
+        ActorRef::Fighter(_) | ActorRef::Stage(_) | ActorRef::Buff(_) => return None,
+    })
+}
+
 /// The OverlapCheck sphere (r 220, 200.6 above the root) and the Box under it (extent 250 x 250 x 50, 220 below the
-/// sphere), their begin and end events against the bodies their Custom profiles overlap (Pawn, PhysicsBody,
-/// DamageDestructible of the gathered types). Both components are WorldDynamic (Custom, no ObjectType), and a spawned
-/// actor's body that answers WorldDynamic with Ignore is no overlap (`traces` actors_of's responder).
+/// sphere). Both use the same Custom profile, WorldDynamic, with overlap events on. A half-length of zero makes
+/// the first query a sphere. Each sensor remembers its own contacts so that only begin events trigger the swing.
 // Deviation: tested once a tick in the actor's tick against the bodies where they are; a fighter's bodies' response is
 // not read (Pawn and HurtBox overlap WorldDynamic).
 fn overlaps(w: &mut World, id: ProjectileId) {
@@ -690,19 +718,19 @@ fn overlaps(w: &mut World, id: ProjectileId) {
     };
     let Some(owner) = pr(w, id).owner else { return };
     let team = w.fighter(owner).team.team;
-    let types = [crate::real(OBJ_PAWN), crate::real(OBJ_PHYSICS_BODY), crate::real(OBJ_DAMAGE_DESTRUCTIBLE)];
+    let types = [OBJ_WORLD_DYNAMIC, OBJ_PAWN, OBJ_PHYSICS_BODY, OBJ_DAMAGE_DESTRUCTIBLE, OBJ_PLATFORM, OBJ_ITEM]
+        .map(crate::real);
     let responder = crate::real(OBJ_WORLD_DYNAMIC);
     let cy = y + 200.61841 * k;
     let (mut f_now, mut a_now, mut b_now) = (Vec::new(), Vec::new(), Vec::new());
-    for o in sphere_overlap_actors(w, x, cy, 220.0 * k, &types, &[Some(me)], responder) {
+    for o in capsule_x_begin_overlaps(w, x, cy, 0.0, 220.0 * k, &types, &[Some(me)], responder) {
         match o {
             ActorRef::Fighter(fi) if is_match_fighter(w, fi) => {
                 if w.fighter(fi).team.team != team {
                     f_now.push(fi);
                 }
             }
-            ActorRef::Projectile(oi) if !dead(w, oi) && owner_team(w, o) != team => a_now.push(pr(w, oi).seq),
-            _ => {}
+            _ => a_now.extend(swing_actor(w, o, team)),
         }
     }
     let (over_f, over_a, box_a) = {
@@ -742,13 +770,8 @@ fn overlaps(w: &mut World, id: ProjectileId) {
         s.over_a = a_now;
     }
     // Box begin @3297: golfing, an enemy spawned actor -> Swing @15.
-    for o in box_overlap_actors(w, x, cy - 220.0 * k, 250.0 * k, 50.0 * k, 250.0 * k, &types, &[Some(me)], responder) {
-        if let ActorRef::Projectile(oi) = o
-            && !dead(w, oi)
-            && owner_team(w, o) != team
-        {
-            b_now.push(pr(w, oi).seq);
-        }
+    for o in box_begin_overlaps(w, x, cy - 220.0 * k, 250.0 * k, 50.0 * k, 250.0 * k, &types, &[Some(me)], responder) {
+        b_now.extend(swing_actor(w, o, team));
     }
     if golfing {
         for a in &b_now {

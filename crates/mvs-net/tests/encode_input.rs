@@ -75,7 +75,10 @@ fn input_of(v: &Value) -> InputState {
         atk_dir: u8_of("atkDir").map(|d| DIRS[usize::from(d)]),
         force_dir: u8_of("forceDir"),
         force_press: v.get("forcePress").map(press),
+        other_force_dir: None,
+        other_force: false,
         force_release: v.get("forceRelease").map(press),
+        release_both: false,
         force: flag(v, "force"),
         neutral_evade: flag(v, "neutralEvade"),
         taunt: u8_of("taunt"),
@@ -94,6 +97,34 @@ fn same_bits(a: &InputState, b: &InputState) -> bool {
     let (mut a2, mut b2) = (*a, *b);
     (a2.x, a2.y, a2.rsx, a2.rsy, b2.x, b2.y, b2.rsx, b2.rsy) = (0.0, 0.0, None, None, 0.0, 0.0, None, None);
     bits(a) == bits(b) && a2 == b2
+}
+
+#[test]
+fn two_directions_share_the_input_header_without_changing_single_direction_packets() {
+    let order = Order { len: 2, btns: [Some(Btn::Special), Some(Btn::Attack), None, None, None], ..Order::default() };
+    let one = InputState {
+        attack: true,
+        special: true,
+        force_press: Some(AttackBtn::Attack),
+        force_dir: Some(0),
+        force: true,
+        force_release: Some(AttackBtn::Special),
+        order: Some(order),
+        rsx: Some(-1.0),
+        rsy: Some(0.0),
+        ..InputState::default()
+    };
+    let old = encode(&one);
+    assert_eq!(&old[..6], &[0x38, 0x48, 0x42, 1, 0x80, 0x90]);
+    assert_eq!(decode(&old), one);
+    let mut both = one;
+    both.set_press_dir(AttackBtn::Special, 3, true);
+    both.release(AttackBtn::Attack);
+    let wire = encode(&both);
+    assert_eq!(&wire[..6], &[0x38, 0xc8, 0x43, 1, 0x80, 0x9c]);
+    assert_eq!(wire[6..], old[6..]);
+    assert_eq!(decode(&wire), both);
+    assert!(!same_input(&one, &both));
 }
 
 #[test]

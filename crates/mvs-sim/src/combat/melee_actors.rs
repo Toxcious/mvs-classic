@@ -1252,7 +1252,7 @@ fn melee_stage_actor_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
                 dealer_hit_pause(w, att, &q, h.charged, Some(scale));
             }
             if !sa::stage_actor_dead(w, i - 1) && !h.p.on_hit_buffs.is_empty() {
-                sa::stage_hit_actor_rows_typed(w, bref, &h.p.on_hit_buffs); // the Hit's rows (refused: warned)
+                sa::stage_hit_actor_rows_typed(w, att, bref, &h.p.on_hit_buffs);
             }
             anim::cond_signal(w, att, CondSignal::HitNonPlayer); // @22812, after the hit pause
             hits::fighter_hit_anything(w, att, bref, &q, true); // @22812 -> @22088 -> HitAnything @22208

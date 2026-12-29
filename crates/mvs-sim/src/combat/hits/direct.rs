@@ -110,6 +110,7 @@ pub fn refused_damage_and_launch(
     if !p.force_knockback.unwrap_or(false) {
         return;
     }
+    let feedback = HitScope::begin(w, Some(att), vic);
     if p.vacuum_info.as_ref().is_some_and(|v| v.use_vacuum_knock_back.unwrap_or(false)) {
         crate::fighter::common::warn_once(w, crate::name!("refusedDamageAndLaunch: a VacuumInfo packet is not ported"));
     }
@@ -213,6 +214,7 @@ pub fn refused_damage_and_launch(
     crate::fighter::tick::controller_rumble(w, att, p.controller_rumble);
     let hb = light_packet(if light { 0.0 } else { hp.damage }, ar.kb, bhs);
     buff::hit_by_enemy(w, vic, Some(att), 0.0, Some(&hb), Some(ActorRef::Fighter(att)), Some(V2 { x: dx, y: dy }));
+    feedback.finish(w);
 }
 
 /// `chargeHitSound`: Comp_Pawn_DamageManager HitReactionMulticast @2560-2981:
@@ -431,6 +433,7 @@ pub fn apply_hit_behind_entry(
     };
     #[cfg(feature = "custom-fighters")]
     let p = proposal.as_ref();
+    let feedback = HitScope::begin(w, Some(att), vic);
     let mut p = buff::apply_dealt_damage_mods(w, att, ActorRef::Fighter(vic), p, hit_box);
     // (the port's own Friendly Fire) A team mate hit as an enemy: pfgDoDamage's rows for a hit ally (@5931-6835, the
     // raw TeamIndex test @6352) still apply, behind the dealt mods and ahead of DamageAndLaunch.
@@ -678,6 +681,7 @@ pub fn apply_hit_behind_entry(
     push_hit_event(w, aid, vic, &fr, &p, &k, light, vx, vy);
     crate::world::catch_up::hit_player(w, att); // pfgDoDamage @22038: BFHitPlayer on the handler's owner
     fighter_hit_anything(w, att, ActorRef::Fighter(vic), &p, hit_box); // @22208
+    feedback.finish(w);
 }
 
 /// (the port's own Friendly Fire) NotifyAllyOfHit (@0-923) of a fighter's handler on a team mate it hit as an enemy

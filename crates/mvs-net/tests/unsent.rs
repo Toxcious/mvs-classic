@@ -4,7 +4,7 @@
 
 use mvs_net::codec::{decode, encode};
 use mvs_net::session::{CARRY_FRAMES, carry_frame, carry_unsent};
-use mvs_sim::input::{AttackBtn, Btn, InputState, NO_INPUT, Order};
+use mvs_sim::input::{AttackBtn, Btn, InputState, NO_INPUT, Order, held};
 
 fn order(btns: &[Btn]) -> Order {
     let mut o = Order::default();
@@ -33,6 +33,60 @@ fn a_tap_on_a_frame_that_sent_nothing_is_pressed_on_the_next_tick_sent() {
     assert_eq!(i.order, Some(order(&[Btn::Special])));
     assert_eq!(i.force_release, Some(AttackBtn::Special), "and its release, as a tap inside one read");
     assert_eq!((i.x, i.y, i.axis), (0.0, 1.0, true), "the stick is the latest read's");
+}
+
+#[test]
+fn a_skipped_digital_press_keeps_its_own_direction_even_at_neutral() {
+    let left = InputState { x: -1.0, ..NO_INPUT };
+    let right = InputState { x: 1.0, axis: true, ..NO_INPUT };
+    // At startup a pad is still in digital mode. The d-pad also selects that mode.
+    for (before, y, next, dir) in [(NO_INPUT, 0.0, right, 4), (left, 0.0, right, 4), (left, 1.0, NO_INPUT, 0)] {
+        let press = InputState { y, special: true, order: Some(order(&[Btn::Special])), ..NO_INPUT };
+        let release = InputState { force_release: Some(AttackBtn::Special), ..next };
+        let i = decode(&encode(&carry_unsent(&press, &release, &before)));
+        assert_eq!(i.press_dir(AttackBtn::Special), Some((dir, false)));
+        assert_eq!((i.x, i.y, i.axis), (next.x, next.y, next.axis));
+        assert_eq!(i.order, press.order);
+        assert_eq!(i.force_release, release.force_release);
+    }
+}
+
+#[test]
+fn a_skipped_up_special_survives_centring_the_stick_and_releasing_the_button() {
+    let before = InputState { axis: true, x: 1.0, ..NO_INPUT };
+    let press = InputState { axis: true, y: 1.0, special: true, order: Some(order(&[Btn::Special])), ..NO_INPUT };
+    let release = InputState { axis: true, force_release: Some(AttackBtn::Special), ..NO_INPUT };
+    let movement = InputState { x: -1.0, ..before };
+    let (immediate, mut keep) = carry_frame(None, &press, &before);
+    assert_eq!(immediate, press);
+    for waited in 1..=CARRY_FRAMES + 1 {
+        let latest = if waited == 1 { release } else { movement };
+        let (send, more) = carry_frame(Some(keep), &latest, &before);
+        keep = more;
+        let i = decode(&encode(&send));
+        assert_eq!((i.x, i.y, i.axis), (latest.x, latest.y, true));
+        if waited > CARRY_FRAMES {
+            assert_eq!(i, movement);
+        } else {
+            assert!(i.special);
+            assert_eq!(i.press_dir(AttackBtn::Special), Some((0, false)));
+            assert_eq!(i.force_release, release.force_release);
+            assert_eq!(i.order, press.order);
+            assert!(!held(&i).attack_press(AttackBtn::Special));
+        }
+    }
+}
+
+#[test]
+fn a_centred_pad_press_reads_the_preceding_sample_even_if_either_frame_waited() {
+    let right = InputState { axis: true, x: 1.0, ..NO_INPUT };
+    let left = InputState { x: -1.0, ..right };
+    let press = InputState { axis: true, attack: true, order: Some(order(&[Btn::Attack])), ..NO_INPUT };
+    for i in [carry_unsent(&press, &right, &left), carry_unsent(&left, &press, &right)] {
+        assert_eq!(i.press_dir(AttackBtn::Attack), Some((3, false)));
+    }
+    let held = InputState { attack: true, ..right };
+    assert_eq!(carry_unsent(&held, &left, &held), left);
 }
 
 #[test]
@@ -72,12 +126,49 @@ fn the_next_frames_own_presses_come_after_the_carried_ones() {
     assert!(i.jump && i.attack && i.special);
     assert_eq!(i.order, Some(order(&[Btn::Jump, Btn::Attack, Btn::Special])));
     assert_eq!((i.force_press, i.force_dir), (Some(AttackBtn::Attack), Some(0)), "the next frame's forced press");
+    assert_eq!(i.press_dir(AttackBtn::Special), None);
+    let only_attack = InputState { order: Some(order(&[Btn::Attack])), ..next };
+    let i = carry_unsent(&unsent, &only_attack, &NO_INPUT);
+    assert_eq!(i.press_dir(AttackBtn::Special), Some((1, true)), "the earlier forced press survives too");
+    assert_eq!(decode(&encode(&i)), i);
     let i = carry_unsent(&unsent, &NO_INPUT, &NO_INPUT);
     assert_eq!(
         (i.force_press, i.force_dir, i.force),
         (Some(AttackBtn::Special), Some(1), true),
         "else the carried one"
     );
+}
+
+#[test]
+fn pad_and_directional_presses_keep_separate_directions_and_release_order() {
+    let before = InputState { attack: true, special: true, axis: true, ..NO_INPUT };
+    let release = InputState { force_release: Some(AttackBtn::Attack), release_both: true, ..before };
+    let press = InputState {
+        order: Some(order(&[Btn::Special, Btn::Attack])),
+        force_press: Some(AttackBtn::Attack),
+        force_dir: Some(3),
+        force: true,
+        y: -1.0,
+        rsx: Some(-1.0),
+        rsy: Some(0.0),
+        ..before
+    };
+    let both = carry_unsent(&release, &press, &before);
+    let quiet = InputState { order: Some(order(&[])), ..before };
+    let sent = carry_unsent(&both, &quiet, &before);
+    let i = decode(&encode(&sent));
+    assert_eq!(i, sent);
+    assert_eq!(i.press_dir(AttackBtn::Attack), Some((3, true)));
+    assert_eq!(i.press_dir(AttackBtn::Special), Some((1, false)));
+    assert!(i.force_release.is_none() && !i.release_both);
+    let mut presses = order(&[Btn::Special, Btn::Attack]);
+    presses.repressed = Some(AttackBtn::Attack);
+    presses.repress_both = true;
+    assert_eq!(i.order, Some(presses));
+    let released = carry_unsent(&both, &release, &before);
+    assert_eq!(decode(&encode(&released)), released);
+    assert!(released.release_both);
+    assert_eq!(released.order, press.order);
 }
 
 #[test]
@@ -104,7 +195,9 @@ fn a_new_tap_survives_the_wait_even_if_the_last_tick_had_the_button_down() {
         let (_, pressed) = carry_frame(Some(released), &press, &before);
         let (_, tapped) = carry_frame(Some(pressed), &up, &before);
         let (sent, _) = carry_frame(Some(tapped), &NO_INPUT, &before);
-        assert_eq!(decode(&encode(&sent)), InputState { force_release: Some(family), ..press });
+        let mut expected = InputState { force_release: Some(family), ..press };
+        expected.set_press_dir(family, 4, false);
+        assert_eq!(decode(&encode(&sent)), expected);
         assert_eq!(carry_unsent(&before, &NO_INPUT, &sent), NO_INPUT);
     }
 }
@@ -159,7 +252,9 @@ fn an_earlier_release_stays_before_its_buttons_new_press() {
         // A release on the new read follows its press and still wins.
         let tap = InputState { force_release: Some(family), ..pressed };
         assert_eq!(carry_unsent(&released, &tap, &before), tap);
-        assert_eq!(carry_unsent(&tap, &held, &before), tap);
+        let mut carried = tap;
+        carried.set_press_dir(family, 4, false);
+        assert_eq!(carry_unsent(&tap, &held, &before), carried);
     }
 }
 

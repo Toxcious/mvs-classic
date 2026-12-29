@@ -177,8 +177,10 @@ pub fn window_press(w: &mut World, f: FighterId, b: Btn, _in_hitpause: bool) -> 
             return false;
         }
         let kind = if b == Btn::Jump { ExecuteKind::Jump } else { ExecuteKind::Dodge };
-        execute(w, f, kind, None, force, Dir::Default);
-        return true;
+        let accepted = execute(w, f, kind, None, force, Dir::Default);
+        // A refused BPI_StartJump leaves JumpPressedLocal its free check (BaseFighter @116528,
+        // @115409). StartJump tests the wall before it checks the remaining air jumps.
+        return accepted || b == Btn::Dodge || w.fighter(f).moves.ground_jump.is_some();
     }
     let wins: Vec<Window> = all.into_iter().filter(|x| !flag(w, f, x.n, "MakeBranchesAutomatic")).collect();
     if wins.is_empty() {

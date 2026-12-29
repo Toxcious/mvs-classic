@@ -1,6 +1,4 @@
-//! LeBron paths no trace match runs: C016_NoBall_Attack_Normal_Forward_Montage's 0.138-0.389 s window, whose row of
-//! no button (CurrentAttackHitCondition) is C016_NoBall_BallReturn_Montage, with the attack's hit and nothing pressed:
-//! the window's end starts it, and so does the montage's stop by its OffGroundStopAnim inside the window.
+//! LeBron's ball return, projectile perks, passes between teammates and wall interactions.
 
 use mvs_sim::fighter::set_grounded;
 use mvs_sim::input::NO_INPUT;
@@ -13,6 +11,142 @@ const COMBAT: &str = "lebron-combat";
 
 fn montage_of(h: &harness::Harness, f: mvs_sim::fighter::FighterId) -> String {
     h.w.fighter(f).montages.montage.as_ref().map_or_else(String::new, |m| h.w.names.str(m.montage.name).to_owned())
+}
+
+/// A regular team match at the first playable frame.
+fn team_match(characters: [&str; 4], perks: [&[&str]; 4]) -> Option<harness::Harness> {
+    use mvs_sim::setup::{INPUT_OPEN_TICKS, MatchPlayer, MatchSetup, Rules, TeamStyle};
+    let players = characters
+        .into_iter()
+        .zip([0, 1, 0, 1])
+        .zip(perks)
+        .map(|((character, team), perks)| MatchPlayer {
+            character: Some(character.into()),
+            team: Some(team),
+            perks: perks.iter().map(|&s| s.into()).collect(),
+            ..Default::default()
+        })
+        .collect();
+    let setup = MatchSetup {
+        players,
+        team_style: TeamStyle::TwoVsTwo,
+        rules: Some(Rules { knockouts_to_win: 4.0, duration: 420.0, stocks: false }),
+        flow: true,
+        local_play: true,
+        allow_hazards: true,
+        ..Default::default()
+    };
+    let mut h = harness::fresh_on(&setup, 2_800_707, "m011")?;
+    h.w.bot_trees = Some(std::sync::Arc::new(h.w.data.bot_trees.clone()));
+    for _ in 1..INPUT_OPEN_TICKS {
+        h.step(&[NO_INPUT; 4]);
+    }
+    Some(h)
+}
+
+const TEAM: [&str; 4] = ["shaggy", "tomandjerry", "lebron", "steven"];
+
+/// Shaggy throws the pass back below LeBron's body. A jump one tick earlier clears even the barrier.
+#[test]
+fn box_out_blocks_a_return_pass_and_restores_the_ball() {
+    use mvs_sim::actors::world_actor::WorldActorState;
+    use mvs_sim::chars::lebron::state::has_ball_buff;
+    use mvs_sim::events::Event;
+    let Some(mut h) = team_match(TEAM, [&[]; 4]) else { return };
+    let lebron = h.fighter(2);
+    let ball = h.w.lit("BasketBallProjectile_AllyPass_C");
+    let fence = h.w.lit("C016ProjectileBarrier_C");
+    let start = h.w.clone();
+    for (jump, catches, attack) in
+        [(70, false, "C016_NoBall_Attack_Normal_Neutral_Montage"), (71, true, "C016_Attack_Normal_Neutral_Montage")]
+    {
+        h.w.clone_from(&start);
+        let mut blocks = 0;
+        for t in 0..=152 {
+            let mut input = [NO_INPUT; 4];
+            input[2].special = t == 10 || t == 77;
+            input[2].jump = t == jump;
+            input[2].attack = t == 152;
+            if (65..69).contains(&t) {
+                input[0].x = -1.0;
+            }
+            if t == 77 {
+                input[0].attack = true;
+                input[2].y = -1.0;
+            }
+            h.w.events.clear();
+            h.step(&input);
+            let w = &h.w;
+            blocks +=
+                w.events.iter().filter(|e| matches!(e, Event::ProjectileDeath { cls, .. } if *cls == fence)).count();
+            if t == 78 || t == 79 && !catches {
+                let barrier = w
+                    .actors
+                    .actors
+                    .iter()
+                    .find_map(|(_, a)| match &a.state {
+                        WorldActorState::ProjectileBarrier(b) => Some(b),
+                        _ => None,
+                    })
+                    .expect("active barrier");
+                let (_, p) = w.actors.projectiles.iter().find(|(_, p)| p.cls == ball && !p.dead).expect("live return");
+                assert!(!barrier.inside.contains(&p.seq));
+                assert_eq!(barrier.blocked, 0);
+                assert!(!has_ball_buff(w, lebron));
+            }
+            if t == 79 && catches {
+                assert_eq!(blocks, 1);
+                assert!(!w.actors.projectiles.iter().any(|(_, p)| p.cls == ball && !p.dead));
+                assert!(has_ball_buff(w, lebron));
+            }
+        }
+        assert_eq!(blocks, usize::from(catches));
+        assert_eq!(montage_of(&h, lebron), attack);
+    }
+}
+
+/// Sniper measures from LeBron even though Shaggy owns the return. Retaliation Ready protects Shaggy.
+#[test]
+fn return_pass_perks_read_the_projectile_instigator_at_impact() {
+    use mvs_sim::actors::projectile::instigator;
+    let perks: &[&str] = &["Perk_General_Sniper", "Perk_General_ProjectileGrayHealth"];
+    for (stacked, hit, damage, amount) in [(false, 120, 3.5 * 1.07, 1.0), (true, 158, 3.5, 2.0)] {
+        let ally = if stacked { perks } else { &[] };
+        let Some(mut h) = team_match(TEAM, [ally, &[], perks, &[]]) else { return };
+        let [shaggy, tom, lebron] = [h.fighter(0), h.fighter(1), h.fighter(2)];
+        for t in 0..=hit {
+            let mut input = [NO_INPUT; 4];
+            input[2].special = t == 10;
+            input[0].attack = t == 112;
+            if stacked && (30..116).contains(&t) {
+                input[2].x = 1.0;
+            } else if !stacked && (28..67).contains(&t) {
+                input[0].x = 1.0;
+            }
+            h.step(&input);
+            if t == 112 {
+                let w = &h.w;
+                let (_, p) = w
+                    .actors
+                    .projectiles
+                    .iter()
+                    .find(|(_, p)| w.names.str(p.cls) == "BasketBallProjectile_AllyPass_C")
+                    .expect("return pass");
+                assert_eq!((p.owner, instigator(p)), (Some(shaggy), Some(lebron)));
+            }
+        }
+        let w = &h.w;
+        assert_eq!(w.fighter(tom).stats.damage, damage);
+        assert_eq!(w.fighter(tom).attackers.most_recent_attacker, Some(lebron));
+        assert!(w.fighter(lebron).stats.temp_health.is_empty());
+        let [pack] = w.fighter(shaggy).stats.temp_health.as_slice() else { panic!("Shaggy gets one pack") };
+        assert_eq!(w.names.str(pack.kind), "ProjectileAlly");
+        assert_eq!((pack.amount, pack.time), (amount, 3.0));
+        for _ in 0..200 {
+            h.step(&[NO_INPUT; 4]);
+        }
+        assert!(h.w.fighter(shaggy).stats.temp_health.is_empty());
+    }
 }
 
 /// Start inside the forward attack's window with a hit and no stored press, then step without input.
@@ -189,4 +323,50 @@ fn a_pawn_that_sticks_holding_up_turns_its_wall_effects_off_and_back_on() {
     wall_fx_of(&mut h, lebron, 1.0);
     mvs_sim::fighter::moves::wall_slide_off(&mut h.w, lebron);
     assert!(!h.w.fighter(lebron).wall.wall_fx_off);
+}
+
+#[test]
+fn the_catch_burst_hits_an_enemy_watermelon_in_range() {
+    use mvs_sim::chars::{lebron::state::has_ball_buff, steven::steven_of};
+    use mvs_sim::combat::buffs::has_buff;
+
+    // Shaggy catches at t261 just after the summon, or Steven catches beside his own summon.
+    for (friendly, walk, throw, expected) in
+        [(false, 50, true, 4.0), (false, 0, true, 0.0), (false, 50, false, 0.0), (true, 0, true, 0.0)]
+    {
+        let mut keys = ["shaggy", "steven", "lebron", "tomandjerry"];
+        if friendly {
+            keys.swap(0, 1);
+        }
+        let Some(mut h) = team_match(keys, [&[]; 4]) else { return };
+        let slot = usize::from(!friendly);
+        let (receiver, steven, lebron) = (h.fighter(0), h.fighter(slot), h.fighter(2));
+        let pass = h.w.lit("Buff_BasketballPass_C");
+        for t in 0..=270 {
+            let mut input = [NO_INPUT; 4];
+            if t < walk {
+                input[slot].x = -1.0;
+            }
+            if t == 56 {
+                input[slot].special = true;
+                input[slot].y = -1.0;
+            }
+            input[2].special = throw && t == 244;
+            h.step(&input);
+            if has_buff(&h.w, receiver, pass) {
+                if !friendly {
+                    assert_eq!(t, 261);
+                }
+                break;
+            }
+        }
+        let w = &h.w;
+        let melon = steven_of(w, steven).unwrap().pawn.watermelon_steven.expect("Steven summoned Watermelon");
+        let dx = w.fighter(melon).body.x - w.fighter(receiver).body.x;
+        assert_eq!(dx.abs() < 300.0, friendly || walk == 50);
+        assert_eq!(has_buff(w, receiver, pass), throw);
+        assert_eq!(has_ball_buff(w, lebron), !throw);
+        assert!(!has_buff(w, melon, pass));
+        assert_eq!([steven, melon].map(|f| w.fighter(f).stats.damage), [expected; 2]);
+    }
 }

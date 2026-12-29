@@ -99,8 +99,13 @@ struct RawInput {
     down_btn: bool,
     atk_dir: Option<u8>,
     force_dir: Option<u8>,
+    other_force_dir: Option<u8>,
+    #[serde(default)]
+    other_force: bool,
     force_press: Option<String>,
     force_release: Option<String>,
+    #[serde(default)]
+    release_both: bool,
     #[serde(default)]
     force: bool,
     #[serde(default)]
@@ -158,19 +163,35 @@ impl TryFrom<RawInput> for InputState {
     type Error = String;
 
     fn try_from(r: RawInput) -> std::result::Result<InputState, String> {
+        if r.other_force_dir
+            .is_some_and(|d| d > 4 || r.force_press.as_deref() != Some("attack") || r.force_dir.is_none())
+            || (r.other_force && r.other_force_dir.is_none())
+        {
+            return Err("invalid second attack direction".into());
+        }
         let order = match r.order {
             None => None,
             Some(list) => {
                 // (canonInput keeps the first five)
                 let mut o = Order::default();
                 for (i, b) in list.iter().take(5).enumerate() {
-                    o.btns[i] = Some(btn(b)?);
+                    o.btns[i] = Some(match b.as_str() {
+                        "attackAgain" => {
+                            o.repress(AttackBtn::Attack);
+                            Btn::Attack
+                        }
+                        "specialAgain" => {
+                            o.repress(AttackBtn::Special);
+                            Btn::Special
+                        }
+                        _ => btn(b)?,
+                    });
                     o.len = i as u8 + 1;
                 }
                 Some(o)
             }
         };
-        Ok(InputState {
+        let mut input = InputState {
             x: mvs_sim::math::narrow(r.x),
             y: mvs_sim::math::narrow(r.y),
             attack: r.attack,
@@ -183,8 +204,11 @@ impl TryFrom<RawInput> for InputState {
             down_btn: r.down_btn,
             atk_dir: r.atk_dir.map(dir).transpose()?,
             force_dir: r.force_dir,
+            other_force_dir: r.other_force_dir,
+            other_force: r.other_force,
             force_press: r.force_press.as_deref().map(attack_btn).transpose()?,
             force_release: r.force_release.as_deref().map(attack_btn).transpose()?,
+            release_both: false,
             force: r.force,
             neutral_evade: r.neutral_evade,
             taunt: r.taunt,
@@ -194,7 +218,12 @@ impl TryFrom<RawInput> for InputState {
             axis: r.axis,
             call_x: r.call_x,
             call_y: r.call_y,
-        })
+        };
+        if r.release_both {
+            input.release(AttackBtn::Attack);
+            input.release(AttackBtn::Special);
+        }
+        Ok(input)
     }
 }
 
@@ -267,12 +296,27 @@ mod tests {
         assert_eq!(o.x, 0.5);
         assert_eq!(o.force_dir, Some(2));
         assert_eq!(o.force_press, Some(AttackBtn::Attack));
+        assert_eq!(o.other_force_dir, None);
+        assert!(!o.release_both && !o.other_force);
         assert_eq!(o.order.unwrap().iter().collect::<Vec<_>>(), [Btn::Attack, Btn::Jump]);
         assert_eq!(o.taunt, Some(1));
         assert!(o.taunt_held && o.axis);
         let pad = k.reads[0].pad.as_ref().unwrap();
         assert_eq!(pad.axes[0], 0.5);
         assert_eq!((pad.buttons[7], pad.buttons[15]), ((0.3, false), (1.0, true)));
+
+        let paired = SAMPLE
+            .replace(r#""attack","jump""#, r#""specialAgain","attackAgain""#)
+            .replace(r#""attack":true,"special":false"#, r#""attack":true,"special":true"#)
+            .replace(r#""forceDir":2"#, r#""forceDir":2,"otherForceDir":3,"otherForce":true"#)
+            .replace(r#""axis":false"#, r#""axis":false,"releaseBoth":true"#);
+        let t = InputTape::parse(&paired).unwrap();
+        let press = t.ticks[1].reads[0].out;
+        assert_eq!(press.press_dir(AttackBtn::Special), Some((3, true)));
+        for b in [AttackBtn::Attack, AttackBtn::Special] {
+            assert!(press.order.unwrap().repressed(b));
+            assert!(t.ticks[0].reads[0].out.released_last(b));
+        }
     }
 
     #[test]

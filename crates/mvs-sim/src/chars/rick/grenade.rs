@@ -57,7 +57,7 @@
 // nothing.
 //! Not ported: BPI_IncrementCoopActions (the player state's coop count: no port); the PlayerAttachCollision EndOverlap path
 //! @4432 and the BlastBoxPlayerExit loop @3122 (AttachedTo is never written: dormant, as the smoke grenade's);
-//! ReceiveAnyDamage (no Comp_Actor_Destructible: nothing damages it); the presentation of the fuse and the throw.
+//! ReceiveAnyDamage and the presentation of the fuse and the throw.
 
 use crate::Real;
 use crate::State;
@@ -475,12 +475,10 @@ fn stop_fuse(w: &mut World, id: ActorId) {
 /// ends it). So the object queries for PhysicsBody meet it from the arming tick (Bugs's rocket burst, the dynamite's blast,
 /// the Meeseeks' overlaps). Its place is the body's (`grenade_body`'s WeldedBox: half 94.5 x 36 in the plane, its centre 7.5
 /// over the actor's origin, turned by the body's angle). The other bodies: the Capsule (Custom, WorldDynamic, PhysicsOnly
-/// from @3505) and MineMesh (PhysicsOnly) answer no query; PlayerAttachCollision is WorldDynamic, which no query of the port
-/// gathers.
+/// from @3505) and MineMesh (PhysicsOnly) answer no query.
 // Deviation: the box is met as the rectangle with its short ends rounded (a segment of half length 94.5 - 36 along its
-// turned X, radius 36: a body of `fighter::traces` turns only as a segment), 14.9 short of each corner. The Box answers
-// WorldDynamic with Overlap, so the Meeseeks' component overlaps would see it too; their handler takes Projectiles alone,
-// which the grenade is not.
+// turned X, radius 36: a body of `fighter::traces` turns only as a segment), 14.9 short of each corner. The separate
+// PlayerAttachCollision sphere (WorldDynamic) has no trace body here.
 fn grenade_bodies(w: &World, id: ActorId, out: &mut Vec<TraceBody>) {
     let (Some(a), Some(g)) = (w.actors.actors.get(id), g_of(w, id)) else { return };
     if a.dead || g.age < arm() {

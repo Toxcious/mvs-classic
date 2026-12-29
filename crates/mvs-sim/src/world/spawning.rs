@@ -2869,7 +2869,12 @@ fn comp_spawn_begins(w: &mut World, pr: ProjectileId) {
     let (vx, vy, max) = (p.vx, p.vy, p.max_speed);
     spawn_begins(w, pr);
     let p = pm(w, pr);
-    if !p.dead && p.class != crate::actors::ProjectileClass::C023AMusicProjectile {
+    if p.dead {
+        return;
+    }
+    if p.class == crate::actors::ProjectileClass::C023AMusicProjectile {
+        crate::chars::gizmo::music::projectile_initial_movement(w, pr);
+    } else {
         (p.vx, p.vy, p.max_speed) = (vx, vy, max);
     }
 }

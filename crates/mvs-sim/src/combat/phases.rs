@@ -482,11 +482,12 @@ fn run_projectile(w: &mut World, pr: ProjectileId, vic: FighterId, mid_frame: bo
     let rows = d.buffs(w);
     let at = V2 { x: d.x, y: d.y };
     let pct = elem::charge_pct(w, a);
-    let hit = hits::apply_projectile_hit(w, &d, vic, &p, &rows, at, None, &[], pct);
-    if hit {
-        projectile_hit_enemy(w, pr, vic, mid_frame);
+    if !hits::apply_projectile_hit(w, &d, vic, &p, &rows, at, None, &[], pct) {
+        return;
     }
-    if destroy && hit {
+    let feedback = hits::HitScope::begin(w, d.owner, vic);
+    projectile_hit_enemy(w, pr, vic, mid_frame);
+    if destroy {
         // ParentProjectilePhysics HitEnemyPlayer @243 waits for the dealer's pause. The splitter's own
         // destroy_on_enemy_hit calls K2_DestroyActor @4888 even when the parent requested that wait.
         if w.actors.projectiles.get(pr).is_some_and(|p| p.hit_pause.is_some() && !p.destroy_on_enemy_hit) {
@@ -495,6 +496,7 @@ fn run_projectile(w: &mut World, pr: ProjectileId, vic: FighterId, mid_frame: bo
             crate::world::spawning::destroy_projectile(w, pr, false);
         }
     }
+    feedback.finish(w);
 }
 
 fn run_projectile_ally(w: &mut World, pr: ProjectileId, vic: FighterId, bx: Option<usize>) {

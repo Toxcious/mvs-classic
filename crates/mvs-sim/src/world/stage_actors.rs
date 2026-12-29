@@ -326,12 +326,28 @@ pub struct CanBeHitByD {
     pub friendly_fire: bool,
 }
 
-/// `stageHitActorRows` over the typed rows of a packet: a row for the HitActor that
-/// applies to a hit enemy is refused with a warning (a stage actor holds no buff list).
-pub fn stage_hit_actor_rows_typed(w: &World, a: ActorRef, rows: &[crate::combat::OnHitBuffRow]) {
-    let cls = actor(w, a).cls.name();
+/// pfgDoDamage @18293–19121 uses the instigator's state manager to spawn a buff on the hit enemy.
+/// Tree Fort's pillars have no state manager of their own, but Electric still triggers during BeginPlay.
+/// Deviation: other stage hit buffs still warn. Placed actors hold no persistent buff list.
+pub fn stage_hit_actor_rows_typed(w: &mut World, by: FighterId, a: ActorRef, rows: &[crate::combat::OnHitBuffRow]) {
+    use crate::combat::electric;
+    let target = actor(w, a);
+    if target.team == w.fighter(by).team.team {
+        return;
+    }
+    let cls = target.cls.name();
+    let pillar = matches!(target.own, StageActorOwn::Pillar(_)).then(|| {
+        let placed = &w.data.stage.placed.as_ref().expect("a placed pillar")[target.index as usize];
+        [target.x, target.y, crate::math::narrow(placed.loc.first().copied().unwrap_or(0.0))]
+    });
     for e in rows {
         if e.apply_buff_hit && e.apply_buff_enemy {
+            if let Some(root) = pillar
+                && matches!(e.applied_buffs, electric::ELECTRIC | electric::LOW_ELECTRIC)
+            {
+                electric::stage_pulse(w, by, e.applied_buffs, root);
+                continue;
+            }
             warn_text(
                 w,
                 &format!(

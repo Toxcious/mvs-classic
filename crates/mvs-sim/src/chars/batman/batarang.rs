@@ -580,10 +580,10 @@ fn overlaps(w: &mut World, it: ItemId, only: Option<FighterId>) -> bool {
     if only.is_some_and(|o| o != c) {
         return false;
     }
-    // A tunnel carry's SetActorEnableCollision(false) (Buff_ProjectileThroughTunnel @189) ends both overlaps; @830
-    // turns collision on and an overlap that holds then begins again.
+    // Disabling collision on the item (Buff_ProjectileThroughTunnel @189) or its creator (Buff_EatenByC015 @421,
+    // Buff_StunnedMoveToPositionThroughGeo @737) ends both overlaps. Restoring it in range starts a new overlap.
     let i = item(w, it);
-    let off = i.no_collision == Some(true);
+    let off = i.no_collision == Some(true) || crate::fighter::no_collision(w, c);
     let b = st(i);
     let in_r = !off && b.area_on && b.ret_gen && over_capsule(w, i.x, i.y, RETURN_RADIUS * i.scale, c);
     if in_r != b.in_ret {

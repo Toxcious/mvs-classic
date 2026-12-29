@@ -10,11 +10,11 @@
 //! HitEnemyPlayerFirst signal).
 
 use super::conds::actor_buff;
-use super::hooks::{NO_ACTOR, NO_HOOKS};
+use super::hooks::{NO_ACTOR, NO_HOOKS, projectile_instigator};
 use super::{PerkActorExt, enter, flag, kind, num};
 use crate::Real;
 use crate::actors::ActorRef;
-use crate::actors::world_actor::{actor_owner, actor_p};
+use crate::actors::world_actor::actor_p;
 use crate::combat::buffs::{Def, buff_of};
 use crate::combat::defense::add_temp_health_pack;
 use crate::combat::elem::{
@@ -80,9 +80,7 @@ fn ice_dealt(w: &mut World, a: ActorRef, i: u32, v: ActorRef, h: &HitPacket, hit
 // Comp_Actor_Destructible.GetAllies @2323; each ally other than that Instigator @886 with a Comp_Armor @1044 (every
 // fighter): AddTempHealthPack(AllyGrayHealth) @1193 (ProjectileAlly, CanOverride, Time 3). No decay gate, no range,
 // no pack for the instigator himself. GetAllies returns the other live players on the team.
-// Unverified: the Instigator is the actor's owner (after a reflect the reflector, whose buffs the actor then
-// carries; a thrown item's thrower); the Allies order is the fighters' order (each gets the same pack; the packs'
-// TempHealthAdded signals come in that order).
+// Unverified: TempHealthAdded broadcasts follow fighter order when several allies receive a pack.
 fn gray_state(w: &World, a: ActorRef, i: u32) -> Option<(bool, bool)> {
     match actor_buff(w, a, i)?.ext {
         ElemExt::Perk(PerkActorExt::Gray { bound, active }) => Some((bound, active)),
@@ -105,8 +103,7 @@ fn gray_on_hit(w: &mut World, a: ActorRef, i: u32) {
     let g = d.obj("AllyGrayHealth");
     let per = crate::math::narrow((f64::from(s) - 1.0) * f64::from(num(d, "GrayHealthPerExtraStack")));
     let amount = num(d, "BaseGrayHealth") + per;
-    // an actor with no owner carries no perk's buff (GrantBuffsFromInstigator has no Instigator)
-    let Some(inst) = actor_owner(w, a) else { return };
+    let Some(inst) = projectile_instigator(w, a) else { return };
     let kind = match g.and_then(|g| g.get("TempHealthType")).and_then(Value::as_str) {
         Some(t) => lit(w, t),
         None => name!("None"),

@@ -55,11 +55,10 @@ use crate::fighter::{FighterId, actor_y, invulnerable};
 use crate::math::ue::{dist2d, size2d, trunc_to_int};
 use crate::math::{self, to_int32};
 use crate::registry::entries::{ActorEntry, ActorHooks, SizeHooks, WorldActorHooks};
-use crate::registry::props::{flag, num, obj};
+use crate::registry::props::{all_fighters, flag, num, obj};
 use crate::registry::{NotifyHandler, Registry, RegistryError};
 use crate::world::World;
 use crate::world::blast::{BlastBounds, blast_box_loop, blast_timer_exit, new_blast_bounds, spawn_box};
-use crate::world::pawns::match_fighters;
 use crate::world::spawn_spot::{spawn_place, spawn_spot};
 use crate::world::spawning::{SpawnSpotA, SpawnSpotR, request_props};
 
@@ -418,7 +417,8 @@ fn sw_hits(w: &mut World, id: ActorId) {
     let (attack_id, hit, hx, hy) = (s.attack_id, s.hit.clone(), s.hx, s.hy);
     let team = w.fighter(f).team.team;
     let mut shapes: Option<Vec<WorldSphere>> = None;
-    for vic in match_fighters(w) {
+    // The HitBox overlaps Pawn, including Watermelon Steven (IsMinion).
+    for vic in all_fighters(w) {
         let vid = w.fighter(vic).id;
         let Some(s) = sw_of(w, id) else { return };
         // (GarnetShockwaveHitBox has no team test: DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire rule's)

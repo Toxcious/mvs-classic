@@ -52,7 +52,6 @@ use crate::registry::{Registry, RegistryError};
 use crate::world::World;
 use crate::world::blast::{BlastBounds, blast_box_loop, blast_timer_exit, new_blast_bounds, spawn_box};
 use crate::world::flow::reset_pass;
-use crate::world::pawns::match_fighters;
 use crate::world::spawned_platform::BlockKind;
 use crate::world::spawning::{add_actor, after_spawned_actor, new_world_actor};
 use crate::world::stage_query::{ShapeRef, Shapes, StageShapes};
@@ -189,7 +188,7 @@ pub struct JerryActor {
     pub sliding: bool,
     /// AttackID (the owner's attack count at the spawn, -1337 for the TempInvincibility child).
     pub attack_id: i32,
-    /// SetActorEnableCollision(false) (the carry hook): no move, no overlap, no query.
+    /// SetActorEnableCollision(false) (the carry hook): no impact, overlap or query.
     pub no_collision: bool,
     /// The bounce's K2_AttachToActor(the hit's actor) @23942 has run.
     pub floor_attached: bool,
@@ -1203,10 +1202,20 @@ fn step(w: &mut World, id: ActorId) {
     let j = jm(w, id);
     j.age += 1;
     receive_tick(j);
-    // Deviation: no move while his collision is off (Taz's eat: StopMovementImmediately, and its timeline writes his
-    // place each tick); whether the build's ProjectileMovement still adds gravity there is not read.
-    if j.following.is_none() && j.moving && movable && !j.no_collision {
-        bounce_move(w, id);
+    if j.following.is_none() && j.moving && movable {
+        if !j.no_collision {
+            bounce_move(w, id);
+            // ProjectileOverlap can turn off collision before the pickup test and start a carry
+            // in time for this step's buff tick. The later overlap pass sees any change of place.
+            crate::world::spawning::spawned_moved(w, ActorRef::Actor(id));
+        } else if crate::actors::tunnel_carry::carry_hidden(w, ActorRef::Actor(id)) {
+            // Buff_ProjectileThroughTunnel sets the position each tick without stopping ProjectileMovement.
+            let j = jm(w, id);
+            (j.vx, j.vy) = compute_velocity(j, j.vx, j.vy, DT);
+            j.prev_hit_time = 1.0;
+            j.sliding = false;
+        }
+        // Deviation: Taz's eat stops movement. Whether ProjectileMovement adds gravity there is not read.
     }
     if is_dead(w, id) {
         return;
@@ -1253,7 +1262,8 @@ fn hits(w: &mut World, id: ActorId) {
     };
     let (f, attack_id, hit) = (a.owner, j.attack_id, j.hit.clone());
     let team = w.fighter(f).team.team;
-    for vic in match_fighters(w) {
+    // The HitBox can strike a minion. Only Jerry's allied pickup checks IsMinion.
+    for vic in w.all_ids() {
         let vid = w.fighter(vic).id;
         let Some(j) = jerry_of(w, id) else { return };
         // (the HitBox's own overlap has no team test: DamageAndLaunch's CanBeHitBy, folded here, the Friendly Fire
@@ -1498,7 +1508,7 @@ fn destructible(w: &World, id: ActorId) -> Option<&Props> {
     Some(if jerry_of(w, id)?.damage_disabled { &ON } else { &OFF })
 }
 
-// ---- the calls another class's graph makes on him (CarryHooks: Buff_C015HitProjectile's, Comp_Pawn_Portal's)
+// ---- the calls another class's graph makes on him (Buff_C015HitProjectile, Comp_Pawn_Portal, Buff_ProjectileThroughTunnel)
 
 fn carry_jerry(w: &World, a: ActorRef) -> Option<&JerryActor> {
     let ActorRef::Actor(id) = a else { return None };
@@ -1529,10 +1539,10 @@ fn carry_at(w: &World, a: ActorRef) -> V2 {
     carry_jerry(w, a).map_or(V2 { x: 0.0, y: 0.0 }, |j| V2 { x: j.x, y: j.y })
 }
 
-/// K2_SetActorLocation(teleport) of the eat, and Rick's portal's K2_TeleportTo.
+/// K2_SetActorLocation(teleport) of the eat and tunnel, and Rick's portal's K2_TeleportTo.
 // Deviation: PortalParent TeleportActor stops at an attached actor (@7601-7741); the port's portal reads no attach
-// parent of a spawned actor, so its call is refused here (its effects and its list entry still come). The eat's call
-// (his collision off) moves him attached or not, as in the build.
+// parent of a spawned actor, so its call is refused here (its effects and its list entry still come). A carry
+// with collision off still moves him.
 fn carry_place(w: &mut World, a: ActorRef, x: Real, y: Real) {
     if carry_jerry(w, a).is_none_or(|j| !j.no_collision) && attached(w, a) {
         return;
@@ -1544,8 +1554,8 @@ fn carry_place(w: &mut World, a: ActorRef, x: Real, y: Real) {
 }
 
 /// GetVelocity().
-// Deviation: 0 while attached, where the build's is his ProjectileMovement's: Rick's portal alone reads it, and the
-// build's portal has stopped at an attached actor before that (carry_place).
+// Deviation: 0 while attached, where the build reads ProjectileMovement. Rick's portal stops at
+// an attached actor (carry_place), and the tunnel refuses a deactivated ProjectileMovement.
 fn carry_velocity(w: &World, a: ActorRef) -> V2 {
     if attached(w, a) {
         return V2 { x: 0.0, y: 0.0 };

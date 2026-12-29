@@ -780,6 +780,7 @@ pub fn item_hits(w: &mut World, it: ItemId) {
         if !hits::apply_projectile_hit(w, &d, vic, &p, &rows, at, None, &[], pct) {
             continue; // Hit false (Light Projectile Armor): no HitEnemyPlayer
         }
+        let feedback = hits::HitScope::begin(w, d.owner, vic);
         // The buffs the item was granted (bound ahead of the class's part) and those given later, around the
         // class's listeners. An item its own listeners destroy takes its buffs with it: no late signal then.
         // Unverified: the order against ItemActorParent's own spend is not read.
@@ -801,6 +802,7 @@ pub fn item_hits(w: &mut World, it: ItemId) {
         if gone {
             items::destroy_item(w, it);
         }
+        feedback.finish(w);
         return;
     }
 }
@@ -1788,8 +1790,7 @@ fn actor_tail(
     spawned_owner_pause(w, a, hit, |_| 1.0);
     victim_rows(w, a, bref, packet, rows);
     if matches!(a, ActorRef::Projectile(_) | ActorRef::Item(_)) {
-        // A HitActor with BPI_GetProjectileAttackType (its kind's hook: VelmaHealBeam, the mouse trap, HarleyBomb,
-        // HarleyJackInTheBox) is a SpawnedActorParent: its type; any other NOT_SPAWNED_ACTOR.
+        // The attack_type hook marks a SpawnedActorParent for HitNonPlayer, including pawns such as BMO.
         // Unverified: the other World.actors classes that are SpawnedActorParent children pass NOT_SPAWNED_ACTOR.
         let cls = cls_of(w, bref);
         let bt = world_hooks(w, cls).and_then(|h| h.attack_type).map_or(prj::NOT_SPAWNED_ACTOR, |f| f(w, b));

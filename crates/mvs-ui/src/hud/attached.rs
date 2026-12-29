@@ -9,6 +9,7 @@ use crate::slate::{Geometry, Tree, Vis, WidgetId, instantiate, layout_projected,
 use crate::text::Fonts;
 
 use mvs_sim::events::UiAbilityOp;
+use mvs_sim::fighter::control::{AbilityState, ability_ui_update};
 
 use super::Res;
 use super::common::{
@@ -653,8 +654,47 @@ impl HudAbility {
 /// for none or one the bundle lacks).
 #[derive(Clone, Debug, PartialEq)]
 pub enum HudAbilityOp {
-    Create { icon: String, max_count: i32 },
+    Create {
+        icon: String,
+        max_count: i32,
+    },
     Op(UiAbilityOp),
+    /// Rollback removed the enter pulse. No ability completed.
+    Cancel,
+}
+
+/// What the next online tick should show if both timers simply count down.
+/// Compare in sim frames so an ordinary tick never restarts a widget animation.
+#[derive(Debug, Default, PartialEq)]
+struct CooldownReading {
+    frames: f32,
+    max: f32,
+    ammo: f32,
+    ammo_frames: f32,
+    ammo_max: f32,
+}
+
+impl CooldownReading {
+    fn observe(&mut self, a: &AbilityState) -> bool {
+        // A flag without a running timer is an indefinite cooldown.
+        let left = |on, frames| if on && frames == 0.0 { -1.0 } else { frames };
+        let current = Self {
+            frames: left(a.cooldown, a.cd_frames),
+            max: a.active_cd,
+            ammo: a.ammo,
+            ammo_frames: left(a.ammo_cooldown, a.ammo_frames),
+            ammo_max: a.ammo_max,
+        };
+        let changed = *self != current;
+        *self = current;
+        if self.frames > 0.0 {
+            self.frames -= 1.0;
+        }
+        if self.ammo_frames > 0.0 {
+            self.ammo_frames -= 1.0;
+        }
+        changed
+    }
 }
 
 /// UI_IGv3_Cooldown's animations, in the order they are evaluated (Res.cooldown).
@@ -706,6 +746,7 @@ struct Cooldown {
     ammo_start: f64,
     ammo_end: f64,
     current_ammo: f64,
+    expected: CooldownReading,
     exiting: bool,
     /// ExitAnim's proxy has set its timer: the Finished pin fires at the next tick (see tick).
     exit_finished: bool,
@@ -737,6 +778,7 @@ impl Cooldown {
             ammo_start: 0.0,
             ammo_end: 0.0,
             current_ammo: 0.0,
+            expected: CooldownReading::default(),
             exiting: false,
             exit_finished: false,
             playing: [None; 4],
@@ -874,15 +916,21 @@ impl Cooldown {
         if pulse {
             self.play_enter(t, real);
         }
+        if self.def.max_count > 0.0 {
+            self.current_ammo = ammo;
+            if ammo_cd == 0.0 && self.ammo_end > now {
+                self.set_ammo_percentage(t, 1.0);
+            }
+        }
         if cd > 0.0 {
             self.start = now + cd - cd_max;
             self.end = now + cd;
         } else {
+            self.end = -1.0;
             self.set_cooldown_percentage(t, if cd == 0.0 { 1.0 } else { 0.0 });
         }
         if self.def.max_count > 0.0 {
             t.widget_mut(self.ammo_label).text = js_num(ammo);
-            self.current_ammo = ammo;
             let rem = if ammo_max < 0.0 { 1e8 } else { ammo_cd };
             self.ammo_start = now + rem - if ammo_max < 0.0 { 1e8 } else { ammo_max };
             self.ammo_end = now + rem;
@@ -1035,6 +1083,16 @@ impl Cooldowns {
                 }
             }
             HudAbilityOp::Op(UiAbilityOp::Exit) => c.play_exit(t, real, sounds),
+            HudAbilityOp::Cancel => {
+                c.playing = [None; 4];
+                c.exit_finished = false;
+                c.exiting = false;
+                c.end = -1.0;
+                c.ammo_end = 0.0;
+                c.set_ammo_percentage(t, 0.0);
+                c.set_cooldown_percentage(t, 1.0);
+                t.widget_mut(c.container).vis = Vis::Collapsed;
+            }
             HudAbilityOp::Op(UiAbilityOp::Error) => c.play_error(real),
             HudAbilityOp::Op(UiAbilityOp::Update { ammo, cd, cd_max, ammo_cd, ammo_max, pulse, pulse_ammo }) => {
                 c.update(
@@ -1327,9 +1385,32 @@ impl AttachedBottom {
         self.t.widget_mut(r).vis = if v { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
     }
 
-    /// An exit can still be playing when a corrected frame restores the timer.
-    pub fn missing_cooldown(&self, n: usize) -> bool {
-        self.cooldowns.slots.get(n).is_some_and(|c| c.exiting || !self.t.widget(c.container).shown())
+    /// A replay seek can miss an enter. Online the new prediction can also remove or retime a visible clock.
+    pub fn cooldown_correction(
+        &mut self,
+        n: usize,
+        a: &AbilityState,
+        w: &mvs_sim::World,
+        online: bool,
+    ) -> Option<HudAbilityOp> {
+        let c = self.cooldowns.slots.get_mut(n)?;
+        let changed = online && c.expected.observe(a);
+        if c.exiting || !self.t.widget(c.container).shown() {
+            let timed = a.cooldown && a.cd_frames > 0.0 && (a.active_cd > 0.0 || w.sandbox.is_some());
+            let refilling = a.ammo_cooldown && a.ammo_frames > 0.0 && (a.ammo_max > 0.0 || w.sandbox.is_some());
+            return (timed || refilling).then(|| HudAbilityOp::Op(ability_ui_update(w, a, true, false)));
+        }
+        if !online {
+            return None;
+        }
+        if !changed && (a.cooldown || a.ammo_cooldown || c.def.cooldown_always_visible) {
+            return None;
+        }
+        let update = ability_ui_update(w, a, false, false);
+        if !c.def.cooldown_always_visible && matches!(update, UiAbilityOp::Update { cd: 0.0, ammo_cd: 0.0, .. }) {
+            return Some(HudAbilityOp::Cancel);
+        }
+        Some(HudAbilityOp::Op(update))
     }
 
     /// (the port's own) No cooldowns on this pawn: its cooldownContainer Hidden, as a pawn that is not local has it.

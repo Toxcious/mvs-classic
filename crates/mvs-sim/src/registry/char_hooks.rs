@@ -58,6 +58,8 @@ pub struct CharHooks {
     pub(crate) projectile_spawn_overlap: Option<fn(&mut World, FighterId, crate::actors::ProjectileId)>,
     pub jump_pressed: Option<fn(&mut World, FighterId)>,
     pub input_pre_triggered: Option<fn(&mut World, FighterId, i32, i32)>,
+    /// An ally's neutral Attack with AttackPicksUpItems, or the later ItemInputPressed broadcast.
+    pub(crate) ally_pickup: Option<fn(&mut World, FighterId, FighterId)>,
     pub evade_direction: Option<fn(&World, FighterId, i32) -> i32>,
     pub tick: Option<fn(&mut World, FighterId)>,
     pub end_jump: Option<fn(&mut World, FighterId)>,

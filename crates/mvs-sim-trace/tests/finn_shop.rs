@@ -16,6 +16,7 @@ use mvs_sim::fighter::anim::montages::start_montage;
 use mvs_sim::name;
 use mvs_sim::registry::signals::{BuffSignal, BuffSignalArg};
 use mvs_sim::setup::{MatchPlayer, MatchSetup};
+use mvs_sim::world::spawning::comp_spawn_projectile;
 use mvs_sim_trace::harness::{self, Harness};
 
 /// An early frame of finn-finn: Finn is fighter 0, the other Finn fighter 1.
@@ -196,6 +197,42 @@ fn an_enemy_jab_on_bmo_gives_its_hit_pause_and_leaves_it() {
 fn a_team_mates_jab_passes_bmo() {
     let Some((paused, live)) = jab_on_bmo(0) else { return };
     assert!(!paused && live, "hit pause {paused}, BMO there {live}");
+}
+
+/// ParentProjectilePhysics HitNonPlayer @263-777. The spit ends on a Normal spawned actor and the rage
+/// sandwich flies through. Spawn at the same spot with BMO in the path or behind Finn.
+#[test]
+fn bmo_stops_enemy_spit_but_allows_allied_spit_and_the_rage_sandwich() {
+    for (fighter, team, shot, blocked) in [
+        ("creature", 1, "CreatureSpit_C", true),
+        ("creature", 0, "CreatureSpit_C", false),
+        ("shaggy", 1, "ShaggyRageSandwichProjectile_C", false),
+    ] {
+        let Some((mut h, id)) = with_bmo((fighter, team)) else { return };
+        let (finn, owner) = (h.fighter(0), h.fighter(1));
+        h.w.fighter_mut(owner).body.facing_dir = -1.0;
+        let start = h.w.clone();
+        for in_path in [false, true] {
+            h.w = start.clone();
+            if in_path {
+                hold_bmo(&mut h, id, 480.0);
+            }
+            tick(&mut h, 1);
+            let cls = h.w.lit(shot);
+            let x = h.w.fighter(finn).body.x + 480.0;
+            let y = mvs_sim::fighter::actor_y(&h.w, finn);
+            let dir = [Some(0.0), Some(1.0), Some(0.0)];
+            let pr = comp_spawn_projectile(&mut h.w, owner, cls, x, y, dir, 3600.0, 3600.0, None).expect("shot");
+            let p = h.w.actors.projectiles.get(pr).expect("shot before the sweep");
+            assert_eq!(p.overlapping.contains(&ActorRef::Actor(id)), in_path, "{shot} met BMO");
+            let stopped = in_path && blocked;
+            assert_eq!(p.dead, stopped, "{shot} team {team} at BMO");
+            assert_eq!(h.w.fighter(finn).stats.damage, 0.0);
+            tick(&mut h, 30);
+            assert_eq!(h.w.fighter(finn).stats.damage > 0.0, team != 0 && !stopped, "{shot} hit Finn");
+            assert!(h.w.actors.actors.get(id).is_some_and(|a| !a.dead));
+        }
+    }
 }
 
 /// Taz's chomp montage 150 in front of BMO: a Hitframe of it meets BMO's capsule and gives it the eat buff.

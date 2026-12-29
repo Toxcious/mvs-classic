@@ -690,6 +690,32 @@ fn armor_break(w: &mut World, f: FighterId, kind: Name, dealer: Option<FighterId
     buff_signal(w, f, BuffSignal::ArmorBreak, arg);
 }
 
+/// Comp_Armor.TempHealthPack Map_Remove. A trailing vacancy with no older gap is equivalent to an
+/// append. Once a gap exists, even the last slot must be reused before it, including on full depletion.
+fn take_temp_health_pack(w: &mut World, f: FighterId, kind: Name) -> Option<TempHealth> {
+    let s = &mut w.fighter_mut(f).stats;
+    let i = s.temp_health.iter().position(|p| p.kind == kind)?;
+    let pack = s.temp_health.remove(i);
+    if i < s.temp_health.len() || !s.temp_health_free.is_empty() {
+        s.temp_health_free.push(i32::try_from(i).expect("a temp health pack index"));
+    }
+    Some(pack)
+}
+
+/// TempHelthTimerFunction @1141 and CalculateTempHealthDamage @887 remove in Map_Keys order.
+fn remove_spent_packs(w: &mut World, f: FighterId, gone: Vec<Name>) {
+    for kind in gone {
+        if take_temp_health_pack(w, f, kind).is_some() {
+            buff_signal(
+                w,
+                f,
+                BuffSignal::TempHealthPackRemoved,
+                BuffSignalArg { pack: Some(kind), ..Default::default() },
+            );
+        }
+    }
+}
+
 /// `addTempHealthPack`: Comp_Armor AddTempHealthPack: the first pack of the same
 /// TempHealthType is removed, its HealthAmount added to the new one unless the new one has CanOverride (@514-733,
 /// @1189-1348); with MaxTempHealth != 0 (75 on Pawn_C017, 0 in the component's CDO) the amount is capped to
@@ -698,13 +724,12 @@ fn armor_break(w: &mut World, f: FighterId, kind: Name, dealer: Option<FighterId
 /// TempHelthTimerFunction() @1100, called here in a tick group (the timer it sets is pending).
 // Deviation: UpdateTempHealthVisuals (the HUD's grey health) is not ported.
 pub fn add_temp_health_pack(w: &mut World, f: FighterId, kind: Name, amount: Real, can_override: bool, time: Real) {
-    let i = w.fighter(f).stats.temp_health.iter().position(|pk| pk.kind == kind);
-    let mut a = amount;
-    if let Some(i) = i
-        && !can_override
-    {
-        a += w.fighter(f).stats.temp_health[i].amount;
-    }
+    // The running timer stays as it is when the function sets none, even on a refresh of the last pack.
+    let fire = w.fighter(f).stats.temp_health.first().map_or(Real::INFINITY, |pk| pk.fire);
+    let mut a = match take_temp_health_pack(w, f, kind) {
+        Some(old) if !can_override => amount + old.amount,
+        _ => amount,
+    };
     let max = pawn_num(w, f, "Comp_Armor_GEN_VARIABLE", "MaxTempHealth")
         .or_else(|| base_num(w, f, "Comp_Armor_GEN_VARIABLE", "MaxTempHealth"))
         .unwrap_or(0.0);
@@ -713,8 +738,8 @@ pub fn add_temp_health_pack(w: &mut World, f: FighterId, kind: Name, amount: Rea
     let extra = w.sandbox.as_ref().and_then(|_| w.names.get(crate::sandbox::effects::GREY));
     if max != 0.0 && Some(kind) != extra {
         let mut total: Real = 0.0;
-        for (j, pk) in w.fighter(f).stats.temp_health.iter().enumerate() {
-            if Some(j) != i && Some(pk.kind) != extra {
+        for pk in &w.fighter(f).stats.temp_health {
+            if Some(pk.kind) != extra {
                 total += pk.amount;
             }
         }
@@ -723,12 +748,10 @@ pub fn add_temp_health_pack(w: &mut World, f: FighterId, kind: Name, amount: Rea
         }
     }
     buff_signal(w, f, BuffSignal::TempHealthAdded, BuffSignalArg { pack: Some(kind), ..Default::default() });
-    // The running timer stays as it is when the function sets none (below), so the new pack shares its count.
     let me = w.fighter_mut(f);
-    let fire = me.stats.temp_health.first().map_or(Real::INFINITY, |pk| pk.fire);
     let pk = TempHealth { kind, amount: a, time, added: me.clock.time, fire };
-    match i {
-        Some(i) => me.stats.temp_health[i] = pk,
+    match me.stats.temp_health_free.pop() {
+        Some(i) => me.stats.temp_health.insert(usize::try_from(i).expect("a temp health pack index"), pk),
         None => me.stats.temp_health.push(pk),
     }
     let now = me.clock.time;
@@ -748,20 +771,15 @@ pub fn temp_health_timer(w: &mut World, f: FighterId, now: Real, in_timer: bool)
     }
     let mut next: Real = 1e12;
     let mut gone = Vec::new();
-    w.fighter_mut(f).stats.temp_health.retain(|pk| {
+    for pk in &w.fighter(f).stats.temp_health {
         let el = now - pk.added;
         if pk.time > 0.0 && (pk.time <= el || (pk.time - el).abs() < 0.001) {
             gone.push(pk.kind);
-            return false;
-        }
-        if pk.time > 0.0 {
+        } else if pk.time > 0.0 {
             next = js::min(next, pk.time - el);
         }
-        true
-    });
-    for t in gone {
-        buff_signal(w, f, BuffSignal::TempHealthPackRemoved, BuffSignalArg { pack: Some(t), ..Default::default() });
     }
+    remove_spent_packs(w, f, gone);
     temp_health_visuals(w, f);
     if !w.fighter(f).stats.temp_health.is_empty() && next <= 10000.0 {
         let n = if in_timer { timer_ticks(Some(next)) } else { timer_frames(Some(next)) };
@@ -788,12 +806,10 @@ pub fn temp_health_visuals(w: &mut World, f: FighterId) {
 /// with a broadcast of TempHealthPackRemoved @580 ahead of its Map_Remove @676; UpdateTempHealthVisualsServer @748
 /// with or without one.
 pub fn remove_temp_health_pack(w: &mut World, f: FighterId, kind: Name) {
-    if let Some(i) = w.fighter(f).stats.temp_health.iter().position(|pk| pk.kind == kind) {
+    if w.fighter(f).stats.temp_health.iter().any(|pk| pk.kind == kind) {
         buff_signal(w, f, BuffSignal::TempHealthPackRemoved, BuffSignalArg { pack: Some(kind), ..Default::default() });
         // An EndPlay callback may already have removed this pack.
-        if w.fighter(f).stats.temp_health.get(i).is_some_and(|p| p.kind == kind) {
-            w.fighter_mut(f).stats.temp_health.remove(i);
-        }
+        take_temp_health_pack(w, f, kind);
     }
     temp_health_visuals(w, f);
 }
@@ -812,21 +828,18 @@ pub fn absorb_temp_health(w: &mut World, f: FighterId, damage: Real) -> Real {
     }
     let mut d = damage;
     let mut gone = Vec::new();
-    w.fighter_mut(f).stats.temp_health.retain_mut(|pk| {
+    for pk in &mut w.fighter_mut(f).stats.temp_health {
         let left = pk.amount - d;
         if left <= 0.0 {
             d = left.abs();
             gone.push(pk.kind);
-            false
         } else {
+            // Map_Remove then Map_Add @1383-1720 reuse the slot and its original add time.
             pk.amount = left;
             d = 0.0;
-            true
         }
-    });
-    for t in gone {
-        buff_signal(w, f, BuffSignal::TempHealthPackRemoved, BuffSignalArg { pack: Some(t), ..Default::default() });
     }
+    remove_spent_packs(w, f, gone);
     temp_health_visuals(w, f);
     d
 }

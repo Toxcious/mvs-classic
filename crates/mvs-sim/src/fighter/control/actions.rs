@@ -103,21 +103,30 @@ pub(super) fn press_stick_end(w: &mut World, f: FighterId, real: Option<(Real, R
     }
 }
 
-/// The controller passes a direction with each press. The tick carries just one directional binding,
-/// so while handling the other attack button let both press_dir and forced_press read an ordinary press.
-/// A bot's untagged direction still applies as before.
+/// PFGPlayerController passes a direction with each NormalAttackPressed and SpecialAttackPressed.
+/// A tagged direction belongs only to that attack. Item and evade still read the movement stick.
+/// A bot's untagged direction applies to any button.
+fn press_override(inp: &InputState, b: Btn) -> (Option<u8>, bool) {
+    match (inp.force_press, attack_btn(b)) {
+        (Some(_), None) => (None, false),
+        (Some(owner), Some(button)) if button != owner => (inp.other_force_dir, inp.other_force),
+        _ => (inp.force_dir, inp.force),
+    }
+}
+
+/// Expose this button's pair to press_dir and forced_press for the duration of its handler.
 fn with_press<T>(w: &mut World, f: FighterId, b: Btn, run: impl FnOnce(&mut World) -> T) -> T {
     let inp = &mut w.fighter_mut(f).controls.inp;
-    if let (Some(button), Some(owner)) = (attack_btn(b), inp.force_press)
-        && button != owner
-        && let Some(dir) = inp.force_dir.take()
-    {
-        let result = run(w);
-        w.fighter_mut(f).controls.inp.force_dir = Some(dir);
-        result
-    } else {
-        run(w)
+    let saved = (inp.force_dir, inp.force);
+    let current = press_override(inp, b);
+    if current == saved {
+        return run(w);
     }
+    (inp.force_dir, inp.force) = current;
+    let result = run(w);
+    let inp = &mut w.fighter_mut(f).controls.inp;
+    (inp.force_dir, inp.force) = saved;
+    result
 }
 
 /// `forcedPress`.
@@ -177,6 +186,22 @@ pub(super) fn press_input(w: &mut World, f: FighterId, b: Btn) {
     save_branch_input(w, f, button_of(b), dir_num(d));
 }
 
+/// A teammate can bind to both pickup paths. The neutral attack reaches its listener on
+/// InputPreTriggered, before the state checks. ItemInputPressed comes after the item action.
+fn ally_pickup(w: &mut World, f: FighterId) {
+    let team = w.fighter(f).team.team;
+    for i in 0..w.pawns.as_ref().unwrap_or(&w.players).len() {
+        let ally = w.pawns.as_ref().unwrap_or(&w.players)[i];
+        if ally != f
+            && !w.fighter(ally).life.is_minion
+            && w.fighter(ally).team.team == team
+            && let Some(pickup) = w.fighter(ally).hooks.char.ally_pickup
+        {
+            pickup(w, ally, f);
+        }
+    }
+}
+
 /// `prePress`: BaseFighter InputPreTriggered(InputType, Direction): the first statement of
 /// each press event, ahead of every test (NormalAttackPressed @126257: 0; Special Attack Pressed Logic @136859: 1;
 /// EvadeButtonPressed @123338 / @188521: 3; ItemButtonPressed @168937: 5), the press's Direction (`press_dir`). The
@@ -186,13 +211,14 @@ pub(super) fn press_input(w: &mut World, f: FighterId, b: Btn) {
 /// sends those of a frame whose press no loop got to (hitstun, dead, a pause; ahead of the handling there).
 /// Deviation: on those frames all of the frame's pre-triggers come ahead of the presses' handling (in the build each
 /// press is its own event, so one press's handling would come before the next one's pre-trigger); the Direction there
-/// is the live stick's (`press_stick_begin` not applied). The buffs' bindings (BuffSignal InputPreTriggered:
+/// is the live stick's except for the pickup check. The buffs' bindings (BuffSignal InputPreTriggered:
 /// polymorph's taunt, Buff_VelmaAttachToAlly's ActivatedLaunch) get each press's ahead of the pawn's (as tauntPress),
 /// the jump's in `jump_pressed_dispatch`.
 /// `Controls::pre_sent` / `pre_mask`: the frame's marker between the calls (as `jump_sent`), not sim state.
 pub(super) fn pre_press(w: &mut World, f: FighterId, b: Btn) {
     let h = w.fighter(f).hooks.char.input_pre_triggered;
-    if (h.is_none() && w.fighter(f).buffs.buffs.is_empty()) || b == Btn::Jump {
+    let pickup = b == Btn::Attack && w.fighter(f).controls.prefs.attack_picks_up_items;
+    if (h.is_none() && w.fighter(f).buffs.buffs.is_empty() && !pickup) || b == Btn::Jump {
         return;
     }
     if !w.fighter(f).controls.pre_sent {
@@ -215,6 +241,15 @@ pub(super) fn pre_press(w: &mut World, f: FighterId, b: Btn) {
     if let Some(h) = h {
         h(w, f, button_of(b), dir);
     }
+    if pickup && dir == dir_num(Dir::Neutral) {
+        // A pre-trigger outside the normal press loop can still see the released pad.
+        let real = press_stick_begin(w, f);
+        let neutral = press_dir(w, f) == Dir::Neutral;
+        press_stick_end(w, f, real);
+        if neutral {
+            ally_pickup(w, f);
+        }
+    }
 }
 
 /// Clears the module-wide `preSent`: no fighter is the marked one.
@@ -235,7 +270,10 @@ pub fn pre_trigger_end(w: &mut World, f: FighterId) {
     // (controllerTick's one call every frame)
     button_releases(w, f);
     let me = w.fighter(f);
-    if me.hooks.char.input_pre_triggered.is_some() || !me.buffs.buffs.is_empty() {
+    if me.hooks.char.input_pre_triggered.is_some()
+        || !me.buffs.buffs.is_empty()
+        || (me.controls.prefs.attack_picks_up_items && pressed(w, f, Btn::Attack))
+    {
         for b in PRESS_ORDER {
             if pressed(w, f, b) {
                 with_press(w, f, b, |w| pre_press(w, f, b));
@@ -248,16 +286,16 @@ pub fn pre_trigger_end(w: &mut World, f: FighterId) {
 /// `buttonReleases`: ButtonRelease(InputType) clears ButtonStates[InputType]: each release
 /// event calls it (NormalAttackReleased @126303, SpecialAttackReleased @131661, the jump's @120934 / @127724, the
 /// evade's @123497 / @162709, the taunt's @144204 / @146556, ItemButtonReleased @169712), a directional attack
-/// action's own release (`force_release`) too while the button is still held.
+/// action's own release too while the button is still held.
 /// Unverified: the release events are taken as ungated (the port reads each key's up from the frame's input).
 pub(in crate::fighter) fn button_releases(w: &mut World, f: FighterId) {
     let me = w.fighter_mut(f);
     let Some(mut s) = me.branching.button_states.filter(|&s| s != 0) else { return };
     let (i, p) = (&me.controls.inp, &me.controls.prev);
-    if (p.attack && !i.attack) || i.force_release == Some(AttackBtn::Attack) {
+    if (p.attack && !i.attack) || i.released_last(AttackBtn::Attack) {
         s &= !1;
     }
-    if (p.special && !i.special) || i.force_release == Some(AttackBtn::Special) {
+    if (p.special && !i.special) || i.released_last(AttackBtn::Special) {
         s &= !2;
     }
     if p.jump && !i.jump {
@@ -326,6 +364,9 @@ pub fn save_presses_only(w: &mut World, f: FighterId) {
         with_press(w, f, b, |w| {
             if reach(w, b) {
                 press_input(w, f, b);
+                if b == Btn::Item && !is_attacking(w, f) {
+                    ally_pickup(w, f);
+                }
             }
         });
     }
@@ -673,7 +714,9 @@ pub fn buffer_during_hitpause(w: &mut World, f: FighterId) {
             if w.sandbox.is_some() && crate::sandbox::combat::cancel(w, f, b) {
                 return true;
             }
-            window_press(w, f, b, true);
+            if !window_press(w, f, b, true) && b == Btn::Item && !is_attacking(w, f) {
+                ally_pickup(w, f);
+            }
             false
         }) {
             break;
@@ -737,7 +780,7 @@ pub(super) fn free_pause_presses(w: &mut World, f: FighterId) {
             if matches!(b, Btn::Attack | Btn::Special) {
                 clear_queued_attack(w, f);
             }
-            free_action(w, f, b);
+            free_press(w, f, b);
             false
         }) {
             return;
@@ -985,7 +1028,7 @@ pub(super) fn order_rank(order: &[Btn], b: Btn) -> usize {
 
 /// InputTriggered_Event @4674-4864 overwrites the stored press on each ButtonPress,
 /// so the last press wins even during hitpause. Keep PRESS_ORDER for inputs without a key order.
-fn ordered_presses(w: &World, f: FighterId) -> Vec<Btn> {
+pub(crate) fn ordered_presses(w: &World, f: FighterId) -> Vec<Btn> {
     let mut presses: Vec<Btn> = PRESS_ORDER.into_iter().filter(|&b| pressed(w, f, b)).collect();
     if let Some(order) = w.fighter(f).controls.inp.order
         && presses.len() > 1
@@ -1017,11 +1060,7 @@ pub(super) fn press_actions(w: &mut World, f: FighterId) {
             if b == Btn::Jump {
                 jump_pressed_dispatch(w, f);
             }
-            // Comp_Pawn_BranchManager resets TriggeringActiveAttack after a jump. Success
-            // keeps immediate windows (@7240 -> @5968-6004), refusal keeps all (@7377).
-            // A later ButtonPress can take a surviving window, as for a dodge out of Gizmo's bow.
-            let after_jump = branched == Some(Btn::Jump) && has_attack_inst(w, f);
-            if (branched.is_none() || after_jump) && press_turn(w, f, b, many, after_jump) {
+            if press_turn(w, f, b, many, branched) {
                 branched = Some(b);
             }
             // BaseFighter JumpPressed @122760-122789 ends with CancelInvuln even on a refused
@@ -1040,9 +1079,8 @@ pub(super) fn press_actions(w: &mut World, f: FighterId) {
     }
 }
 
-/// True if an immediate window took the press. After a jump branch the next press
-/// can use the remaining windows but gets no free action.
-fn press_turn(w: &mut World, f: FighterId, b: Btn, many: bool, branch_only: bool) -> bool {
+/// True if an immediate window took the press. A previous branch limits what can start this tick.
+fn press_turn(w: &mut World, f: FighterId, b: Btn, many: bool, branched: Option<Btn>) -> bool {
     // ItemButtonPressed: not in hitstun, not wall sliding, not dead; then ButtonPress and, unless IsAttacking, BFGetAttack
     // with the Item button (only an override answers it). The attack and special presses have the same wall slide gate
     // before ButtonPress (ubergraph 117657 / 118108), so they neither start an attack nor reach a branch window.
@@ -1051,6 +1089,10 @@ fn press_turn(w: &mut World, f: FighterId, b: Btn, many: bool, branch_only: bool
     }
     // JumpEnabled / AttackEnabled, ANDed with the tests below: a disabled press does nothing.
     if !press_enabled(w, f, b) {
+        return false;
+    }
+    // A branch can disable input after the frame's input was sampled. Evade reaches ButtonPress regardless.
+    if branched.is_some() && b != Btn::Dodge && !crate::fighter::moves::input_enabled(w, f) {
         return false;
     }
     // Every press tests CheckHitstunActive before anything else (HitstunSourcesActive or BuffstunSourcesActive above
@@ -1074,6 +1116,16 @@ fn press_turn(w: &mut World, f: FighterId, b: Btn, many: bool, branch_only: bool
             press_input(w, f, b);
             late_press(w, f, Some(b), many, None);
         }
+        return false;
+    }
+    // TriggeringActiveAttack gates the branch manager (@5469), not BaseFighter.ButtonPress (@131186).
+    // Other listeners still get the press, including Comp_C023A_AllyAttach's dismount on jump or evade.
+    // A jump branch resets that gate and keeps immediate windows (@7240 -> @5968-6004), or all on refusal
+    // (@7377). A later press can use those windows, as for a dodge out of Gizmo's bow.
+    if let Some(previous) = branched
+        && (previous != Btn::Jump || !has_attack_inst(w, f))
+    {
+        press_input(w, f, b);
         return false;
     }
     if b == Btn::Special {
@@ -1104,7 +1156,7 @@ fn press_turn(w: &mut World, f: FighterId, b: Btn, many: bool, branch_only: bool
     // (169333) and jump (115409) presses and the free evade (StartEvade @114515) do nothing while the branch manager
     // counts an active attack. Without a montage that is a buff's AddActiveAttack, which can be made inside
     // ButtonPress's own broadcast (Buff_C015AttachToDogpile BeginPlay @703, spawned by the TeamFightCloud perk).
-    if branch_only || is_attacking(w, f) {
+    if branched.is_some() || is_attacking(w, f) {
         return false;
     }
     // Each press is its own input event: a later press of the frame sees what the earlier one started. Not attacking,
@@ -1113,8 +1165,17 @@ fn press_turn(w: &mut World, f: FighterId, b: Btn, many: bool, branch_only: bool
     if matches!(b, Btn::Attack | Btn::Special) {
         clear_queued_attack(w, f);
     }
-    free_action(w, f, b);
+    free_press(w, f, b);
     false
+}
+
+/// ItemButtonPressed @169333 checks IsAttacking after ButtonPress. Even when BFGetAttack
+/// finds no montage, @68198 goes to ItemInputPressServer and the broadcast at @173979.
+fn free_press(w: &mut World, f: FighterId, b: Btn) {
+    free_action(w, f, b);
+    if b == Btn::Item {
+        ally_pickup(w, f);
+    }
 }
 
 /// `pawnPresses`: the pawn's own press handling (`CharHooks::pressed`) on a frame `actions`
@@ -1865,4 +1926,21 @@ pub fn air_special_cue(w: &mut World, f: FighterId) {
     if crate::real(w.fighter(f).air.air_specials) >= air_special_max(w, f) {
         sfx(w, f, Some(crate::name!("ui_ability_cooldown_alt")));
     }
+}
+
+#[test]
+fn a_carried_special_cannot_redirect_an_item_press() {
+    let mut i = InputState { y: -1., axis: true, item: true, special: true, ..InputState::default() };
+    i.set_press_dir(AttackBtn::Special, 0, false);
+    assert_eq!(press_override(&i, Btn::Special), (Some(0), false));
+    assert_eq!(press_override(&i, Btn::Item), (None, false));
+
+    i.set_press_dir(AttackBtn::Attack, 3, true);
+    assert_eq!(press_override(&i, Btn::Attack), (Some(3), true));
+    assert_eq!(press_override(&i, Btn::Special), (Some(0), false));
+    for b in [Btn::Item, Btn::Jump, Btn::Dodge] {
+        assert_eq!(press_override(&i, b), (None, false));
+    }
+    let bot = InputState { force_dir: Some(3), force: true, ..InputState::default() };
+    assert_eq!(press_override(&bot, Btn::Item), (Some(3), true));
 }

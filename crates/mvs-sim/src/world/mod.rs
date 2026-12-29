@@ -195,6 +195,8 @@ pub struct GoneMotion {
 pub struct Scratch {
     /// The step's canonical inputs.
     pub inputs: Vec<InputState>,
+    /// A predicted hit's cues whose events alone do not identify their source.
+    pub hit_feedback: Vec<crate::combat::hits::HitFeedback>,
     /// Marvin's homing victim: the duration the refreshing spawn passed (RefreshBuff's RefreshDuration), for the
     /// status hook's MulticastUI; set for the length of one `spawn_homing_victim` call only.
     pub homing_refresh_dur: Option<Real>,
@@ -550,6 +552,7 @@ impl World {
     /// One tick, in the order of the step.
     pub fn step(&mut self, inputs: &[InputState]) {
         let w = self;
+        w.scratch.hit_feedback.clear();
         let event_start = w.events.len();
         if w.zoom.ko_zoom.is_some() && ko_zoom::hold(w, inputs) {
             return;
@@ -990,6 +993,16 @@ impl World {
 /// `capsulesInSphere`: `World.sphereTraceMulti`'s test over a list of fighters, for a graph the world does not call
 /// (a buff actor's).
 pub fn capsules_in_sphere(w: &World, fighters: &[FighterId], x: Real, y: Real, radius: Real) -> Vec<FighterId> {
+    capsules_in_sphere_at(w, fighters, [x, y, 0.0], radius)
+}
+
+/// A placed actor can be off the fighters' plane. Its sphere still meets the same upright root capsules.
+pub(crate) fn capsules_in_sphere_at(
+    w: &World,
+    fighters: &[FighterId],
+    [x, y, depth]: [Real; 3],
+    radius: Real,
+) -> Vec<FighterId> {
     let mut out = Vec::new();
     for &f in fighters {
         if w.fighter(f).life.dead != 0.0 || crate::fighter::no_collision(w, f) {
@@ -999,7 +1012,7 @@ pub fn capsules_in_sphere(w: &World, fighters: &[FighterId], x: Real, y: Real, r
         let s = crate::math::max(crate::fighter::capsule_half(w, f) - r, 0.0);
         let cy = crate::fighter::actor_y(w, f);
         let dy = crate::math::max(crate::math::max(cy - s - y, 0.0), y - (cy + s));
-        if crate::math::ue::size2d([w.fighter(f).body.x - x, dy]) <= radius + r {
+        if crate::math::ue::size([depth, w.fighter(f).body.x - x, dy]) <= radius + r {
             out.push(f);
         }
     }

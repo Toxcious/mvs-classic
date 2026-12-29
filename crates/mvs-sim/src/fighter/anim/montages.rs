@@ -1732,8 +1732,8 @@ fn btn_held(fi: &Fighter, b: i32) -> bool {
     use crate::input::AttackBtn;
     let inp = &fi.controls.inp;
     match b {
-        0 => inp.attack && inp.force_release != Some(AttackBtn::Attack),
-        1 => inp.special && inp.force_release != Some(AttackBtn::Special),
+        0 => inp.attack && !inp.released_last(AttackBtn::Attack),
+        1 => inp.special && !inp.released_last(AttackBtn::Special),
         2 => inp.jump,
         3 => inp.dodge,
         _ => false,

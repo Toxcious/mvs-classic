@@ -691,7 +691,7 @@ fn high_roller_rolls_independently_on_the_same_tick_and_repeats_after_rollback()
     for _ in 0..32 {
         for f in [a, b] {
             h.w.fighter_mut(f).stats.damage = 60.0;
-            h.w.fighter_mut(f).stats.temp_health.clear();
+            h.w.fighter_mut(f).stats.clear_temp_health();
         }
         let mut replay = h.w.clone();
         h.step_recorded();

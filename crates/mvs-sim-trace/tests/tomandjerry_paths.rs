@@ -1,19 +1,136 @@
 //! Tom and Jerry paths no trace match runs: a Jerry gone from the World that a projectile's hit set still names (kept
 //! in `gone_actors` and written whole, as the oracle writes the object), a pack of the class data in a fighter's
-//! override packs (written as `{static: "object"}`), and Taz's chomp on the mouse trap (its carry hooks).
+//! override packs (written as `{static: "object"}`), Taz's chomp on the mouse trap and Jerry's hits and pickup
+//! against Watermelon Steven.
 //! Unverified: no oracle probe of the same World was run; the asserts are the oracle's record rules, and for the trap
 //! the build's graphs (Buff_C015HitProjectile @674-1322, MouseTrap_SpawnedActor @3894).
 
 use mvs_sim::actors::ActorRef;
-use mvs_sim::chars::tom_and_jerry::jerry::spawn_jerry;
+use mvs_sim::actors::projectile::ProjectileExt;
+use mvs_sim::chars::steven::steven;
+use mvs_sim::chars::tom_and_jerry::jerry::{jerry_of, spawn_jerry};
+use mvs_sim::chars::tom_and_jerry::tj;
 use mvs_sim::fighter::anim::OverridePack;
-use mvs_sim::input::NO_INPUT;
+use mvs_sim::input::{InputState, NO_INPUT};
 use mvs_sim::setup::{MatchPlayer, MatchSetup};
 use mvs_sim::world::spawning::comp_spawn_projectile;
 use mvs_sim_trace::harness;
 
 fn player(c: &str) -> MatchPlayer {
     MatchPlayer { character: Some(c.to_owned()), ..MatchPlayer::default() }
+}
+
+const SUMMON: InputState = InputState { special: true, y: -1.0, ..NO_INPUT };
+
+/// Start on Sky Arena with Steven's minion controller available. Tick zero is the first playable tick.
+fn steven_match<const N: usize>(cast: [&str; N]) -> Option<harness::Harness> {
+    use mvs_sim::setup::{INPUT_OPEN_TICKS, Rules, TeamStyle};
+
+    let setup = MatchSetup {
+        players: cast
+            .into_iter()
+            .zip([0, 1, 0, 1])
+            .map(|(key, team)| MatchPlayer { team: Some(team), ..player(key) })
+            .collect(),
+        team_style: if N == 4 { TeamStyle::TwoVsTwo } else { TeamStyle::OneVsOne },
+        rules: Some(Rules { knockouts_to_win: if N == 4 { 4.0 } else { 3.0 }, duration: 420.0, stocks: false }),
+        flow: true,
+        local_play: true,
+        allow_hazards: true,
+        ..MatchSetup::default()
+    };
+    let mut h = harness::fresh_on(&setup, 1919, "m011")?;
+    h.w.bot_trees = Some(std::sync::Arc::new(h.w.data.bot_trees.clone()));
+    for _ in 1..INPUT_OPEN_TICKS {
+        h.step(&[NO_INPUT; N]);
+    }
+    Some(h)
+}
+
+#[test]
+fn slingshot_jerry_hits_an_enemy_watermelon_once() {
+    use mvs_sim::events::Event;
+
+    let Some(mut h) = steven_match(["tomandjerry", "steven"]) else { return };
+    let (tom, owner) = (h.fighter(0), h.fighter(1));
+    h.step(&[NO_INPUT, SUMMON]);
+    for t in 1..=210 {
+        let x = if (5..=20).contains(&t) { 1.0 } else { 0.0 };
+        h.step(&[InputState { x, special: t == 180, ..NO_INPUT }, NO_INPUT]);
+    }
+    let melon = steven(&h.w, owner).pawn.watermelon_steven.expect("Steven summoned Watermelon");
+    let Some(ActorRef::Actor(id)) = tj(&h.w, tom).jerry_actor else { panic!("Jerry never launched") };
+    let victim = h.w.fighter(melon);
+    assert!(jerry_of(&h.w, id).unwrap().hit_set.contains(&victim.id));
+    assert_eq!(victim.stats.damage, 7.0);
+    assert!(victim.hit.launch.is_some() || victim.hit.hitstun > 0.0);
+    // VelocityInsteadOfFacing sends Watermelon into the floor. BaseFighter BFBounce @6688,7803
+    // deals its own point of damage on behalf of the most recent attacker.
+    let before = victim.hit.prev_bounce_time;
+    let mut floor_bounce = false;
+    for _ in 0..10 {
+        h.step(&[NO_INPUT; 2]);
+        let hit = &h.w.fighter(melon).hit;
+        floor_bounce |= hit.prev_bounce_time > before && hit.floor_bounce_hurt;
+    }
+    assert!(floor_bounce);
+    let melon = h.w.fighter(melon);
+    let hits: Vec<_> =
+        h.w.events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Hit { attacker, victim, damage, .. } if *victim == melon.id => Some((*attacker, *damage)),
+                _ => None,
+            })
+            .collect();
+    let attacker = h.w.fighter(tom).id;
+    assert_eq!(hits, [(attacker, 7.0), (attacker, 1.0)]);
+    assert_eq!(melon.stats.damage, 8.0);
+}
+
+#[test]
+fn jerrys_return_swing_hits_watermelon_and_player_steven_alike() {
+    let Some(mut h) = steven_match(["steven", "tomandjerry"]) else { return };
+    let (owner, tom) = (h.fighter(0), h.fighter(1));
+    let start = h.w.clone();
+    for summon in [true, false] {
+        h.w.clone_from(&start);
+        h.step(&[if summon { SUMMON } else { NO_INPUT }, NO_INPUT]);
+        for t in 1..223 {
+            let x = if !summon && (160..=181).contains(&t) { 1.0 } else { 0.0 };
+            let shot = InputState { special: t == 70 || t == 200, ..NO_INPUT };
+            h.step(&[InputState { x, ..NO_INPUT }, shot]);
+        }
+        let victim =
+            if summon { steven(&h.w, owner).pawn.watermelon_steven.expect("Watermelon spawned") } else { owner };
+        assert_eq!(h.w.fighter(victim).stats.damage, 0.0);
+        h.step(&[NO_INPUT; 2]);
+        let (_, ball) =
+            h.w.actors
+                .projectiles
+                .iter()
+                .find(|(_, p)| matches!(&p.ext, ProjectileExt::TennisBall(b) if b.bounce_number == 1))
+                .expect("Jerry returned the ball");
+        assert_eq!(ball.owner, Some(tom));
+        assert!(ball.hit_set.is_empty(), "the swing alone dealt damage");
+        assert_eq!(h.w.fighter(victim).stats.damage, 6.0);
+    }
+}
+
+#[test]
+fn an_allied_watermelon_cannot_pick_up_jerry() {
+    let Some(mut h) = steven_match(["tomandjerry", "arya", "steven", "garnet"]) else { return };
+    let (tom, owner) = (h.fighter(0), h.fighter(2));
+    h.step(&[NO_INPUT, NO_INPUT, SUMMON, NO_INPUT]);
+    for t in 1..=247 {
+        h.step(&[InputState { special: t == 180, ..NO_INPUT }, NO_INPUT, NO_INPUT, NO_INPUT]);
+    }
+    let Some(ActorRef::Actor(id)) = tj(&h.w, tom).jerry_actor else { panic!("Jerry never launched") };
+    let jerry = jerry_of(&h.w, id).unwrap();
+    let melon = h.w.fighter(steven(&h.w, owner).pawn.watermelon_steven.expect("Watermelon spawned"));
+    assert!(jerry.ally_pick_up_gate && jerry.inside.contains(&melon.id));
+    assert!(jerry.following.is_none());
+    assert_eq!(melon.stats.damage, 0.0);
 }
 
 #[test]

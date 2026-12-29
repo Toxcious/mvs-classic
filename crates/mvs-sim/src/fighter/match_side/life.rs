@@ -418,7 +418,7 @@ pub fn reset_for_respawn(w: &mut World, f: FighterId) {
     // until the next turn.
     anim::setup_initial_visibility(w, f);
     // ResetFighterLogic: Comp_Armor.ClearTempHealth (Map_Clear @76), then @117.
-    w.fighter_mut(f).stats.temp_health.clear();
+    w.fighter_mut(f).stats.clear_temp_health();
     defense::temp_health_visuals(w, f);
     // Velocity set directly; the first NewFallVelocity clamps it to the terminal.
     w.fighter_mut(f).body.vy = C::RESPAWN_VELOCITY_Z;

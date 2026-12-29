@@ -1,11 +1,12 @@
-//! Batman_Attack_N_Montage launches Item_BatarangV2 with Comp_Spawner's projectile speed modifiers.
+//! Batman_Attack_N_Montage launches Item_BatarangV2. Its creator can collect it on contact.
 
 use mvs_sim::InputState;
 use mvs_sim::actors::ActorRef;
 use mvs_sim::actors::item::ItemExt;
 use mvs_sim::fighter::common::{actor_def, def_is_projectile};
+use mvs_sim::fighter::control::has_ability_resources;
 use mvs_sim::input::NO_INPUT;
-use mvs_sim::setup::{MatchPlayer, MatchSetup};
+use mvs_sim::setup::{INPUT_OPEN_TICKS, MatchPlayer, MatchSetup, Rules, TeamStyle};
 use mvs_sim_trace::harness;
 
 #[test]
@@ -37,5 +38,59 @@ fn the_projectile_speed_perk_scales_the_batarangs_launch_and_limit() {
         let (_, i) = h.w.actors.items.iter().find(|(_, i)| i.cls == cls && i.owner == Some(owner)).expect("a throw");
         let ItemExt::Batarang(b) = &i.ext else { panic!("a Batarang") };
         assert_eq!((b.initial_speed, i.vx.abs(), i.max_speed), (initial, initial, limit), "player {n}");
+    }
+}
+
+#[test]
+fn batman_can_collect_a_batarang_only_after_reindog_releases_him_in_range() {
+    let player =
+        |key: &str, team| MatchPlayer { character: Some(key.into()), team: Some(team), ..MatchPlayer::default() };
+    let setup = MatchSetup {
+        players: vec![player("batman", 0), player("taz", 1), player("creature", 0), player("superman", 1)],
+        team_style: TeamStyle::TwoVsTwo,
+        rules: Some(Rules { knockouts_to_win: 4.0, duration: 420.0, stocks: false }),
+        flow: true,
+        local_play: true,
+        allow_hazards: true,
+        ..MatchSetup::default()
+    };
+    let Some(mut h) = harness::fresh_on(&setup, 2_800_904, "m011") else { return };
+    for _ in 1..INPUT_OPEN_TICKS {
+        h.step(&[NO_INPUT; 4]);
+    }
+    let batman = h.fighter(0);
+    let start = h.w.clone();
+    // Guide the Batarang into the floor. Reindog pulls Batman across it, stopping inside PickupArea or beyond it.
+    for (walk_until, inside) in [(84, true), (90, false)] {
+        h.w.clone_from(&start);
+        let mut crossed = false;
+        for t in 0..330 {
+            let mut input = [NO_INPUT; 4];
+            input[0].attack = t < 4;
+            if (24..=44).contains(&t) {
+                input[0].y = -1.0;
+            }
+            input[2].special = t == 6 || t == 164;
+            if (35..=walk_until).contains(&t) {
+                input[2].x = 1.0;
+            }
+            h.step(&input);
+            let f = h.w.fighter(batman);
+            if f.moves.pull.is_some() {
+                let (i, b) =
+                    h.w.actors
+                        .items
+                        .iter()
+                        .find_map(|(_, i)| match &i.ext {
+                            ItemExt::Batarang(b) if !i.dead => Some((i, b)),
+                            _ => None,
+                        })
+                        .expect("no collection during a pull");
+                assert!(b.idle && !b.in_ret && !b.in_area);
+                crossed |= (f.body.x - i.pickup_x(i.def(&h.w.data))).abs() < 30.0;
+            }
+        }
+        assert!(crossed && h.w.fighter(batman).moves.pull.is_none());
+        assert_eq!(has_ability_resources(&h.w, batman, 0), inside, "walk through tick {walk_until}");
     }
 }

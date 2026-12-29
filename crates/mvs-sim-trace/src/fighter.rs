@@ -1761,6 +1761,7 @@ fn rest_put(f: &Fighter, x: &Wx) -> Value {
         "walkBase" = platforms.walk_base,
         "sweptBase" = platforms.swept_base,
         "tempHealth" = stats.temp_health,
+        "tempHealthFree" ~ stats.temp_health_free,
         "dodge" ~ evade.dodge,
         "lightProjectileArmor" ~ invuln.light_projectile_armor,
         "airSpecialMaxSet" ~ air.air_special_max_set,
@@ -1949,6 +1950,7 @@ fn rest_load(f: &mut Fighter, v: &Value, l: &mut Lx) {
         "walkBase" = platforms.walk_base,
         "sweptBase" = platforms.swept_base,
         "tempHealth" = stats.temp_health,
+        "tempHealthFree" ~ stats.temp_health_free,
         "dodge" ~ evade.dodge,
         "lightProjectileArmor" ~ invuln.light_projectile_armor,
         "airSpecialMaxSet" ~ air.air_special_max_set,
@@ -2048,6 +2050,17 @@ fn rest_load(f: &mut Fighter, v: &Value, l: &mut Lx) {
         "sizeSet" ~ body.size_set,
         "bounceTimes" = pose.bounce_times,
     );
+    if !f
+        .stats
+        .temp_health_free
+        .iter()
+        .rev()
+        .enumerate()
+        .all(|(n, &index)| usize::try_from(index).is_ok_and(|i| i <= f.stats.temp_health.len() + n))
+    {
+        l.miss("invalid tempHealthFree insertion index");
+        f.stats.temp_health_free.clear();
+    }
     let pair = |k: &str, a: &str, b: &str, l: &mut Lx| -> Option<(Value, Value)> {
         let o = as_obj(ob.get(k)?, l)?;
         Some((o.get(a)?.clone(), o.get(b)?.clone()))
@@ -2144,6 +2157,7 @@ fn rest_load(f: &mut Fighter, v: &Value, l: &mut Lx) {
         "walkBase" = platforms.walk_base,
         "sweptBase" = platforms.swept_base,
         "tempHealth" = stats.temp_health,
+        "tempHealthFree" ~ stats.temp_health_free,
         "dodge" ~ evade.dodge,
         "lightProjectileArmor" ~ invuln.light_projectile_armor,
         "airSpecialMaxSet" ~ air.air_special_max_set,

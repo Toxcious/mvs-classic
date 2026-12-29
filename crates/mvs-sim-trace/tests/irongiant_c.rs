@@ -1,13 +1,15 @@
 //! Paths of Iron Giant's actors no trace match runs (`chars::iron_giant::actors`): the bomb's explosion, the thrown
-//! scrap and what it leaves, the bolts of the eye laser. Each starts from a trace's World and steps it with no input.
+//! scrap and what it leaves, the bolts of the eye laser and the protection they give a teammate's summon.
 
 use mvs_data::value::{Props, Value};
 use mvs_sim::InputState;
 use mvs_sim::actors::projectile::{MakeOpts, ProjectileExt, make_projectile};
 use mvs_sim::actors::{ActorRef, ProjectileClass};
 use mvs_sim::chars::iron_giant::actors::{eye_laser, scrap_condition};
+use mvs_sim::chars::steven::steven_of;
 use mvs_sim::fighter::FighterId;
 use mvs_sim::fighter::moves::V2;
+use mvs_sim::input::NO_INPUT;
 use mvs_sim::world::spawning::{add_projectile, comp_spawn_projectile};
 use mvs_sim_trace::harness::{self, Harness};
 
@@ -121,4 +123,129 @@ fn the_eye_laser_makes_bolts_that_end() {
     assert!(seen, "no C017_AntenaBolts_C");
     let n = h.w.actors.actors.iter().filter(|(_, a)| h.w.names.str(a.cls) == "C017_AntenaBolts_C" && !a.dead).count();
     assert_eq!(n, 0, "the bolts outlived their 5.25 s");
+}
+
+/// At t195, just before Watermelon appears. Walking the Giant left keeps his proximity pack out of the way.
+fn with_steven(enemies: [&str; 2], seed: i32, walk: i32) -> Option<Harness> {
+    use mvs_sim::setup::{INPUT_OPEN_TICKS, MatchPlayer, MatchSetup, Rules, TeamStyle};
+    let players = ["steven", enemies[0], "irongiant", enemies[1]]
+        .into_iter()
+        .zip([0, 1, 0, 1])
+        .map(|(key, team)| MatchPlayer { character: Some(key.into()), team: Some(team), ..Default::default() })
+        .collect();
+    let setup = MatchSetup {
+        players,
+        team_style: TeamStyle::TwoVsTwo,
+        rules: Some(Rules { knockouts_to_win: 4.0, duration: 420.0, stocks: false }),
+        flow: true,
+        local_play: true,
+        allow_hazards: true,
+        ..Default::default()
+    };
+    let mut h = harness::fresh_on(&setup, seed, "m011")?;
+    h.w.bot_trees = Some(std::sync::Arc::new(h.w.data.bot_trees.clone()));
+    for _ in 1..INPUT_OPEN_TICKS {
+        h.step(&[NO_INPUT; 4]);
+    }
+    for t in 0..195 {
+        let mut i = [NO_INPUT; 4];
+        if t == 0 {
+            i[0] = InputState { special: true, y: -1.0, ..NO_INPUT };
+        }
+        if t < walk {
+            i[2].x = -1.0;
+        }
+        h.step(&i);
+    }
+    Some(h)
+}
+
+fn burst_health(h: &Harness, f: FighterId) -> f32 {
+    let pack = h.w.lit("C017_AllyBurst");
+    h.w.fighter(f).stats.temp_health.iter().find(|p| p.kind == pack).map_or(0.0, |p| p.amount)
+}
+
+#[test]
+fn bolts_protect_watermelon_away_from_the_giants_proximity_pack() {
+    use mvs_sim::combat::buffs::buff_stacks;
+
+    // Both attackers reach the summon before it returns to the Giant's close-range shield.
+    for (enemies, seed, walk, approach, strike, hit, damage) in
+        [(["shaggy", "velma"], 1515, 12, 196, 212, 238, 9.0), (["arya", "shaggy"], 2_800_061, 15, 200, 222, 230, 3.0)]
+    {
+        let Some(mut h) = with_steven(enemies, seed, walk) else { return };
+        let enemy = enemies[0];
+        let (steven, giant) = (h.fighter(0), h.fighter(2));
+        let input = |t| {
+            let mut i = [NO_INPUT; 4];
+            if (approach..=strike).contains(&t) {
+                i[1].x = -1.0;
+                i[1].special = t == strike && enemy == "shaggy";
+                i[1].attack = t == strike && enemy == "arya";
+            }
+            i
+        };
+        for t in 195..220 {
+            h.step(&input(t));
+        }
+        let melon = steven_of(&h.w, steven).unwrap().pawn.watermelon_steven.expect("Watermelon spawned");
+        let before = h.w.clone();
+        for spend in [false, true] {
+            // A full clone restores the summon controller too.
+            h.w = before.clone();
+            let mut cast = input(220);
+            cast[2].special = spend;
+            h.step(&cast);
+            let hp = if spend { 2.0 } else { 0.0 };
+            for f in [steven, melon, giant, h.fighter(1), h.fighter(3)] {
+                let granted = spend && (f == steven || f == melon);
+                assert_eq!(buff_stacks(&h.w, f, "Buff_C017_AllyBurst_C"), if granted { 3.0 } else { 0.0 });
+                assert_eq!(burst_health(&h, f), if granted { 2.0 } else { 0.0 });
+            }
+            for t in 221..hit {
+                h.step(&input(t));
+            }
+            assert_eq!(h.w.fighter(melon).stats.damage, 0.0);
+            assert_eq!(h.w.fighter(melon).stats.temp_health.iter().map(|p| p.amount).sum::<f32>(), hp);
+            h.step(&input(hit));
+            assert_eq!(h.w.fighter(melon).stats.damage, damage - hp, "{enemy} at {hit}");
+            assert_eq!(burst_health(&h, melon), 0.0);
+        }
+    }
+}
+
+#[test]
+fn the_summons_delayed_burst_leaves_the_three_second_pack_in_place() {
+    use mvs_sim::combat::buffs::has_buff;
+    use mvs_sim::events::Event;
+
+    let Some(mut h) = with_steven(["shaggy", "velma"], 1515, 12) else { return };
+    let steven = h.fighter(0);
+    for t in 195..=220 {
+        let mut i = [NO_INPUT; 4];
+        i[2].special = t == 220;
+        h.step(&i);
+    }
+    let melon = steven_of(&h.w, steven).unwrap().pawn.watermelon_steven.expect("Watermelon spawned");
+    let burst = h.w.lit("Buff_C017_AllyBurst_C");
+    for t in 221..=410 {
+        h.w.events.clear();
+        h.step(&[NO_INPUT; 4]);
+        if t == 278 {
+            assert!(has_buff(&h.w, melon, burst));
+        }
+        if t == 279 {
+            assert!(!has_buff(&h.w, melon, burst));
+            let id = h.w.fighter(melon).id;
+            let pulse =
+                h.w.events.iter().any(
+                    |e| matches!(e, Event::ProjectileDeath { cls, fighter, .. } if *cls == burst && *fighter == id),
+                );
+            assert!(pulse);
+        }
+        if t == 390 {
+            assert_eq!(burst_health(&h, melon), 2.0);
+        }
+    }
+    assert_eq!(burst_health(&h, melon), 0.0);
 }

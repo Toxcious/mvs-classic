@@ -71,8 +71,19 @@ pub struct Stats {
     pub double_ring_outs: i32,
     /// TotalAttacksDodged.
     pub attacks_dodged: i32,
-    /// `tempHealth`.
+    /// Comp_Armor.TempHealthPack, live entries in Map_Keys order.
     pub temp_health: Vec<TempHealth>,
+    /// Freed TMap slots by their index in the live list at removal, starting at the first gap.
+    /// The last freed is reused first, so later removals are undone before each index is needed.
+    pub temp_health_free: Vec<i32>,
+}
+
+impl Stats {
+    /// Comp_Armor.ClearTempHealth (Map_Clear).
+    pub fn clear_temp_health(&mut self) {
+        self.temp_health.clear();
+        self.temp_health_free.clear();
+    }
 }
 
 /// A `tempHealth` entry.

@@ -35,7 +35,7 @@
 //! Deviation: the actor's own rotation at the spawn (@2653: relative yaw -90 / +90 by the owner's facing, mesh world
 //! yaw 0) and in AimDownProjectileMovement's flight (@18516-18797: pitch from the velocity) are not drawn; the world
 //! yaw 0 of the other states is taken throughout.
-//! Visibility: JerryActor::mesh_vis (AdjustVisibility @29145-29345): none hides it.
+//! Visibility: AdjustVisibility @29145-29345 and Buff_ProjectileThroughTunnel @165, @863.
 //! Its material (JerryMaterialDynamic, CreateDynamicMaterialInstance(0) @14345): the view's first slot. The hit flash:
 //! ColorMap 1 at a hit @22644, 0 after Delay(0.15) @72 (JerryActor::color_map).
 //! UpdateLocality (@19803-20986; BeginPlay @13927 with the Instigator, the attach to an ally @2185 with the ally):
@@ -488,7 +488,8 @@ impl ActorMesh for JerryView {
             self.prev = self.cur;
         }
         self.facing_left = a.facing < 0.0;
-        self.sk.visible = a.mesh_vis.is_some();
+        self.sk.visible =
+            a.mesh_vis.is_some() && !mvs_sim::actors::tunnel_carry::carry_hidden(w, ActorRef::Actor(self.id));
         // UpdateLocality: at BeginPlay with the Instigator, at each attach with the ally
         match (self.locality, a.following) {
             (None, _) => self.locality(host, w, self.owner, false),

@@ -1,25 +1,27 @@
 //! pfgDoDamage on a team mate and on a team mate's actor, paths no match runs: SupermanGroundLazerDamage's Box and
 //! C015Dogpile's HitBox on a team mate (the entry rows, NotifyAllyOfHit, HitEachActorOnlyOnce's set; no damage), and
-//! the sass bubble's Box on a team mate's VelmaEvidence and WW_ShieldActor (their trace bodies: the Buff_ArmorPack row
-//! through the ally rows @5931-6835). On fresh Worlds; without a store they check nothing.
+//! the sass bubble's Box on Watermelon Steven and a team mate's VelmaEvidence and WW_ShieldActor (their trace bodies:
+//! the Buff_ArmorPack row through the ally rows @5931-6835). On fresh Worlds; without a store they check nothing.
 
 use mvs_sim::actors::WorldActorClass;
 use mvs_sim::actors::world_actor::{WorldActorState, actor_entry};
 use mvs_sim::actors::{ActorId, ActorRef, ProjectileId};
 use mvs_sim::chars::lebron::bubble::{Rect, box_hits};
+use mvs_sim::chars::lebron::state::has_ball_buff;
+use mvs_sim::chars::steven::steven_of;
 use mvs_sim::chars::superman::laser::spawn_damage;
 use mvs_sim::chars::taz::dogpile::dogpile_of;
 use mvs_sim::chars::velma::evidence::spawn_evidence_actor;
 use mvs_sim::combat::buff_class::BuffClass;
 use mvs_sim::combat::elem::elem_of;
 use mvs_sim::events::NotifyRef;
-use mvs_sim::fighter::FighterId;
 use mvs_sim::fighter::anim::montages::notify_of;
 use mvs_sim::fighter::match_side::{Foreign, SpawnRequest};
 use mvs_sim::fighter::traces::TraceBody;
+use mvs_sim::fighter::{FighterId, active_montage_name};
 use mvs_sim::input::NO_INPUT;
 use mvs_sim::registry::entries::ActorHooks;
-use mvs_sim::setup::{MatchPlayer, MatchSetup};
+use mvs_sim::setup::{INPUT_OPEN_TICKS, MatchPlayer, MatchSetup, Rules, TeamStyle};
 use mvs_sim::world::World;
 use mvs_sim::{InputState, Real};
 use mvs_sim_trace::harness::{self, Harness};
@@ -184,6 +186,90 @@ fn both_sass_bubbles_hit_each_actor_once() {
         let p = w.actors.projectiles.get(pr).expect("the bubble");
         assert_eq!(p.hit.hit_each_actor_only_once, Some(true), "{cls}'s HitBoxDamage: HitEachActorOnlyOnce");
     }
+}
+
+/// Sky Arena at the first playable tick, with the summon's controller enabled.
+fn bubble_match(players: Vec<MatchPlayer>, seed: i32) -> Option<Harness> {
+    let teams = players.len() == 4;
+    let setup = MatchSetup {
+        players,
+        team_style: if teams { TeamStyle::TwoVsTwo } else { TeamStyle::OneVsOne },
+        rules: Some(Rules { knockouts_to_win: if teams { 4.0 } else { 3.0 }, duration: 420.0, stocks: false }),
+        flow: true,
+        local_play: true,
+        allow_hazards: true,
+        ..MatchSetup::default()
+    };
+    let mut h = harness::fresh_on(&setup, seed, "m011")?;
+    h.w.bot_trees = Some(std::sync::Arc::new(h.w.data.bot_trees.clone()));
+    let idle = vec![NO_INPUT; setup.players.len()];
+    for _ in 1..INPUT_OPEN_TICKS {
+        h.w.events.clear();
+        h.step(&idle);
+    }
+    Some(h)
+}
+
+#[test]
+fn velmas_bubble_hits_steven_and_watermelon_once_on_activation() {
+    let Some(mut h) = bubble_match(vec![player("velma", 0), player("steven", 1)], 2_800_200) else { return };
+    let steven = h.fighter(1);
+    let start = h.w.clone();
+    // At 42 steps both are in the grown Box alone. At 54 the sphere overlaps them as well.
+    for walk in [42, 54] {
+        h.w = start.clone();
+        for t in 0..=215 {
+            let mut input = [NO_INPUT; 2];
+            if t == 0 {
+                input[1] = InputState { special: true, y: -1.0, ..NO_INPUT };
+            }
+            if t < walk {
+                input[0].x = 1.0;
+            } else if (122..=201).contains(&t) {
+                input[0] = InputState { attack: true, y: -1.0, ..NO_INPUT };
+            }
+            h.w.events.clear();
+            h.step(&input);
+            if matches!(t, 200 | 201 | 215) {
+                let melon = steven_of(&h.w, steven).unwrap().pawn.watermelon_steven.expect("Steven's summon");
+                let damage = [steven, melon].map(|f| h.w.fighter(f).stats.damage);
+                assert_eq!(damage, if t == 200 { [0.0; 2] } else { [15.0; 2] }, "walk {walk}, tick {t}");
+            }
+        }
+    }
+}
+
+#[test]
+fn lebrons_bubble_returns_the_ball_when_only_watermelon_is_hit() {
+    let players = vec![player("shaggy", 0), player("steven", 1), player("lebron", 0), player("tomandjerry", 1)];
+    let Some(mut h) = bubble_match(players, 2_800_707) else { return };
+    let (steven, lebron) = (h.fighter(1), h.fighter(2));
+    for t in 0..=325 {
+        let mut input = [NO_INPUT; 4];
+        // Plant, then leave the summon in front of LeBron.
+        match t {
+            0..=41 => input[1].x = -1.0,
+            48 => input[1] = InputState { special: true, y: -1.0, ..NO_INPUT },
+            119..=152 => input[1].x = 1.0,
+            _ => {}
+        }
+        match t {
+            10 => input[2].special = true,
+            65..=85 => input[2].x = 1.0,
+            228 | 325 => input[2].attack = true,
+            _ => {}
+        }
+        h.w.events.clear();
+        h.step(&input);
+        if matches!(t, 247 | 248) {
+            let melon = steven_of(&h.w, steven).unwrap().pawn.watermelon_steven.expect("Steven's summon");
+            assert_eq!(h.w.fighter(steven).stats.damage, 0.0);
+            assert_eq!(h.w.fighter(melon).stats.damage, if t == 247 { 0.0 } else { 5.0 });
+            assert_eq!(has_ball_buff(&h.w, lebron), t == 248);
+        }
+    }
+    let next = active_montage_name(&h.w, lebron).expect("the next neutral attack");
+    assert_eq!(h.w.names.str(next), "C016_Attack_Normal_Neutral_Montage");
 }
 
 #[test]

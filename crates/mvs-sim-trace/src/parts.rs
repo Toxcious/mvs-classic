@@ -1934,9 +1934,9 @@ impl Rec<LateBranchRecord> for LateBranch {
 
 fn order_put(o: &Order, x: &Wx) -> Vec<String> {
     o.iter()
-        .map(|b| match (o.repressed, b) {
-            (Some(AttackBtn::Attack), Btn::Attack) => "attackAgain".to_owned(),
-            (Some(AttackBtn::Special), Btn::Special) => "specialAgain".to_owned(),
+        .map(|b| match b {
+            Btn::Attack if o.repressed(AttackBtn::Attack) => "attackAgain".to_owned(),
+            Btn::Special if o.repressed(AttackBtn::Special) => "specialAgain".to_owned(),
             _ => b.put(x),
         })
         .collect()
@@ -1951,11 +1951,11 @@ fn order_load(r: &[String], l: &mut Lx) -> Option<Order> {
     for (i, b) in r.iter().enumerate() {
         o.btns[i] = Some(match b.as_str() {
             "attackAgain" => {
-                o.repressed = Some(AttackBtn::Attack);
+                o.repress(AttackBtn::Attack);
                 Btn::Attack
             }
             "specialAgain" => {
-                o.repressed = Some(AttackBtn::Special);
+                o.repress(AttackBtn::Special);
                 Btn::Special
             }
             _ => Btn::make(b, l)?,
@@ -1972,8 +1972,19 @@ impl Rec<InputRecord> for InputState {
         let mut r = InputRecord {
             order: self.order.as_ref().map(|o| order_put(o, x)),
             atk_dir: self.atk_dir.map(|d| d.put(x)),
-            force_press: self.force_press.map(|b| b.put(x)),
-            force_release: self.force_release.map(|b| b.put(x)),
+            // Extend the button names only for two edges. Existing trace schemas and single presses stay readable.
+            force_press: self.force_press.map(|b| {
+                let name = b.put(x);
+                match self.other_force_dir {
+                    Some(dir) => format!("{name}+{}{dir}", if self.other_force { "!" } else { "" }),
+                    None => name,
+                }
+            }),
+            force_release: if self.release_both {
+                Some("both".to_owned())
+            } else {
+                self.force_release.map(|b| b.put(x))
+            },
             ..InputRecord::default()
         };
         rec_rows!(put self, x, r;
@@ -1991,8 +2002,28 @@ impl Rec<InputRecord> for InputState {
         );
         l.at("order", |l| self.order = r.order.as_ref().and_then(|o| order_load(o, l)));
         l.at("atk_dir", |l| self.atk_dir.load(&r.atk_dir, l));
-        l.at("force_press", |l| self.force_press.load(&r.force_press, l));
-        l.at("force_release", |l| self.force_release.load(&r.force_release, l));
+        l.at("force_press", |l| {
+            self.other_force_dir = None;
+            self.other_force = false;
+            if let Some((button, dir)) = r.force_press.as_deref().and_then(|s| s.split_once('+')) {
+                self.force_press = AttackBtn::make(&button.to_owned(), l);
+                self.other_force = dir.starts_with('!');
+                self.other_force_dir = dir.strip_prefix('!').unwrap_or(dir).parse::<u8>().ok().filter(|&d| d <= 4);
+                if self.other_force_dir.is_none() {
+                    l.miss(format_args!("invalid second press direction {dir:?}"));
+                }
+            } else {
+                self.force_press.load(&r.force_press, l);
+            }
+        });
+        l.at("force_release", |l| {
+            self.release_both = r.force_release.as_deref() == Some("both");
+            if self.release_both {
+                self.force_release = Some(AttackBtn::Attack);
+            } else {
+                self.force_release.load(&r.force_release, l);
+            }
+        });
     }
     fn make(r: &InputRecord, l: &mut Lx) -> Option<Self> {
         crate::conv::via_default(r, l, Self::load)

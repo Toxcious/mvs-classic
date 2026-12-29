@@ -10,7 +10,7 @@
 #![allow(clippy::neg_cmp_op_on_partial_ord, reason = "the negated tests are kept for their NaN result")]
 
 use super::conds::{actor_buff, class_name};
-use super::hooks::{NO_ACTOR, NO_HOOKS, pop, projectile_dealer};
+use super::hooks::{NO_ACTOR, NO_HOOKS, pop, projectile_dealer, projectile_instigator};
 use super::{PerkExt, Vals, def, enter, ext, ext_mut, kind, num, peer_by_id, set_ext, stacks};
 use crate::Real;
 use crate::actors::ActorRef;
@@ -95,10 +95,9 @@ fn painted_actor(w: &mut World, _a: ActorRef, _i: u32, v: ActorRef, _h: &HitPack
 // ---------------------------------------------------------------- Buff_Sniper (Shirt Cannon Sniper)
 // DealtDamageModCondition @0-518: BuffOwner's Comp_Actor_Destructible valid @51 and (its IsProjectile or BuffOwner
 // implements BPI_Projectiles) @183, else false @507; then Vector_Distance(BuffOwner.GetInstigator() location, the
-// Victim's location) >= DistanceToApply (1000) @399-445: where the thrower stands now, not how far the actor flew.
+// Victim's location) >= DistanceToApply (1000) @399-445, measured at impact.
 // On the fighter the owner is the pawn: no projectile, never (as the projectile damage boost: projectile_dealer, the
-// same class test). The actor's Instigator: its owner (Projectile.owner, set again by a reflect; Item.owner, the last
-// thrower). DestroyBuffWhenOwnerReflected: the reflect drops the thrower's copy and gives the reflector's
+// same class test). DestroyBuffWhenOwnerReflected: the reflect drops the thrower's copy and gives the reflector's
 // (combat/projectile-buffs updateBuffsOnReflect). Its HitEffectOverride PS_HitImpact_Big goes on the hit with the
 // mods (dealt_mods_over -> OnHitEffectOverride -> World hitVfx override).
 // Unverified: a Destructible is taken as on every spawned actor, as the projectile boosts.
@@ -120,7 +119,7 @@ fn sniper_actor(w: &mut World, a: ActorRef, i: u32, v: ActorRef, _h: &HitPacket,
     if !projectile_dealer(w, a) {
         return false;
     }
-    let Some(inst) = actor_owner(w, a) else { return false };
+    let Some(inst) = projectile_instigator(w, a) else { return false };
     let Some(cls) = actor_buff(w, a, i).map(|b| b.class) else { return false };
     let own = lookup_owner(w, a);
     let n = class_name(w, cls);

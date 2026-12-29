@@ -15,11 +15,12 @@ use mvs_ui::menu::controller::MenuRun;
 use mvs_ui::menu::input::{MenuInput, Pointer};
 use mvs_ui::menu::online::{NetPick, OnlineCmd, OnlineEvent, PreMatchCmd, PreMatchEvent, PreMatchNet};
 use mvs_ui::menu::screens::pre_match::{self, setup::*, widget::PreMatch};
-use mvs_ui::menu::widgets::perks::PerksLoadout;
+use mvs_ui::menu::widgets::perks::{PerkItem, PerksEquipper, PerksLoadout};
 use mvs_ui::menu::{MenuScreen, MenuView, NoSound};
 use mvs_ui::text::{Fonts, GameText};
 
 const CHOOSING_PERKS: i32 = 6;
+const PERKS_CONFIRMED: i32 = 7;
 const REVEALING_PERKS: i32 = 8;
 
 fn player(id: &str, team: u8, is_bot: bool) -> PreMatchPlayer {
@@ -65,6 +66,15 @@ fn ally_tile(s: &MenuScreen, frame: u32, name: &str) -> [f64; 2] {
 
 #[test]
 fn an_allys_previewed_perks_show_and_every_perk_is_hoverable_at_the_reveal() {
+    check_preview(0, false);
+}
+
+#[test]
+fn a_local_lock_crossing_the_deadline_reveals_the_servers_accepted_perks() {
+    check_preview(3, true);
+}
+
+fn check_preview(me: usize, lock_first: bool) {
     let store = match mvs_store::Store::open(mvs_store::dev_store_dir()) {
         Ok(s) if s.version("font").is_some() && s.version("ui").is_some() => s,
         _ => {
@@ -88,7 +98,7 @@ fn an_allys_previewed_perks_show_and_every_perk_is_hoverable_at_the_reveal() {
         tutorial: None,
     };
     let mut s = MenuScreen::new(MenuView::new(bundle, text, [1920, 1080]), &mut run);
-    let setup = PreMatchSetup {
+    let mut setup = PreMatchSetup {
         players: vec![
             player("local", 0, false),
             player("e1", 1, true),
@@ -96,10 +106,12 @@ fn an_allys_previewed_perks_show_and_every_perk_is_hoverable_at_the_reveal() {
             player("e2", 1, true),
         ],
         team_style: 1,
-        leader: true,
+        me,
+        leader: me == 0,
         net: Some(PreMatchNet { queue: None }),
         ..PreMatchSetup::default()
     };
+    setup.players.swap(0, me);
     let pm = pre_match::show(&mut s, &mut run, PreMatchStart { setup, lobby: None });
     pm.set_level(&mut s, false);
     let mut t = 1.0;
@@ -127,6 +139,21 @@ fn an_allys_previewed_perks_show_and_every_perk_is_hoverable_at_the_reveal() {
     let pick = || NetPick { character: "shaggy".into(), skin: String::new() };
     let ready = PreMatchEvent::PlayersReady { picks: vec![pick(); 4], map: String::new() };
     frame(&mut s, &mut run, vec![ready], &mut cmds);
+    // The ally saw the perk page first. Keep its three general perks across our face-off.
+    let menu = s.view.bundle.menu.as_ref().expect("the menu data");
+    let mut ally: Vec<String> = menu
+        .perks
+        .iter()
+        .filter(|(_, p)| p.category != 3 && !p.stacked.is_empty())
+        .take(3)
+        .map(|(k, _)| k.clone())
+        .collect();
+    assert_eq!(ally.len(), 3, "stackable perks in the store");
+    ally.insert(0, String::new());
+    let preview = |perks| PreMatchEvent::PerksPreviewed { account: "ally".into(), perks };
+    frame(&mut s, &mut run, vec![preview(ally.clone())], &mut cmds);
+    assert_ne!(state(&mut s), Some(CHOOSING_PERKS), "before our page opens");
+    assert_eq!(slots(&mut s, pm.widget, "UI_Perks_LoadoutAllyPreview"), ally, "early preview");
     let mut n = 0;
     while !cmds.iter().any(|c| matches!(c, PreMatchCmd::PerksPreviewed(_))) && n < 30 * 60 {
         frame(&mut s, &mut run, Vec::new(), &mut cmds);
@@ -142,15 +169,11 @@ fn an_allys_previewed_perks_show_and_every_perk_is_hoverable_at_the_reveal() {
     assert_eq!(mine, slots(&mut s, eq, "UI_Perks_Loadout"), "the page's four slots");
     assert_eq!(mine.len(), 4);
 
-    // the ally's preview fills the ally preview, slot by slot: three perks of the game, none a signature one, behind
-    // an empty signature slot (the loadout's ValidatedPerkOrdering keeps that order)
-    let menu = s.view.bundle.menu.as_ref().expect("the menu data");
-    let mut ally: Vec<String> =
-        menu.perks.iter().filter(|(_, p)| p.category != 3).take(3).map(|(k, _)| k.clone()).collect();
-    assert_eq!(ally.len(), 3, "perks in the store");
-    ally.insert(0, String::new());
-    let preview = PreMatchEvent::PerksPreviewed { account: "ally".into(), perks: ally.clone() };
-    frame(&mut s, &mut run, vec![preview], &mut cmds);
+    assert_eq!(slots(&mut s, pm.widget, "UI_Perks_LoadoutAllyPreview"), ally, "on page entry");
+    let empty = vec![String::new(); 4];
+    frame(&mut s, &mut run, vec![preview(empty.clone())], &mut cmds);
+    assert_eq!(slots(&mut s, pm.widget, "UI_Perks_LoadoutAllyPreview"), empty, "ally cleared");
+    frame(&mut s, &mut run, vec![preview(ally.clone())], &mut cmds);
     assert_eq!(slots(&mut s, pm.widget, "UI_Perks_LoadoutAllyPreview"), ally, "the ally preview");
     // an opponent's (never sent by the server) changes nothing
     let other = PreMatchEvent::PerksPreviewed { account: "e1".into(), perks: vec![String::new(); 4] };
@@ -201,8 +224,19 @@ fn an_allys_previewed_perks_show_and_every_perk_is_hoverable_at_the_reveal() {
     assert_eq!(two, [String::new(), ally[2].clone(), ally[1].clone(), String::new()], "the next slot");
     assert_eq!(slots(&mut s, pm.widget, "UI_Perks_LoadoutAllyPreview"), ally, "the ally's own stay");
 
-    // match.start: every lock in; on to the reveal
-    let start = PreMatchEvent::AllLockedPerks { perks: vec![mine.clone(), Vec::new(), ally.clone(), Vec::new()] };
+    // The server started with an earlier preview, either before Ready or while the lock was in flight.
+    if lock_first {
+        s.with_cx(&mut run, |cx| {
+            cx.visit::<PerksEquipper, _>(eq, |e, cx| e.ready(cx, false)).expect("the perk page");
+        });
+        frame(&mut s, &mut run, Vec::new(), &mut cmds);
+        assert_eq!(state(&mut s), Some(PERKS_CONFIRMED));
+        assert!(cmds.iter().any(|c| matches!(c, PreMatchCmd::PerksLocked(p) if *p == two)));
+    }
+    let accepted = if lock_first { one } else { mine };
+    let mut perks = vec![accepted.clone(), Vec::new(), ally.clone(), Vec::new()];
+    perks.swap(0, me);
+    let start = PreMatchEvent::AllLockedPerks { perks };
     frame(&mut s, &mut run, vec![start], &mut cmds);
     let mut n = 0;
     while state(&mut s) != Some(REVEALING_PERKS) && n < 10 * 60 {
@@ -212,6 +246,15 @@ fn an_allys_previewed_perks_show_and_every_perk_is_hoverable_at_the_reveal() {
     assert_eq!(state(&mut s), Some(REVEALING_PERKS), "the reveal");
     for _ in 0..30 {
         frame(&mut s, &mut run, Vec::new(), &mut cmds);
+    }
+    assert_eq!(slots(&mut s, pm.widget, "UI_Perks_LoadoutP0"), accepted, "this match");
+    assert_eq!(slots(&mut s, pm.widget, "UI_Perks_LoadoutP2"), ally, "ally's reveal");
+    let remembered: Vec<_> = two.into_iter().map(|id| Some(id).filter(|s| !s.is_empty())).collect();
+    assert_eq!(run.prefs.perks.get("shaggy"), Some(&remembered), "next match");
+    let card = s.view.tree().find_in(pm.widget, "UI_Perks_LoadoutP2");
+    for (name, stacked) in [("perkCommon1", false), ("perkCommon2", lock_first)] {
+        let item = s.view.tree().find_in(card, name);
+        assert_eq!(s.view.controller::<PerkItem>(item).expect("ally perk").is_stacked(), stacked, "{name}");
     }
     // every loadout's slots take the local player's cursor and focus, in the screen's context, as the local one's
     let own = s.view.tree().find_in(pm.widget, "UI_Perks_LoadoutP0");

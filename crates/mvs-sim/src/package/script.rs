@@ -1079,13 +1079,16 @@ fn apply(
 
 fn commit(w: &mut World, f: FighterId, words: &[i32], mask: u32) {
     state(w, f).words.copy_from_slice(words);
+    consume(&mut w.fighter_mut(f).controls, mask);
+}
+
+fn consume(c: &mut fighter::Controls, mask: u32) {
     // Consume an edge, not the held level. A held press cannot retrigger next tick.
-    let c = &mut w.fighter_mut(f).controls;
     // A second binding can press an already held button through the ordered edges alone.
     if mask & 3 != 0
-        && let Some(order) = &mut c.inp.order
+        && let Some(old) = c.inp.order
     {
-        let old = std::mem::take(order);
+        let mut order = crate::input::Order::default();
         for b in old.iter() {
             if (b == Btn::Attack && mask & 1 != 0) || (b == Btn::Special && mask & 2 != 0) {
                 continue;
@@ -1093,18 +1096,39 @@ fn commit(w: &mut World, f: FighterId, words: &[i32], mask: u32) {
             order.btns[usize::from(order.len)] = Some(b);
             order.len += 1;
         }
+        for (button, bit) in [(AttackBtn::Attack, 1), (AttackBtn::Special, 2)] {
+            if old.repressed(button) {
+                if mask & bit == 0 {
+                    order.repress(button);
+                } else {
+                    // The release still reaches the pawn even if the script took the following press.
+                    c.inp.release(button);
+                }
+            }
+        }
+        c.inp.order = Some(order);
     }
     if mask & 1 != 0 {
         c.prev.attack = true;
-        if c.inp.force_press == Some(AttackBtn::Attack) {
-            c.inp.force_press = None;
-        }
     }
     if mask & 2 != 0 {
         c.prev.special = true;
-        if c.inp.force_press == Some(AttackBtn::Special) {
-            c.inp.force_press = None;
+    }
+    if mask & 3 != 0
+        && let Some(first) = c.inp.force_press
+    {
+        let (bit, other) = match first {
+            AttackBtn::Attack => (1, AttackBtn::Special),
+            AttackBtn::Special => (2, AttackBtn::Attack),
+        };
+        if mask & bit != 0 {
+            // Only a surviving second press can supply a direction to the remaining handlers.
+            c.inp.force_dir = c.inp.other_force_dir.filter(|_| mask & 3 != 3);
+            c.inp.force_press = c.inp.force_dir.map(|_| other);
+            c.inp.force = c.inp.force_dir.is_some() && c.inp.other_force;
         }
+        c.inp.other_force_dir = None;
+        c.inp.other_force = false;
     }
     if mask & 4 != 0 {
         c.prev.jump = true;
@@ -1125,6 +1149,32 @@ mod atomic;
 mod tests {
     use super::*;
     use mvs_script::{Commands, Fault, Phase};
+
+    #[test]
+    fn consuming_one_attack_keeps_the_other_direction_and_both_releases() {
+        use crate::input::Order;
+        let mut order =
+            Order { len: 2, btns: [Some(Btn::Special), Some(Btn::Attack), None, None, None], ..Order::default() };
+        order.repress(AttackBtn::Attack);
+        order.repress(AttackBtn::Special);
+        for (mask, taken, kept, dir) in [
+            (1, AttackBtn::Attack, AttackBtn::Special, (3, false)),
+            (2, AttackBtn::Special, AttackBtn::Attack, (0, true)),
+        ] {
+            let mut c = fighter::Controls::default();
+            c.inp.order = Some(order);
+            c.inp.attack = true;
+            c.inp.special = true;
+            c.inp.set_press_dir(AttackBtn::Special, 3, false);
+            c.inp.set_press_dir(AttackBtn::Attack, 0, true);
+            consume(&mut c, mask);
+            assert!(!c.inp.attack_press(taken));
+            assert_eq!(c.inp.press_dir(kept), Some(dir));
+            assert!(c.inp.released_last(taken));
+            assert!(c.inp.order.unwrap().repressed(kept));
+        }
+    }
+
     #[derive(Debug)]
     struct Native;
     impl Program for Native {

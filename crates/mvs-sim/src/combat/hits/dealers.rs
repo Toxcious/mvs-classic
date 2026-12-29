@@ -377,10 +377,10 @@ pub fn apply_projectile_hit(
 }
 
 /// `applyProjectileHit` with a dealer no list holds (`lit`: a literal dealer: the perks'
-/// BlastBoxExitKnockbackExplosion, checkForBlastBoxBounce, and Buff_C016_DistanceShot's
-/// explosion): its class data and charge values are the literal's own; it carries no buff
+/// BlastBoxExitKnockbackExplosion, Buff_C016_DistanceShot's explosion and a stage's electric
+/// pulse): its class data and charge values are the literal's own; it carries no buff
 /// list, no class hook and no collision of its own (HitCollision none: `boxed` false); a buff actor's handler
-/// (`buff_actor`) has no attack decay. No OnHitBuffs rows (both callers pass none); `dir` the world direction
+/// (`buff_actor`) has no attack decay. No OnHitBuffs rows. `dir` is the world direction
 /// of the IgnoreFacing packet the caller built; ChargePercentParam the literal's PercentCharged.
 /// Deviation: the build hands the dealer actor itself to the victim's taken conditions (their Attacker), to the
 /// KnockedBack broadcast (its DamageDealer, and `actorBy` of it for the buffs) and to HitByEnemy (`by`); it is in no
@@ -492,6 +492,7 @@ pub(super) fn spawned_hit(
     #[cfg(feature = "custom-fighters")]
     let p = proposal.as_ref();
     let inst = pr.inst.unwrap_or(att);
+    let feedback = HitScope::begin(w, Some(att), vic);
     hit_buffs_call(w, att, buffs); // pfgDoDamage's entry: the OnHitBuffs rows that need no hit
     // pfgDoDamage @5617-5904: the dealer actor's own ApplyBuffDamageMods over the buffs it carries.
     let mut p = match pr.a {
@@ -735,6 +736,7 @@ pub(super) fn spawned_hit(
     }
     // Hit false (Light Projectile Armor): pfgDoDamage stops at @15812.
     if failed {
+        feedback.finish(w);
         return false;
     }
     #[cfg(feature = "custom-fighters")]
@@ -810,13 +812,15 @@ pub(super) fn spawned_hit(
     // pfgDoDamage @22407-22653: BFHitPlayer on the handler's owner's owner, ahead of HitAnything: for a buff actor its
     // wearer (SpawnBuffActor @5 LocalBuffOwner = Owner, @710), else the fighter that owns the actor.
     // Unverified: an actor owned by another spawned actor is taken as owned by its fighter (the Dealer's owner).
-    // A dealer no list holds: a buff actor on a spawned actor of the owner's (DistanceShot's ball), or the owner's own
-    // spawned actor (the KO bounce explosion).
+    // A stage buff credits the instigator but belongs to the stage. There is no fighter to receive BFHitPlayer.
     let owner = match pr.a {
-        Some(ActorRef::Buff(b)) => b.fighter,
-        _ => att,
+        Some(ActorRef::Buff(b)) => Some(b.fighter),
+        None if matches!(pr.cls, crate::combat::electric::ELECTRIC | crate::combat::electric::LOW_ELECTRIC) => None,
+        _ => Some(att),
     };
-    crate::world::catch_up::hit_player(w, owner);
+    if let Some(owner) = owner {
+        crate::world::catch_up::hit_player(w, owner);
+    }
     match (pr.a, lit) {
         (Some(a), _) => hit_anything(w, a, ActorRef::Fighter(vic)),
         // `hitAnything` of the literal: no buff list, no class hook, and DestroyedOnHit is in neither class's data
@@ -826,6 +830,7 @@ pub(super) fn spawned_hit(
         }
         _ => {}
     }
+    feedback.finish(w);
     true
 }
 
@@ -903,6 +908,7 @@ pub fn apply_level_hit(
     };
     #[cfg(feature = "custom-fighters")]
     let p = proposal.as_ref();
+    let feedback = HitScope::begin(w, None, vic);
     // Not ported: the Lab reset's pass (as apply_projectile_hit).
     let bkb = p.base_knock_back.unwrap_or(0.0);
     let pdmg = p.damage.unwrap_or(0.0);
@@ -1033,6 +1039,7 @@ pub fn apply_level_hit(
             buff::spawn_buff(w, vic, cls, 0.0, Some(crate::math::dbl::to_int32(stacks)), None, false, None);
         }
     }
+    feedback.finish(w);
     true
 }
 

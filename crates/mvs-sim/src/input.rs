@@ -42,6 +42,12 @@ pub enum AttackBtn {
     Special,
 }
 
+// Keep the single-button representation for either button. A pair always has Attack first.
+fn add_attack_button(first: &mut Option<AttackBtn>, both: &mut bool, b: AttackBtn) {
+    *both |= first.is_some_and(|other| other != b);
+    *first = Some(if *both { AttackBtn::Attack } else { b });
+}
+
 /// This tick's presses in key event order (`order`, at most five: `canonInput` keeps `slice(0, 5)`).
 #[derive(State, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Order {
@@ -49,12 +55,29 @@ pub struct Order {
     /// A release before that button's new press in this read. It ends a charge already
     /// listening to InputReleased, but leaves ButtonStates down for the next charge.
     pub repressed: Option<AttackBtn>,
+    /// Both buttons were released before their respective presses.
+    pub repress_both: bool,
     pub btns: [Option<Btn>; 5],
 }
 
 impl Order {
     pub fn iter(&self) -> impl Iterator<Item = Btn> + '_ {
         self.btns[..self.len as usize].iter().map(|b| b.expect("a button below len"))
+    }
+
+    pub fn repressed(&self, b: AttackBtn) -> bool {
+        self.repress_both || self.repressed == Some(b)
+    }
+
+    pub fn repress(&mut self, b: AttackBtn) {
+        add_attack_button(&mut self.repressed, &mut self.repress_both, b);
+    }
+
+    fn push_once(&mut self, b: Btn) {
+        if !self.iter().any(|k| k == b) && usize::from(self.len) < self.btns.len() {
+            self.btns[usize::from(self.len)] = Some(b);
+            self.len += 1;
+        }
     }
 }
 
@@ -83,7 +106,12 @@ pub struct InputState {
     pub force_dir: Option<u8>,
     pub force_press: Option<AttackBtn>,
     pub force_release: Option<AttackBtn>,
+    /// Both Attack and Special ended on a release, even if an alternate binding is held.
+    pub release_both: bool,
     pub force: bool,
+    /// With two directional presses, Attack uses force_dir and Special uses this pair.
+    pub other_force_dir: Option<u8>,
+    pub other_force: bool,
     /// Neutral Evade action pressed this tick: EvadeButtonPressed(4).
     pub neutral_evade: bool,
     /// TauntN action pressed this tick: the slot, 0..3.
@@ -102,43 +130,85 @@ pub struct InputState {
 }
 
 impl InputState {
-    pub(crate) fn released(&self, b: AttackBtn) -> bool {
-        self.force_release == Some(b) || self.order.is_some_and(|o| o.repressed == Some(b))
+    /// ButtonRelease after the last press. A different binding can keep the level high.
+    pub fn released_last(&self, b: AttackBtn) -> bool {
+        self.release_both || self.force_release == Some(b)
+    }
+
+    pub fn release(&mut self, b: AttackBtn) {
+        add_attack_button(&mut self.force_release, &mut self.release_both, b);
+    }
+
+    /// An existing listener also receives a release before a fresh press.
+    pub fn released(&self, b: AttackBtn) -> bool {
+        self.released_last(b) || self.order.is_some_and(|o| o.repressed(b))
+    }
+
+    /// The direction and force flag passed with this button. An untagged bot direction is separate.
+    pub fn press_dir(&self, b: AttackBtn) -> Option<(u8, bool)> {
+        if b == self.force_press? {
+            Some((self.force_dir?, self.force))
+        } else {
+            Some((self.other_force_dir?, self.other_force))
+        }
+    }
+
+    pub fn set_press_dir(&mut self, b: AttackBtn, dir: u8, force: bool) {
+        if self.force_press.is_some_and(|first| first != b) {
+            if b == AttackBtn::Special {
+                (self.other_force_dir, self.other_force) = (Some(dir), force);
+                return;
+            }
+            (self.other_force_dir, self.other_force) = (self.force_dir, self.force);
+        }
+        (self.force_press, self.force_dir, self.force) = (Some(b), Some(dir), force);
     }
 
     /// Merge the ordered presses and releases of a paused or unsent frame into this read.
     /// Keep a newer release after a tap, and distinguish an older release before a fresh press.
     pub fn carry_edges(&mut self, prior: &Self) {
-        let earlier = prior.force_release.filter(|&b| self.attack_press(b));
-        if earlier.is_none() {
-            self.force_release = self.force_release.or(prior.force_release);
-        }
-        if self.order.is_none() && prior.order.is_none() && earlier.is_none() {
-            return;
-        }
-        let mut order = prior.order.unwrap_or_default();
+        let mut order = Order { repressed: None, repress_both: false, ..prior.order.unwrap_or_default() };
         let latest = self.order.unwrap_or_default();
-        order.repressed = latest.repressed.or(earlier).or(order.repressed).filter(|b| self.force_release != Some(*b));
-        for b in latest.iter().chain(earlier.map(|b| match b {
-            AttackBtn::Attack => Btn::Attack,
-            AttackBtn::Special => Btn::Special,
-        })) {
-            if !order.iter().any(|k| k == b) && usize::from(order.len) < order.btns.len() {
-                order.btns[usize::from(order.len)] = Some(b);
-                order.len += 1;
+        for b in latest.iter() {
+            order.push_once(b);
+        }
+        for (b, key) in [(AttackBtn::Attack, Btn::Attack), (AttackBtn::Special, Btn::Special)] {
+            let pressed = self.attack_press(b);
+            if !pressed {
+                if let Some((dir, force)) = prior.press_dir(b) {
+                    self.set_press_dir(b, dir, force);
+                } else if prior.force_press == Some(b) && self.force_press.is_none() {
+                    // A tutorial can repeat a press without giving it a direction.
+                    self.force_press = Some(b);
+                }
+            }
+            if self.released_last(b) {
+                continue;
+            }
+            if prior.released_last(b) && !pressed {
+                self.release(b);
+            } else if prior.released(b) || latest.repressed(b) {
+                order.push_once(key);
+                order.repress(b);
             }
         }
-        self.order = Some(order);
+        if self.force_dir.is_none() && self.force_press.is_none() && prior.force_press.is_none() {
+            (self.force_dir, self.force) = (prior.force_dir, prior.force);
+        }
+        if self.order.is_some() || prior.order.is_some() || order.len != 0 {
+            self.order = Some(order);
+        }
     }
 
     /// An attack action pressed this tick, even if a different binding held the same button.
-    /// The one forced direction can belong to a simultaneous press of the other button.
     pub fn attack_press(&self, attack: AttackBtn) -> bool {
         let (down, button) = match attack {
             AttackBtn::Attack => (self.attack, Btn::Attack),
             AttackBtn::Special => (self.special, Btn::Special),
         };
-        self.force_press == Some(attack) || (down && self.order.is_some_and(|o| o.iter().any(|b| b == button)))
+        self.force_press == Some(attack)
+            || self.other_force_dir.is_some()
+            || (down && self.order.is_some_and(|o| o.iter().any(|b| b == button)))
     }
 }
 
@@ -158,7 +228,10 @@ pub const NO_INPUT: InputState = InputState {
     force_dir: None,
     force_press: None,
     force_release: None,
+    release_both: false,
     force: false,
+    other_force_dir: None,
+    other_force: false,
     neutral_evade: false,
     taunt: None,
     taunt_held: false,
@@ -280,10 +353,27 @@ pub fn held(i: &InputState) -> InputState {
     if !one_tick {
         return *i;
     }
-    InputState { taunt: None, order: None, force_press: None, force_release: None, call_x: false, call_y: false, ..*i }
+    InputState {
+        taunt: None,
+        order: None,
+        force_press: None,
+        force_release: None,
+        release_both: false,
+        force_dir: if i.force_press.is_some() { None } else { i.force_dir },
+        force: i.force_press.is_none() && i.force,
+        other_force_dir: None,
+        other_force: false,
+        call_x: false,
+        call_y: false,
+        ..*i
+    }
 }
 
-fn press_index(p: Option<AttackBtn>) -> u8 {
+// Code 3 means both buttons, with Attack in the first field.
+fn press_index(p: Option<AttackBtn>, both: bool) -> u8 {
+    if both {
+        return 3;
+    }
     match p {
         None => 0,
         Some(AttackBtn::Attack) => 1,
@@ -294,7 +384,7 @@ fn press_index(p: Option<AttackBtn>) -> u8 {
 fn press_of(v: u8) -> Option<AttackBtn> {
     match v {
         0 => None,
-        1 => Some(AttackBtn::Attack),
+        1 | 3 => Some(AttackBtn::Attack),
         _ => Some(AttackBtn::Special),
     }
 }
@@ -317,24 +407,30 @@ pub fn encode_input(i: &InputState, out: &mut [u8]) {
         | o(i.force, 3)
         | o(i.neutral_evade, 4)
         | o(i.axis, 5)
-        | (press_index(i.force_press) << 6);
+        | (press_index(i.force_press, i.other_force_dir.is_some()) << 6);
     let len = i.order.map_or(0, |o| o.len.min(5));
-    out[2] = press_index(i.force_release) | (i.taunt.map_or(0, |t| t + 1) << 2) | (len << 5);
+    out[2] = press_index(i.force_release, i.release_both) | (i.taunt.map_or(0, |t| t + 1) << 2) | (len << 5);
     let mut ob: u16 = if i.order.is_some() { 0x8000 } else { 0 };
     if let Some(order) = &i.order {
         for (n, k) in order.iter().take(5).enumerate() {
             // The order stores five three-bit button numbers. 5 and 6 are Attack and Special
-            // pressed after a release. All other reads keep their original 22 bytes.
-            let at = match (order.repressed, k) {
-                (Some(AttackBtn::Attack), Btn::Attack) => 5,
-                (Some(AttackBtn::Special), Btn::Special) => 6,
+            // pressed after a release. Both can occur in the same list.
+            let at = match k {
+                Btn::Attack if order.repressed(AttackBtn::Attack) => 5,
+                Btn::Special if order.repressed(AttackBtn::Special) => 6,
                 _ => BTNS.iter().position(|&x| x == k).expect("a button of BTNS"),
             };
             ob |= u16::try_from(at).expect("a button index") << (3 * n);
         }
     }
     out[3..5].copy_from_slice(&ob.to_le_bytes());
-    out[5] = i.atk_dir.map_or(0, |d| d as u8 + 1) | (i.force_dir.map_or(0, |d| d + 1) << 4) | b(i.rsx.is_some(), 7);
+    // Two player directions never need a bot's literal atk_dir. In this case only, its nibble
+    // holds Special's direction (1..5) and whether it locks the turn. Attack keeps the usual bits.
+    let low = match i.other_force_dir {
+        Some(dir) => (dir + 1) | b(i.other_force, 3),
+        None => i.atk_dir.map_or(0, |d| d as u8 + 1),
+    };
+    out[5] = low | (i.force_dir.map_or(0, |d| d + 1) << 4) | b(i.rsx.is_some(), 7);
     // The sticks are float32 on the wire (DataView setFloat32 rounds to nearest, as `as f32`).
     #[allow(clippy::cast_possible_truncation)]
     let f = |v: Real| v.to_le_bytes();
@@ -380,6 +476,8 @@ pub fn wire_axis(v: Real) -> Real {
 /// kept.
 pub fn decode_input(d: &[u8]) -> InputState {
     let (b0, b1, b2, b5) = (d[0], d[1], d[2], d[5]);
+    let paired = b1 >> 6 == 3;
+    let other_force_dir = if paired && (1..=5).contains(&(b5 & 7)) { Some((b5 & 7) - 1) } else { None };
     let o = u16::from_le_bytes([d[3], d[4]]);
     let bit = |v: u8, s: u8| (v >> s) & 1 == 1;
     let f = |at: usize| f64::from(f32::from_le_bytes([d[at], d[at + 1], d[at + 2], d[at + 3]]));
@@ -388,11 +486,11 @@ pub fn decode_input(d: &[u8]) -> InputState {
         let k = usize::from((o >> (3 * u16::from(n))) & 7);
         let b = match k {
             5 => {
-                order.repressed = Some(AttackBtn::Attack);
+                order.repress(AttackBtn::Attack);
                 Btn::Attack
             }
             6 => {
-                order.repressed = Some(AttackBtn::Special);
+                order.repress(AttackBtn::Special);
                 Btn::Special
             }
             _ => BTNS[k.min(4)],
@@ -411,10 +509,13 @@ pub fn decode_input(d: &[u8]) -> InputState {
         item: bit(b1, 1),
         order: if o & 0x8000 != 0 { Some(order) } else { None },
         down_btn: bit(b1, 2),
-        atk_dir: if b5 & 15 != 0 { DIRS.get(usize::from((b5 & 15) - 1)).copied() } else { None },
+        atk_dir: if !paired && b5 & 15 != 0 { DIRS.get(usize::from((b5 & 15) - 1)).copied() } else { None },
         force_dir: if (b5 >> 4) & 7 != 0 { Some(((b5 >> 4) & 7) - 1) } else { None },
-        force_press: press_of((b1 >> 6).min(2)),
-        force_release: press_of((b2 & 3).min(2)),
+        force_press: press_of(b1 >> 6),
+        other_force_dir,
+        other_force: other_force_dir.is_some() && bit(b5, 3),
+        force_release: press_of(b2 & 3),
+        release_both: b2 & 3 == 3,
         force: bit(b1, 3),
         neutral_evade: bit(b1, 4),
         taunt: if (b2 >> 2) & 7 != 0 { Some(((b2 >> 2) & 7) - 1) } else { None },

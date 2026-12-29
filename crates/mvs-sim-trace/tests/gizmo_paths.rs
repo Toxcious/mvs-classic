@@ -1,12 +1,10 @@
-//! Gizmo's music, bow slow and arrow, and his attacks on an ally's back, the paths no match runs
-//! (`chars/gizmo/music.rs`, `bow.rs`, `fighter::in_air`): the Music buffs' stack, evade and knock-back handlers,
-//! the pickup's gate and its pick-up by an ally, the piano note's bubble, the debuff's Silenced, the attached
-//! Gizmo's ground tables. The expected values are read off the oracle's source (the last, off the build's decode).
+//! Gizmo's music and piano, car launch, attacks on an ally's back and dismount.
 //! Without a store the tests check nothing and say so.
 
 use mvs_sim::actors::ActorRef;
 use mvs_sim::actors::projectile::ProjectileExt;
 use mvs_sim::chars::gizmo::attach::ally_attach;
+use mvs_sim::chars::gizmo::gizmo;
 use mvs_sim::combat::buffs::{buff, buff_of, buff_signal, spawn_buff};
 use mvs_sim::events::UiStateOp;
 use mvs_sim::fighter::control::pick_attack;
@@ -14,7 +12,7 @@ use mvs_sim::fighter::{FighterId, active_montage_name, in_air};
 use mvs_sim::input::{Btn, Dir, InputState, NO_INPUT, Order};
 use mvs_sim::name;
 use mvs_sim::registry::signals::{BuffSignal, BuffSignalArg};
-use mvs_sim::setup::{MatchPlayer, MatchSetup};
+use mvs_sim::setup::{INPUT_OPEN_TICKS, MatchPlayer, MatchSetup, TeamStyle};
 use mvs_sim_trace::harness::{self, Harness};
 
 const NONE: [InputState; 2] = [NO_INPUT, NO_INPUT];
@@ -261,4 +259,165 @@ fn a_gizmo_who_attaches_mid_jump_takes_his_ground_attacks() {
     let p = pick_attack(&mut h.w, g, Btn::Attack, Dir::Down, Dir::Down, None).expect("a row");
     let piano = h.w.names.str(p.montage).to_owned();
     assert!(piano.contains("Piano_Attached"), "{piano}");
+}
+
+/// Start on the first playable tick, with the regular match's spacing.
+fn started(players: Vec<MatchPlayer>, seed: i32) -> Option<Harness> {
+    let n = players.len();
+    let team_style = if n == 4 { TeamStyle::TwoVsTwo } else { TeamStyle::OneVsOne };
+    let setup = MatchSetup { players, team_style, flow: true, local_play: true, ..MatchSetup::default() };
+    let mut h = harness::fresh_on(&setup, seed, "m011")?;
+    for _ in 1..INPUT_OPEN_TICKS {
+        h.step(&[NO_INPUT; 4][..n]);
+    }
+    Some(h)
+}
+
+fn teams(g: MatchPlayer) -> Option<Harness> {
+    started(vec![g, player("velma", 1), player("garnet", 0), player("blackadam", 1)], 2_801_840)
+}
+
+/// Roll back across the input that changes an attachment, wheelie or hit list.
+fn replay_step(h: &mut Harness, inputs: &[InputState]) {
+    use mvs_sim::state::hash_of;
+
+    h.w.events.clear();
+    let before = h.w.clone();
+    h.w.step(inputs);
+    let straight = hash_of(&h.w);
+    h.w.clone_from(&before);
+    h.w.events.clear();
+    h.step(inputs);
+    assert_eq!(hash_of(&h.w), straight);
+}
+
+/// Lantern Idle's immediate attack branch does not consume the rider's later InputTriggered.
+#[test]
+fn a_jump_or_evade_after_an_immediate_attack_still_dismounts() {
+    let Some(mut h) = teams(player("gizmo", 0)) else { return };
+    let g = h.fighter(0);
+    for t in 0..56 {
+        let a = if t == 6 { InputState { x: -1.0, y: 1.0, special: true, ..NO_INPUT } } else { NO_INPUT };
+        h.step(&[a, NO_INPUT, NO_INPUT, NO_INPUT]);
+    }
+    let ride = &gizmo(&h.w, g).attach;
+    assert!(ride.attached && ride.input_bound && ride.collision_off);
+    let before = h.w.clone();
+    let attack = InputState { y: -1.0, attack: true, ..NO_INPUT };
+    h.step(&[attack, NO_INPUT, NO_INPUT, NO_INPUT]);
+    assert!(gizmo(&h.w, g).attach.attached);
+    let piano = active_montage_name(&h.w, g).expect("an attack");
+    assert_eq!(h.w.names.str(piano), "C023A_Attack_Piano_Attached_Montage");
+    for exit in [Btn::Jump, Btn::Dodge] {
+        for (first, second) in [(Btn::Attack, exit), (exit, Btn::Attack)] {
+            h.w.clone_from(&before);
+            let order = Order { len: 2, btns: [Some(first), Some(second), None, None, None], ..Order::default() };
+            let both = InputState { order: Some(order), jump: exit == Btn::Jump, dodge: exit == Btn::Dodge, ..attack };
+            replay_step(&mut h, &[both, NO_INPUT, NO_INPUT, NO_INPUT]);
+            let ride = &gizmo(&h.w, g).attach;
+            assert!(!ride.attached && !ride.input_bound && !ride.collision_off, "{first:?} then {second:?}");
+            assert!(in_air(&h.w, g));
+            for _ in 57..131 {
+                h.step(&[NO_INPUT; 4]);
+            }
+            let side = InputState { x: 1.0, attack: true, ..NO_INPUT };
+            h.step(&[side, NO_INPUT, NO_INPUT, NO_INPUT]);
+            let follow = active_montage_name(&h.w, g).expect("landed and attacked");
+            assert_eq!(h.w.names.str(follow), "C023A_Attack_Combo_01_Montage");
+        }
+    }
+}
+
+/// A separate Special binding can release the wheelie while Neutral Special remains held.
+#[test]
+fn the_car_launch_follows_the_last_special_event() {
+    use mvs_sim::chars::gizmo::car::car_of;
+    use mvs_sim::input::AttackBtn;
+
+    let Some(mut h) = started(vec![player("gizmo", 0), player("finn", 1)], 2_800_230) else { return };
+    let (g, finn) = (h.fighter(0), h.fighter(1));
+    let held = InputState { special: true, x: 1.0, ..NO_INPUT };
+    let press = Order { len: 1, btns: [Some(Btn::Special), None, None, None, None], ..Order::default() };
+    for t in 0..46 {
+        let a = match t {
+            0 | 41..=45 => held,
+            39 => InputState { x: 1.0, ..NO_INPUT },
+            40 => InputState { force_dir: Some(4), force_press: Some(AttackBtn::Special), ..held },
+            _ => NO_INPUT,
+        };
+        let approach = InputState { x: if t < 20 { -1.0 } else { 0.0 }, ..NO_INPUT };
+        h.step(&[a, approach]);
+    }
+    let id = gizmo(&h.w, g).drives.expect("driving");
+    let before = h.w.clone();
+    let release = InputState { force_release: Some(AttackBtn::Special), ..held };
+    let repress = Order { repressed: Some(AttackBtn::Special), ..press };
+    for (down, up, flat) in [
+        (Some(press), InputState { special: false, ..release }, true),
+        (Some(press), release, true),
+        (Some(press), held, false),
+        (None, InputState { order: Some(repress), ..held }, false),
+        (None, InputState { order: Some(press), ..release }, true),
+    ] {
+        h.w.clone_from(&before);
+        h.step(&[InputState { order: down, ..held }, NO_INPUT]);
+        replay_step(&mut h, &[up, NO_INPUT]);
+        let car = car_of(&h.w.actors.projectiles.get(id).expect("car").ext).expect("car state");
+        assert_eq!(car.poppin, !flat);
+        for t in 48..=63 {
+            h.step(&[InputState { jump: t == 63, special: up.special, ..held }, NO_INPUT]);
+        }
+        let p = h.w.actors.projectiles.get(id).expect("launched car");
+        assert_eq!(p.vy.abs() < 1.0, flat);
+        for _ in 64..=90 {
+            h.step(&NONE);
+        }
+        assert_eq!(h.w.fighter(finn).stats.damage > 0.0, flat);
+    }
+}
+
+/// The evade note first overlaps Velma during BPI_SetInitialMovement. Black Adam enters after
+/// AfterSpawnedActor, when the perk has replaced the row. Each fighter should take only one hit.
+#[test]
+fn the_dodge_note_uses_music_before_the_dance_swap() {
+    use mvs_sim::combat::buffs::buff_stacks;
+
+    for dance in [false, true] {
+        let mut g = player("gizmo", 0);
+        if dance {
+            g.perks.push("Perk_C023A_Dance".to_owned());
+        }
+        let Some(mut h) = teams(g) else { return };
+        let (velma, garnet, adam) = (h.fighter(1), h.fighter(2), h.fighter(3));
+        for t in 0..59 {
+            let mut input = [NO_INPUT; 4];
+            input[0].special = t < 20;
+            if t < 16 {
+                input[2].x = 1.0;
+            }
+            if t < 56 {
+                input[1].x = -1.0;
+            }
+            input[3].x = -1.0;
+            h.step(&input);
+        }
+        assert_eq!(buff_stacks(&h.w, garnet, "C023A_Music_Buff_C"), 1.0);
+        let stacks = |h: &Harness, f| {
+            (buff_stacks(&h.w, f, "C023A_Music_DeBuff_C"), buff_stacks(&h.w, f, "C023A_DanceCount_Debuff_C"))
+        };
+        let evade = InputState { x: 1.0, dodge: true, ..NO_INPUT };
+        let left = InputState { x: -1.0, ..NO_INPUT };
+        replay_step(&mut h, &[NO_INPUT, NO_INPUT, evade, left]);
+        assert_eq!(buff_stacks(&h.w, garnet, "C023A_Music_Buff_C"), 0.0);
+        assert_eq!(stacks(&h, velma), (1.0, 0.0));
+        assert_eq!(stacks(&h, adam), (0.0, 0.0));
+        for _ in 60..=65 {
+            h.step(&[NO_INPUT, NO_INPUT, NO_INPUT, left]);
+        }
+        assert_eq!(stacks(&h, velma), (1.0, 0.0));
+        assert_eq!(stacks(&h, adam), if dance { (0.0, 1.0) } else { (1.0, 0.0) });
+        for f in [velma, adam] {
+            assert_eq!(h.w.fighter(f).stats.damage, 2.0);
+        }
+    }
 }

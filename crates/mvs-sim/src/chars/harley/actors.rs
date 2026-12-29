@@ -99,12 +99,11 @@ use crate::math::ue::{SMALL_NUMBER, deg_atan2, normal, safe_normal};
 use crate::name;
 use crate::names::Name;
 use crate::registry::entries::{ActorEntry, ActorHooks, CarryHooks, ProjectileHooks, SizeHooks, WorldActorHooks};
-use crate::registry::props::{flag, num, num_in, obj, text};
+use crate::registry::props::{flag, flag_or, num, num_in, obj, text};
 use crate::registry::{Registry, RegistryError};
 use crate::world::World;
 use crate::world::blast::{BlastBounds, blast_box_loop, blast_timer_exit, new_blast_bounds, spawn_box};
 use crate::world::flow::reset_pass;
-use crate::world::pawns::match_fighters;
 use crate::world::spawn_spot::spawn_place;
 use crate::world::spawning::{request_props, spawn_overlap};
 
@@ -136,6 +135,18 @@ pub(super) fn emitter(
     rot: [Real; 3],
 ) {
     w.events.push(Event::ProjectileDeath { cls, fighter, vfx: Some(vfx), x, y, ox, rot, scale, tint: None, to: None });
+}
+
+/// The trap's FighterDetectionHitbox and the bomb's PlayerAttachCollision overlap Pawn and HurtBox.
+/// BaseFighter's construction script @498–669, @1639 makes the root ignore their HitBox channel when
+/// there are tagged hurt boxes, even while those boxes are off.
+// Unverified: Pawn_StevenUniverse overrides the script without calling its parent (@0–338).
+// Its root is taken to keep the Pawn profile's Overlap response.
+pub(super) fn hit_box_touches(w: &mut World, by: FighterId, o: FighterId, x: Real, y: Real, r: Real) -> bool {
+    let root = crate::chars::steven::steven_of(w, o).is_some()
+        || !w.fixed.samplers[&w.fighter(o).ch].by_tag.contains_key("hurtbox")
+        || !flag_or(&data_of(w, o).fighter.pawn, "ExperimentalHurtBoxes", true);
+    touches(w, by, o, x, y, r, root)
 }
 
 /// `touches`: a sphere of an actor against a fighter in the play plane: his hurt shapes at the current pose and, for a
@@ -406,7 +417,8 @@ fn jack_explode(w: &mut World, id: ActorId) {
     let pkt = packet(w, id, "ExplosionHitboxDamage");
     let dir = leaning(w, id, "ExplosionHitboxDamage");
     let team = w.fighter(f).team.team;
-    for o in match_fighters(w) {
+    // ComponentOverlapActors @1968 selects BaseFighter, including summoned pawns.
+    for o in w.all_ids() {
         if w.fighter(o).team.team == team || !touches(w, f, o, cx, cy, blast_r * k, true) {
             continue;
         }
@@ -725,13 +737,31 @@ fn jack_step(w: &mut World, id: ActorId) {
     let detector = jack_detect(w, id);
     let types = hit_box_types(detector.as_ref().map(|(_, c)| *c));
     let shape = detector.map(|(s, _)| s);
-    for o in match_fighters(w) {
+    // HandleFighterOverlap @2772 tests BPI_BaseFighter, which a summoned fighter also implements.
+    let fighters = w.all_ids();
+    // A destroyed summon has left the pawn list, so it cannot produce an end overlap in the walk below.
+    if w.pawns.is_some()
+        && let Some(j) = jack_mut(w, id)
+    {
+        let mut inside = std::mem::take(&mut j.inside);
+        let mut allies = std::mem::take(&mut j.allies);
+        inside.retain(|&oid| w.by_id(oid).is_some());
+        allies.retain(|&o| {
+            if fighters.contains(&o) {
+                return true;
+            }
+            unbind_jump(w, o, me);
+            false
+        });
+        let Some(j) = jack_mut(w, id) else { return };
+        (j.inside, j.allies) = (inside, allies);
+    }
+    for o in fighters {
         let oid = w.fighter(o).id;
         let Some(j) = jack_mut(w, id) else { return };
         let at = j.inside.iter().position(|&i| i == oid);
-        // BaseFighter's construction script @1639 makes the movement capsule ignore the detector's
-        // HitBox channel. The timer and explosion query Pawn explicitly instead.
-        if shape.as_ref().is_none_or(|s| !touches(w, f, o, s.x, s.y, s.r, false)) {
+        // The timer and explosion query Pawn explicitly. Only entry uses the HitBox channel.
+        if shape.as_ref().is_none_or(|s| !hit_box_touches(w, f, o, s.x, s.y, s.r)) {
             let Some(at) = at else { continue };
             let Some(j) = jack_mut(w, id) else { return };
             j.inside.remove(at);
@@ -777,7 +807,8 @@ fn jack_step(w: &mut World, id: ActorId) {
     let team = w.fighter(f).team.team;
     let mut any = false;
     if !off {
-        for o in match_fighters(w) {
+        // The timer's ComponentOverlapActors @9436 has the same BaseFighter filter as Explode.
+        for o in w.all_ids() {
             if !touches(w, f, o, x, y, r, true) {
                 continue;
             }

@@ -84,6 +84,7 @@ use crate::fighter::{
     FighterId, actor_y, cap_radius, capsule_half, facing, grounded, in_hitstun, invulnerable, mesh_wx, mesh_wy,
     no_collision,
 };
+use crate::input::AttackBtn;
 use crate::math::ue::{KINDA_SMALL_NUMBER, finterp_constant_to, fmod, normal, rotate_angle_axis, size2d};
 use crate::math::{max, min};
 use crate::name;
@@ -1650,11 +1651,12 @@ fn car_buff_begin(w: &mut World, f: FighterId, b: BuffRef, _from: Option<Fighter
 }
 
 /// C023A_Car_Buff_C tick: InputReleased (DriverInputsRelease -> the car's @8417: special -> SetWheelieServer(false)).
-// Deviation: the owner's InputReleased is polled at the buff's tick (the special button's falling edge).
+// Deviation: InputReleased is polled at the buff's tick, ahead of the press handlers. Each Special binding
+// releases the wheelie independently (DriverInputsRelease @189), even with the other one still held.
 fn car_buff_tick(w: &mut World, f: FighterId, b: BuffRef) -> bool {
     if let Some(id) = driven_with(w, f, b) {
         let c = &w.fighter(f).controls;
-        if c.prev.special && !c.inp.special {
+        if (c.prev.special && !c.inp.special) || c.inp.released_last(AttackBtn::Special) {
             car_w(w, id).poppin = false;
         }
     }
@@ -1677,7 +1679,8 @@ fn car_buff_on(w: &mut World, f: FighterId, b: BuffRef, s: BuffSignal, a: &BuffS
         car_jump_out(w, id, b, f);
         return true;
     }
-    if t == Some(1) {
+    // A release after this press wins. A release followed by a fresh press starts the wheelie again.
+    if t == Some(1) && !w.fighter(f).controls.inp.released_last(AttackBtn::Special) {
         car_w(w, id).poppin = true; // SetWheelieServer(true)
     }
     if t == Some(0) {

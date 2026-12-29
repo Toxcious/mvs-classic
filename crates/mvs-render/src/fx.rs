@@ -2001,6 +2001,7 @@ impl Fx {
         let live = |a: &ActorRef| match *a {
             ActorRef::Projectile(id) => w.actors.projectiles.get(id).is_some(),
             ActorRef::Item(id) => w.actors.items.get(id).is_some(),
+            ActorRef::Actor(id) => w.actors.actors.get(id).is_some_and(|x| !x.dead),
             _ => false,
         };
         let gone: Vec<ActorRef> = self.trails.keys().filter(|a| !live(a)).copied().collect();

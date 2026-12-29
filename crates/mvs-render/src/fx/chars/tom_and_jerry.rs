@@ -106,6 +106,7 @@ struct JerryFx {
     pop_seen: i32,
     flew: bool,
     trail_off: bool,
+    carried: bool,
 }
 
 /// What Tom and Jerry's effects keep between steps.
@@ -194,6 +195,7 @@ impl TomAndJerry {
             pop_seen: pt,
             flew: false,
             trail_off: false,
+            carried: false,
         });
         let team = [("Team", j.team)];
         // Trail_Effect from the spawn (its place: the view's, from its first draw)
@@ -235,11 +237,19 @@ impl TomAndJerry {
         if a.flying {
             j.flew = true;
         }
-        if !j.trail_off && ((j.flew && !a.flying) || a.following.is_some()) {
-            j.trail_off = true;
+        let trail_off = j.trail_off || (j.flew && !a.flying) || a.following.is_some();
+        // Buff_ProjectileThroughTunnel hides the attached components and supplies its own trail.
+        let carried = mvs_sim::actors::tunnel_carry::carry_hidden(w, ar);
+        if carried || j.carried || trail_off != j.trail_off {
             if let Some(h) = j.trail {
-                fx.player.set_visible(h, false);
+                fx.player.set_visible(h, !carried && !trail_off);
             }
+            for h in [j.pop, j.charge].into_iter().flatten() {
+                fx.player.set_visible(h, !carried);
+            }
+            j.carried = carried;
+            j.trail_off = trail_off;
+            fx.tunnel_trail(w, ar);
         }
     }
 

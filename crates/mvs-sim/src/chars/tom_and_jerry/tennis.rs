@@ -101,7 +101,6 @@ use crate::registry::entries::{ActorEntry, ActorHooks, ProjectileHooks, ReflectH
 use crate::registry::props::{flag, num, num_in, obj};
 use crate::registry::{Registry, RegistryError};
 use crate::world::World;
-use crate::world::pawns::is_match_fighter;
 use crate::world::spawn_spot::spawn_place;
 use crate::world::spawning::{add_aimed, comp_spawn_projectile, destroy_projectile, request_props};
 
@@ -362,10 +361,8 @@ fn swing_hit(w: &mut World, j: ActorId, x: Real, y: Real) {
     let types = [crate::real(OBJ_PHYSICS_BODY), crate::real(OBJ_PAWN)];
     let hits = sphere_overlap_actors(w, x, y, 100.0, &types, &[Some(ActorRef::Actor(j))], -1.0);
     for a in hits {
+        // DoesImplementInterface(BPI_BaseFighter) includes summoned fighters.
         let ActorRef::Fighter(vic) = a else { continue };
-        if !is_match_fighter(w, vic) {
-            continue; // DoesImplementInterface(BPI_BaseFighter)
-        }
         if w.fighter(vic).team.team == w.fighter(owner).team.team {
             continue;
         }

@@ -165,7 +165,7 @@ fn bolts_loop(w: &World, f: FighterId) -> SoundKey {
 /// ReceiveBeginPlay (see [`AntenaBolts`]). After TriggerAbilityActual (@7665), @7715 -> @8711: GetAllActorsOfClass(
 /// BP_FighterCharacter) and, for each one that is not the owner and has the owner's TeamIndex (@5751-6031), the
 /// owner's Comp_State_Manager.SpawnBuffActor(Buff_C017_AllyBurst_C, that fighter, the owner as Instigator,
-/// StartingBoltNumber + 1 stacks, Duration 0.0) @6213, whatever N and wherever the fighter is.
+/// StartingBoltNumber + 1 stacks, Duration 0.0) @6213. This includes summoned fighters anywhere on the stage.
 // Deviation: the fighters are taken in the sim's order and one waiting for its respawn is left out.
 fn bolts_begin(w: &mut World, f: FighterId, ab: &mut AntenaBolts) {
     let n = ab.start;
@@ -180,7 +180,7 @@ fn bolts_begin(w: &mut World, f: FighterId, ab: &mut AntenaBolts) {
     update_ability_ammo(w, f, 0, -n, true);
     trigger_ability(w, f, 0);
     let team = w.fighter(f).team.team;
-    for o in match_fighters(w) {
+    for o in w.all_ids() {
         if o != f && w.fighter(o).life.dead == 0.0 && w.fighter(o).team.team == team {
             spawn_buff(w, o, name!("Buff_C017_AllyBurst_C"), 0.0, Some(to_int32(n + 1.0)), Some(f), true, None);
         }

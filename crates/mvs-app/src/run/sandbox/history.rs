@@ -552,6 +552,7 @@ fn decode_tracks(tracks: Vec<Vec<WireInput>>) -> Result<Bank, String> {
             let frame = mvs_net::codec::decode(&packet);
             if frame.taunt.is_some_and(|t| t > 3)
                 || frame.force_dir.is_some_and(|d| d > 4)
+                || frame.other_force_dir.is_some_and(|d| d > 4)
                 || mvs_net::codec::encode(&frame) != packet
             {
                 return Err(words::INVALID_TRACK.into());

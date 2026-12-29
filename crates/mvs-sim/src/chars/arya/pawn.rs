@@ -28,7 +28,7 @@ use crate::fighter::anim::grouped::active_instance;
 use crate::fighter::anim::montages::{any_notify, slot_name};
 use crate::fighter::anim::overrides::{add_override_pack, remove_override_pack};
 use crate::fighter::anim::{OverridePack, OverrideRow, complete_window, file_window};
-use crate::fighter::common::{latent_frames, peers};
+use crate::fighter::common::{allies, latent_frames, peers};
 use crate::fighter::control::pawn_table;
 use crate::fighter::{FighterId, actor_y};
 use crate::name;
@@ -200,18 +200,14 @@ fn branch_group_end_blocked(w: &mut World, f: FighterId, n: NotifyRef) {
 /// montage Arya_Evade_Neutral_Montage @8866, SpawnBuffActor(Buff_TurnEnemyAwayOnHit_C, self, self, 0 stacks,
 /// 5.0 s) and the same on every ally of Comp_Actor_Destructible.GetAllies with herself as Instigator @575. The
 /// attacker is not read.
-/// GetAllies: the other fighters of her team that are not knocked out (unverified).
 fn evaded_attack(w: &mut World, f: FighterId, _attacker: Option<FighterId>) {
     if active_instance(w, f).map(|slot| slot_name(w, f, slot)) != Some(EVADE_NEUTRAL) {
         return;
     }
     spawn_buff(w, f, TURN, 5.0, Some(0), Some(f), true, None);
-    let team = w.fighter(f).team.team;
-    let all: Vec<FighterId> = peers(w).to_vec();
-    for o in all {
-        if o != f && w.fighter(o).team.team == team && w.fighter(o).life.dead <= 0.0 {
-            spawn_buff(w, o, TURN, 5.0, Some(0), Some(f), true, None);
-        }
+    let recipients: Vec<_> = allies(w, f).collect();
+    for ally in recipients {
+        spawn_buff(w, ally, TURN, 5.0, Some(0), Some(f), true, None);
     }
 }
 

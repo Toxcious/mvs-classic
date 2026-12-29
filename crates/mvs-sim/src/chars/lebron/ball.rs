@@ -78,7 +78,6 @@ use crate::registry::props::num;
 use crate::registry::signals::{ActorBuffArg, ActorBuffSignal, BuffSignal, BuffSignalArg};
 use crate::registry::{BuffEntry, Registry, RegistryError};
 use crate::world::World;
-use crate::world::pawns::is_match_fighter;
 use crate::world::spawning::destroy_projectile;
 use mvs_data::value::{Props, Value};
 use std::sync::Arc;
@@ -677,8 +676,9 @@ fn pass_state(w: &mut World, b: BuffRef) -> Option<&mut PassState> {
 /// team than the owner @597-679 -> Hit Box Damage.ForceKnockback = true @952 and the buff's own
 /// Comp_Pawn_HitBoxHandler.pfgDoDamage(null, the result, Hit Box Damage, no buffs) @1039 (a DealerActor credited to
 /// the Instigator). No authority or invulnerability test of its own (the hit's own dodge path).
-// Unverified: the buff actor's location is taken as its owner's (actor location). Unverified: SphereOverlapActors'
-// order is the fighters' order (traces).
+/// Comp_State_Manager.SpawnBuffActor @660-933 uses the owner's transform. The pass excludes minions at pickup
+/// only. The explosion's BP_FighterCharacter filter includes them.
+// Unverified: SphereOverlapActors' order is the fighters' order (traces).
 fn initial_explosion(w: &mut World, f: FighterId, b: BuffRef, cls: Name) {
     let (fx, fy, fid) = (w.fighter(f).body.x, actor_y(w, f), w.fighter(f).id);
     let vfx = Event::ProjectileDeath {
@@ -716,7 +716,7 @@ fn initial_explosion(w: &mut World, f: FighterId, b: BuffRef, cls: Name) {
     let found = sphere_overlap_actors(w, fx, fy, 300.0, &types, &[], -1.0);
     for a in found {
         let ActorRef::Fighter(vic) = a else { continue };
-        if !is_match_fighter(w, vic) || w.fighter(vic).team.team == w.fighter(f).team.team {
+        if w.fighter(vic).team.team == w.fighter(f).team.team {
             continue;
         }
         if crate::combat::phases::no_hit_by(w, f, vic) {

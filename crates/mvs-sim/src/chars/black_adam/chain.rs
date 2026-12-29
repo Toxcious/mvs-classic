@@ -286,12 +286,11 @@ fn hit_actor_with_chain(w: &mut World, id: ProjectileId, a: ActorRef) {
     let [_, nx, ny] = normal([0.0, dx, dy], KINDA_SMALL_NUMBER);
     p.x += nx * radius;
     p.y += ny * radius;
-    // @2149: the stun of the caught actor: the Victim for an enemy, the ally electric gauntlets for a mate.
-    // Deviation: the fighter's spawnBuff takes BreakIfBlocked as true.
+    // @2453: BreakIfBlocked is false. If Iron Giant's bolts block the stun, Marvin's pull keeps moving him.
     let cls = if enemy { name!("C021_Buff_ElectricChainVictim_C") } else { name!("Buff_AllyElectricGauntlets_C") };
     match a {
         ActorRef::Fighter(f) => {
-            let b = spawn_buff(w, f, cls, 0.0, Some(0), Some(o), true, None);
+            let b = spawn_buff(w, f, cls, 0.0, Some(0), Some(o), false, None);
             chain_mut(w, id).stun_f = b;
         }
         _ => {

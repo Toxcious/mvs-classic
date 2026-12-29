@@ -108,7 +108,7 @@ use mvs_collision::Ground;
 use mvs_collision::rigid_sphere::{Body, Settings, Solver, Static};
 use mvs_data::value::{Props, Value};
 
-use super::actors::{dead_of, emitter, mid_frame_hit, owner_of, rows_of, scale_of, sound, touches};
+use super::actors::{dead_of, emitter, hit_box_touches, mid_frame_hit, owner_of, rows_of, scale_of, sound, touches};
 use crate::Real;
 use crate::State;
 use crate::actors::world_actor::{WorldActor, WorldActorState, actor_dead, actor_p, actor_place};
@@ -138,7 +138,7 @@ use crate::registry::props::{flag, num, obj, text};
 use crate::registry::{Registry, RegistryError};
 use crate::world::World;
 use crate::world::blast::{BlastBounds, blast_box_loop, check_blast_box_exit, new_blast_bounds, spawn_box};
-use crate::world::pawns::{all_list, match_fighters, put_fighters};
+use crate::world::pawns::{all_list, put_fighters};
 use crate::world::spawn_spot::{capsule_c, capsule_shape, find_teleport_spot_shape, spawn_place};
 use crate::world::spawning::{request_props, root_body_blockers};
 use crate::world::stage_query::{PolyBlock, StageShapes, static_solid_shapes};
@@ -1139,13 +1139,14 @@ fn step(w: &mut World, id: ActorId) {
     if b.state == ATTACHED || b.no_collision {
         return;
     }
-    // PlayerAttachCollision's overlaps after the move.
-    for o in match_fighters(w) {
+    // PlayerAttachCollision @1689 casts to BaseFighter, including a summoned pawn.
+    let all = all_list(w);
+    for &o in &all {
         let oid = fighter_id(w, o);
-        let Some(b) = bomb_of(w, id) else { return };
+        let Some(b) = bomb_of(w, id) else { break };
         let (bx, by, r) = (b.x, b.y, b.attach_r * k);
         let at = b.inside.iter().position(|&i| i == oid);
-        if !touches(w, f, o, bx, by, r, true) {
+        if !hit_box_touches(w, f, o, bx, by, r) {
             if let (Some(at), Some(b)) = (at, bomb_mut(w, id)) {
                 b.inside.remove(at);
             }
@@ -1166,9 +1167,10 @@ fn step(w: &mut World, id: ActorId) {
             owner_test(w, id);
         }
         if bomb_of(w, id).is_some_and(|b| b.state == ATTACHED) {
-            return;
+            break;
         }
     }
+    put_fighters(w, all);
 }
 
 /// However it ended (the owner's defeat: Die With Instigator): the fuse loop goes with the actor.

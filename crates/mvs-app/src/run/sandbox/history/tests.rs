@@ -16,6 +16,7 @@ fn track_keeps_button_order_and_rejects_bad_ticks() {
         len: 2,
         btns: [Some(Btn::Jump), Some(Btn::Attack), None, None, None],
         repressed: Some(AttackBtn::Attack),
+        ..Order::default()
     });
     let tick = mvs_net::codec::encode(&frame);
     assert_eq!(decode_tracks(vec![Vec::new(), vec![tick]]).unwrap()[1][0], frame);
@@ -75,12 +76,20 @@ fn checkpoint_a_partner_drill_and_release_the_extra() {
         assert_eq!(crowd::input(&w, ally), Some(user));
     }
     let mut delayed = drill.clone();
+    let mut both = InputState { attack: true, special: true, ..walk };
+    both.set_press_dir(AttackBtn::Attack, 2, true);
+    both.set_press_dir(AttackBtn::Special, 3, false);
+    delayed.bank[2] = Arc::new(vec![both]);
     delayed.opts.delay = 2;
     delayed.play(&mut w, 2, first);
     for expected in [0., 0., -1.] {
         let mut input = [NO_INPUT; 2];
         delayed.route(&mut w, &mut input);
         assert_eq!(input[0].x, expected);
+        if expected != 0. {
+            assert_eq!(input[0].press_dir(AttackBtn::Attack), Some((3, true)));
+            assert_eq!(input[0].press_dir(AttackBtn::Special), Some((2, false)));
+        }
     }
     let saved = Box::new(Checkpoint {
         state: Box::new(Kept { tick: 17, world: sandbox::fork(&w), bots: vec![None, None] }),

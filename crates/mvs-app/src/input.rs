@@ -223,7 +223,7 @@ pub struct InputDevice {
     /// Pressed since the last read, so sub-tick taps still register; released since the last read.
     tapped: Actions,
     untapped: Actions,
-    repressed: Option<AttackBtn>,
+    repressed: [bool; 2],
     pub stick: MoveStick,
     /// PFGPlayerController isGamePadKey (written by the Attack action's press and release and the Special
     /// action's release; read by the rumble's gates).
@@ -255,7 +255,7 @@ impl InputDevice {
             held: Actions::default(),
             tapped: Actions::default(),
             untapped: Actions::default(),
-            repressed: None,
+            repressed: [false; 2],
             stick: MoveStick::default(),
             is_game_pad_key: false,
             last_interaction: if matches!(kind, DeviceKind::Kbm | DeviceKind::Keyboard(_)) { 1 } else { 0 },
@@ -298,7 +298,7 @@ impl InputDevice {
         if let Some(b) = k.attack_button(stick)
             && self.untapped.0.iter().any(|a| a.attack_button(stick) == Some(b))
         {
-            self.repressed = Some(b);
+            self.repressed[b as usize] = true;
             self.untapped.0.retain(|a| a.attack_button(stick) != Some(b));
         }
         self.tapped.add(k);
@@ -380,7 +380,7 @@ impl InputDevice {
     pub fn drop_queued(&mut self) {
         self.tapped.clear();
         self.untapped.clear();
-        self.repressed = None;
+        self.repressed = [false; 2];
     }
 
     /// (the port's own; at an unpause and the Lab's pause and unpause) what was pressed on the
@@ -400,7 +400,7 @@ impl InputDevice {
         self.is_game_pad_key = false;
         self.tapped.clear();
         self.untapped.clear();
-        self.repressed = None;
+        self.repressed = [false; 2];
         self.up_jump = UpToJump::default();
         self.stick_up = false;
         self.stick_up_prev = false;
@@ -511,8 +511,7 @@ impl InputDevice {
         let on = |k: Action| self.held.has(k) || self.tapped.has(k) || pad.has(k);
         // HandleRightStickTilt's button by Get-Input-RightStickStyle (0 NormalAttack, 1 SpecialAttack).
         let rs_button = self.stick_button();
-        let mut force_dir = None;
-        let mut force_press = None;
+        let mut directions = InputState::default();
         let (mut atk_held, mut spc_held) = (false, false);
         // A directional action pressed this tick passes its direction; holding it holds the button.
         for (b, d, k) in (0..5u8)
@@ -527,19 +526,13 @@ impl InputDevice {
                 AttackBtn::Special => spc_held = true,
             }
             if self.tapped.has(k) {
-                force_dir = Some(d);
-                force_press = Some(b);
+                directions.set_press_dir(b, d, d != 4);
             }
         }
         // Each attack action (and the right stick's release) fires its own Released on key up.
-        let mut force_release = None;
         for &k in &self.untapped.0 {
-            match k.attack_button(rs_button) {
-                Some(AttackBtn::Attack) => force_release = Some(AttackBtn::Attack),
-                Some(AttackBtn::Special) => {
-                    force_release.get_or_insert(AttackBtn::Special);
-                }
-                None => {}
+            if let Some(b) = k.attack_button(rs_button) {
+                directions.release(b);
             }
         }
         for &k in &pad.0 {
@@ -549,8 +542,7 @@ impl InputDevice {
                 AttackBtn::Special => spc_held = true,
             }
             if self.tapped.has(k) {
-                force_dir = Some(d);
-                force_press = Some(rs_button);
+                directions.set_press_dir(rs_button, d, true);
             }
         }
         // The presses of this tick in key event order.
@@ -576,10 +568,11 @@ impl InputDevice {
                 order.len += 1;
             }
         }
-        order.repressed = self.repressed.filter(|&b| {
-            let button = if b == AttackBtn::Attack { Btn::Attack } else { Btn::Special };
-            force_release != Some(b) && order.iter().any(|k| k == button)
-        });
+        for b in [AttackBtn::Attack, AttackBtn::Special] {
+            if self.repressed[b as usize] && !directions.released_last(b) {
+                order.repress(b);
+            }
+        }
         // Up To Jump: the Delays ending this read, then this read's presses and releases.
         let utj = self.prefs.up_to_jump;
         self.up_jump.tick();
@@ -605,10 +598,6 @@ impl InputDevice {
             y: mvs_sim::math::narrow(self.stick.y),
             attack: on(Action::Attack) || atk_held,
             special: on(Action::Special) || spc_held,
-            force_dir,
-            force_press,
-            force_release,
-            force: force_dir.is_some_and(|d| d != 4),
             rsx: Some(mvs_sim::math::narrow(self.rsx)),
             rsy: Some(mvs_sim::math::narrow(self.rsy)),
             jump: on(Action::Jump) || self.up_jump.level,
@@ -619,12 +608,12 @@ impl InputDevice {
             item: on(Action::Item),
             order: Some(order),
             axis: self.stick.game_pad,
-            ..InputState::default()
+            ..directions
         };
         self.pad_prev = pad;
         self.tapped.clear();
         self.untapped.clear();
-        self.repressed = None;
+        self.repressed = [false; 2];
         canon_input(&inp)
     }
 }
@@ -1765,6 +1754,34 @@ mod tests {
     }
 
     #[test]
+    fn attack_and_special_keep_their_own_direction_in_either_order() {
+        let mut d = devices();
+        let mut b = (*d.get(0).unwrap().bindings).clone();
+        b.add_action_mapping("Left Special-P0", "F9");
+        b.add_action_mapping("Neutral Special-P0", "F10");
+        d.rebind(&b);
+        for (special, dir) in [("F9", 3), ("F10", 4)] {
+            for (keys, order) in
+                [(["I", special], [Btn::Attack, Btn::Special]), ([special, "I"], [Btn::Special, Btn::Attack])]
+            {
+                for key in keys {
+                    d.key(key, true);
+                }
+                let i = d.device(0).unwrap().read();
+                assert_eq!(i.order.unwrap().iter().collect::<Vec<_>>(), order);
+                assert_eq!(i.press_dir(AttackBtn::Attack), Some((0, true)));
+                assert_eq!(i.press_dir(AttackBtn::Special), Some((dir, dir != 4)));
+                let held = d.device(0).unwrap().read();
+                assert!(held.attack && held.special && held.force_dir.is_none() && held.other_force_dir.is_none());
+                for key in keys {
+                    d.key(key, false);
+                }
+                d.device(0).unwrap().read();
+            }
+        }
+    }
+
+    #[test]
     fn the_pad_moves_the_stick_and_presses() {
         let mut d = devices();
         d.key("A", true);
@@ -1819,5 +1836,30 @@ mod tests {
         let i = dev.read();
         assert_eq!(i.force_release, Some(AttackBtn::Special));
         assert!(dev.is_game_pad_key, "the release of a pad special counts for the rumble");
+
+        // The pad releases two actions in one poll. Up Special still holds the Special level.
+        dev.pad = pressed(rb | special | attack);
+        dev.read();
+        dev.pad = pressed(rb);
+        let pair = dev.read();
+        assert!(pair.special && !pair.attack);
+        assert!(pair.released_last(AttackBtn::Attack) && pair.released_last(AttackBtn::Special));
+        assert!(!dev.read().released(AttackBtn::Special));
+    }
+
+    #[test]
+    fn both_releases_can_precede_fresh_presses_in_one_read() {
+        let mut d = devices();
+        let dev = d.device(0).unwrap();
+        let keys = [Action::Special, Action::Attack];
+        dev.key_down(&keys, false);
+        dev.read();
+        dev.key_up(&keys);
+        dev.key_down(&keys, false);
+        let next = dev.read();
+        assert_eq!(next.order.unwrap().iter().collect::<Vec<_>>(), [Btn::Special, Btn::Attack]);
+        for button in [AttackBtn::Attack, AttackBtn::Special] {
+            assert!(next.released(button) && !next.released_last(button));
+        }
     }
 }

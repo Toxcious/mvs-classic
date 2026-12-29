@@ -202,8 +202,8 @@ fn backpack_end(w: &mut World, f: FighterId, b: BuffRef) {
 // OnSpawnedActor @313: the actor a SpawnedActorParent cast to C023A_Music_Projectile, C023A_PianoNote or
 // C023A_MusicPickup @392-663 -> its On Hit Buffs.OnHitBuffs[0].AppliedBuffs = C023A_DanceCount_Debuff @677 (the class
 // data's one row, C023A_Music_DeBuff to a hit enemy: the dance count takes the silence count's place). An instance
-// variable of that actor (`set_instance_vars`: the hit reads the rows of `p`). The three are Projectile kinds
-// (music.rs); the signal comes behind their BeginPlay and ahead of their first hit test, as the build's broadcast.
+// variable of that actor (`set_instance_vars`: the hit reads the rows of `p`). The dodge note already tested its
+// sphere in BPI_SetInitialMovement. Its later hits, the piano note and pickups use the replacement row.
 
 /// Buff_C023A_Dance_C on (afterSpawnedActor): `danceSpawned`.
 fn dance_on(w: &mut World, _f: FighterId, _b: BuffRef, s: BuffSignal, a: &BuffSignalArg) -> bool {

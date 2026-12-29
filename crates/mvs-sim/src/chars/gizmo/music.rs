@@ -674,13 +674,19 @@ pub fn step_override(w: &mut World, id: ProjectileId) -> Option<StepEnd> {
     expiry(w, id)
 }
 
-/// The music projectile's `begin`.
-fn projectile_begin(w: &mut World, id: ProjectileId) {
+/// C023A_Music_Projectile BPI_SetInitialMovement @187-585 calls UpdateHitbox @10 before the
+/// spawner's AfterSpawnedActor (the Dance swap) and BPI_Enable2DHitboxes. Both components have
+/// radius 42. The first test uses the sphere, and the later test keeps its HitEachActorOnlyOnce set.
+pub(crate) fn projectile_initial_movement(w: &mut World, id: ProjectileId) {
     let p = pm(w, id);
     p.hit.knock_back_direction_vector = Some(DataVec { x: Some(1.0), y: Some(1.0), z: None });
     p.hit.directional_knockback = Some(true);
     p.hit.ignore_facing = Some(true);
     set_hitbox(p, true);
+    let sphere_3d = p.sphere_3d;
+    p.sphere_3d = true;
+    crate::world::spawning::spawn_overlap(w, id);
+    pm(w, id).sphere_3d = sphere_3d;
 }
 
 // ---------------------------------------------------------------- C023A_PianoNote_C
@@ -827,7 +833,7 @@ fn evade_triggered(w: &mut World, f: FighterId, b: BuffRef, dir: Real) {
         let y = if facing(w, by) != facing(w, f) { -d[0] } else { d[0] };
         let (x, ay, ff) = (w.fighter(f).body.x, actor_y(w, f), facing(w, f));
         // AttackID 0: Comp_Spawner @2444-2747 takes the attack count (the default)
-        let pr = crate::world::spawning::comp_spawn_projectile(
+        let _ = crate::world::spawning::comp_spawn_projectile_with(
             w,
             by,
             name!("C023A_Music_Projectile_C"),
@@ -837,13 +843,13 @@ fn evade_triggered(w: &mut World, f: FighterId, b: BuffRef, dir: Real) {
             0.0,
             0.0,
             None,
+            |p| {
+                if let ProjectileExt::MusicProjectile(m) = &mut p.ext {
+                    m.ally = Some(f);
+                    p.facing = ff;
+                }
+            },
         );
-        if let Some(id) = pr
-            && let ProjectileExt::MusicProjectile(m) = &mut pm(w, id).ext
-        {
-            m.ally = Some(f);
-            pm(w, id).facing = ff;
-        }
     }
     remove_stack(w, f, b, 1);
 }
@@ -1036,11 +1042,7 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
         MUSIC_PICKUP,
         ActorEntry::new(ActorClass::Projectile(ProjectileClass::C023AMusicPickup), ActorHooks::Projectile(pickup)),
     )?;
-    let projectile = ProjectileHooks {
-        construct: Some(projectile_construct),
-        begin: Some(projectile_begin),
-        ..ProjectileHooks::default()
-    };
+    let projectile = ProjectileHooks { construct: Some(projectile_construct), ..ProjectileHooks::default() };
     r.actors.enter(
         MUSIC_PROJECTILE,
         ActorEntry::new(

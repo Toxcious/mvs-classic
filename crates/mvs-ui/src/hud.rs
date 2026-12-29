@@ -46,7 +46,7 @@ use mvs_sim::actors::world_actor::WorldActorState;
 use mvs_sim::chars::gizmo::car::car_of;
 use mvs_sim::combat::pop_text::GraphPopText;
 use mvs_sim::consts::MAX_EVADE_COUNT;
-use mvs_sim::events::{EndPhase, Fid, PopKind, PopParams as SimPop, UiStateOp};
+use mvs_sim::events::{EndPhase, Fid, PopKind, PopParams as SimPop, UiAbilityOp, UiStateOp};
 use mvs_sim::fighter::FighterId;
 use mvs_sim::fighter::control::{ability_row, ability_ui_update};
 use mvs_sim::names::Name;
@@ -71,7 +71,7 @@ pub use custom_text::ping_line;
 use dash_target::DashTargets;
 use fixed::{Scoreboard, ScoreboardSetup};
 use indicator::ItemIndicators;
-use input_label::{InputLabels, LabelParams, LabelSources, fighter_key, pickup_item_action, pickup_key};
+use input_label::{InputLabels, LabelParams, LabelSources, PickupInput, fighter_key, pickup_key};
 pub use input_label::{LABEL_ACTIONS, LabelInput, Slots};
 use pop::{Place, PopId, PopParams, PopTexts};
 use skill_shot::SkillshotTargets;
@@ -1134,6 +1134,7 @@ impl Hud {
         let icons = menu.input_icons.keys().filter_map(|k| Some((k.clone(), menu.input_icon(k)?.to_owned()))).collect();
         let names = self.res.labels.names().clone();
         self.res.labels = LabelSources::new(icons, players, names);
+        self.inputs.refresh_pickups(&self.res.labels);
     }
 
     /// A player index's GetLastInteractionType (0 gamepad, 1 keyboard, 2 mouse) from now on: a label whose type
@@ -1249,6 +1250,12 @@ impl Hud {
             return self.k_of(fighter).map(|k| self.slot_of[k]);
         }
         self.player(fighter)
+    }
+
+    fn pickup_input(&self, w: &World, fighter: i32) -> PickupInput {
+        let player = self.item_player(fighter).unwrap_or(0);
+        let attack_picks_up_items = w.by_id(fighter).is_some_and(|f| w.fighter(f).controls.prefs.attack_picks_up_items);
+        PickupInput { player, attack_picks_up_items }
     }
 
     /// UI_Functions PopText with a level actor as the attach actor (a stage block's
@@ -1423,20 +1430,22 @@ impl Hud {
             }
             self.facing_left[k] = f.body.facing_dir < 0.0;
             let mut ops = self.ability_ops.get_mut(&id).map(std::mem::take).unwrap_or_default();
-            // A replay seek or rollback can leave a running timer without its enter pulse.
-            // Keep the normal broker path for both locations, including a package's hidden slots.
+            // A resimulation can remove a spend or replace an update with the same event key.
+            // Send repairs through the broker path for both locations and respect a package's hidden slots.
             for (i, a) in f.abilities.abilities.iter().enumerate() {
+                let Ok(n) = i32::try_from(i) else { continue };
+                let correction = h.cooldown_correction(i, a, w, self.setup.online);
                 let timed = a.cooldown && a.cd_frames > 0.0 && (a.active_cd > 0.0 || w.sandbox.is_some());
                 let refilling = a.ammo_cooldown && a.ammo_frames > 0.0 && (a.ammo_max > 0.0 || w.sandbox.is_some());
-                if (timed || refilling)
-                    && let Ok(n) = i32::try_from(i)
+                let queued =
+                    ops.iter().any(|(slot, op)| *slot == n && !matches!(op, HudAbilityOp::Op(UiAbilityOp::Error)));
+                if let Some(op) = correction
+                    && !queued
                 {
-                    let enter = h.missing_cooldown(i) && !ops.iter().any(|(slot, _)| *slot == n);
-                    // The HUD clock advances while Lab Tools holds a timer. Keep both displays at its
-                    // actual remaining time without replaying the enter animation.
-                    if enter || (w.sandbox.is_some() && mvs_sim::sandbox::combat::locked(w, fid, n)) {
-                        ops.push((n, HudAbilityOp::Op(ability_ui_update(w, a, enter, false))));
-                    }
+                    ops.push((n, op));
+                } else if w.sandbox.is_some() && (timed || refilling) && mvs_sim::sandbox::combat::locked(w, fid, n) {
+                    // A held Lab timer still needs a refresh as the HUD clock advances.
+                    ops.push((n, HudAbilityOp::Op(ability_ui_update(w, a, false, false))));
                 }
             }
             for (slot_n, op) in ops {
@@ -1852,23 +1861,22 @@ impl Hud {
             Event::ItemUiCreate { item, fighter, action, on_ground, actor } => {
                 // The non-item branch runs only for a local player (Comp_ItemManager @1146-1309, @1963-2469).
                 if self.item_ui_for(Some(*fighter), u8::from(*actor), *action) {
-                    let i = self.item_player(*fighter).unwrap_or(0);
+                    let input = self.pickup_input(w, *fighter);
                     let src = &self.res.labels;
                     // Deviation: the item manager's tick makes a reachable item's label with action 0 (Attack) where
                     // its owner is local (standalone: the Lab, Local Play); the port's labels always read the player's
                     // pickup action, as the build's do online (where only SetItemUiVisibility's action 10 is made).
-                    let a = pickup_item_action(i, src);
-                    self.inputs.create(pickup_key(*item, *actor), a, *on_ground, real, &mut self.order, src);
+                    self.inputs.create(pickup_key(*item, *actor), input, *on_ground, real, &mut self.order, src);
                 }
             }
             Event::ItemUi { item, fighter, hide, on_ground, actor } => {
                 if self.item_ui_for(Some(*fighter), 1, 0) {
-                    let i = self.item_player(*fighter).unwrap_or(0);
+                    let input = self.pickup_input(w, *fighter);
                     let key = pickup_key(*item, *actor);
                     let src = &self.res.labels;
-                    self.inputs.create(key, pickup_item_action(i, src), *on_ground, real, &mut self.order, src);
+                    self.inputs.create(key, input, *on_ground, real, &mut self.order, src);
                     if !*hide {
-                        self.inputs.show_item_for(key, pickup_item_action(i, src), i, src);
+                        self.inputs.show_item_for(key, input, src);
                     }
                     self.inputs.hide(key, *hide, real);
                 }
@@ -2018,9 +2026,9 @@ impl Hud {
         }
         let key = pickup_key(p.seq, true);
         let src = &self.res.labels;
-        let action = pickup_item_action(i, src);
-        self.inputs.create(key, action, f.body.on_floor, real, &mut self.order, src);
-        self.inputs.show_item_for(key, action, i, src);
+        let input = self.pickup_input(w, f.id);
+        self.inputs.create(key, input, f.body.on_floor, real, &mut self.order, src);
+        self.inputs.show_item_for(key, input, src);
         self.inputs.set_car_visible(key, real);
         Some(key)
     }

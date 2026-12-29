@@ -42,6 +42,7 @@ fn releasing_one_special_binding_in_jab_hitpause_stops_the_buffered_charge() {
             btns: [Some(Btn::Special), None, None, None, None],
             len: 1,
             repressed: (!release_last).then_some(button),
+            ..Order::default()
         };
         let input = InputState {
             force_press: Some(button),
