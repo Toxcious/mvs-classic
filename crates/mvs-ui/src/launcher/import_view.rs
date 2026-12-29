@@ -461,6 +461,24 @@ impl ImportView {
         }
     }
 
+    /// A replacement worker starts with the same plan. A finished write is reusable only after
+    /// the switch completed, and a forced rebuild writes even those packs again.
+    pub fn resume(&mut self, now: f64, force: bool) {
+        for (frac, bytes) in self.frac.iter_mut().zip(&mut self.bytes) {
+            if force || *frac < 1.0 {
+                *frac = 0.0;
+                *bytes = 0;
+            }
+        }
+        self.check = 0.0;
+        self.read = 0.0;
+        self.now = if self.setup { GroupName::Check } else { GroupName::Read };
+        self.count = CountLine::None;
+        self.started = now;
+        self.log.clear();
+        self.ended = None;
+    }
+
     /// A kind's index; a kind the run did not name is added.
     fn kind_at(&mut self, kind: &str) -> usize {
         if let Some(i) = self.kinds.iter().position(|k| k == kind) {
@@ -613,6 +631,30 @@ mod tests {
         assert_eq!(v.minutes_spent(200.0), 3);
         v.event(&ImportEvent::Cancelled);
         assert_eq!(v.ended, Some(ImportEvent::Cancelled));
+    }
+
+    #[test]
+    fn retry_counts_only_finished_switches_unless_forced() {
+        let mut v = ImportView::new(true, true, false, None, Some("D:/Classic".into()), 0.0);
+        v.event(&progress(ImportPhase::Write, "texture", 1, 1, 900));
+        v.event(&progress(ImportPhase::Switch, "texture", 1, 1, 0));
+        v.event(&progress(ImportPhase::Write, "mesh", 1, 1, 100));
+        v.event(&progress(ImportPhase::Switch, "mesh", 0, 1, 0));
+        let say = Say::WorkerStopped { code: Some(1) };
+        v.event(&ImportEvent::Log { level: LogLevel::Error, say: say.clone() });
+        v.event(&ImportEvent::Failed { say });
+        v.resume(20.0, false);
+        assert!(v.setup && v.then_play && v.data_root.is_some());
+        assert!(v.log.is_empty() && v.ended.is_none());
+        assert_eq!((v.now, &v.count), (GroupName::Check, &CountLine::None));
+        assert_eq!(v.minutes_left(21.0), None);
+        assert_eq!(v.written(), 900);
+        let models = v.groups().into_iter().find(|g| g.name == GroupName::Models).unwrap();
+        assert_eq!((models.done, models.kinds), (1, 2));
+        assert!((models.frac - 8.0 / 12.0).abs() < 1e-12);
+        v.resume(30.0, true);
+        assert_eq!(v.written(), 0);
+        assert!(v.fraction() < 1e-12);
     }
 
     #[test]

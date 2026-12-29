@@ -14,6 +14,7 @@
 
 pub mod archive;
 mod content;
+mod diagnostics;
 pub(crate) mod folders;
 pub(crate) mod managed;
 pub use content::activate;
@@ -43,6 +44,7 @@ use mvs_ui::launcher::{
 
 use crate::Result;
 use crate::crash::{self, Ended, Kind, Program, Report, report};
+use crate::import::serve::root_inside_beta;
 use crate::import::{ImportRequest, Worker, WorkerOp};
 use crate::update::{self, UpdateEvent, Updater};
 use game::{End, Game};
@@ -115,6 +117,42 @@ impl FailedRun {
     }
 }
 
+/// Only a native build registers a retry. A stopped worker has already exited when polled.
+#[derive(Default)]
+struct Recovery {
+    retry: Option<ImportRequest>,
+    report: String,
+}
+
+impl Recovery {
+    fn next(&mut self, say: &Say) -> Option<ImportRequest> {
+        let mut req = self.retry.take()?;
+        if !matches!(say, Say::WorkerStopped { .. }) {
+            return None;
+        }
+        req.threads = 1;
+        Some(req)
+    }
+
+    fn record(&mut self, view: &ImportView, say: &Say, stats: crate::import::WorkerStats) -> String {
+        use diagnostics::Failure;
+        if !self.report.is_empty() {
+            self.report.push_str("\n\n");
+        }
+        self.report.push_str(&diagnostics::report(view, say, stats));
+        match diagnostics::run_failure(view, say, stats) {
+            Failure::Memory => w::BUILD_MEMORY,
+            Failure::Crash => w::BUILD_CRASH,
+            Failure::Access => w::BUILD_ACCESS,
+            Failure::Space => w::BUILD_SPACE,
+            Failure::Files => w::BUILD_FILES,
+            Failure::Overlap => w::OVERLAP,
+            Failure::Other => return w::stopped(&w::say(say)),
+        }
+        .to_owned()
+    }
+}
+
 /// Play and a cold invitation both check the store first, then the cosmetic layer built over that store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PlayStep {
@@ -171,6 +209,9 @@ pub struct Launcher {
     state: Option<ImportState>,
     asks: Vec<(Ask, Worker)>,
     run: Option<(Worker, ImportView)>,
+    recovery: Recovery,
+    #[cfg(not(windows))]
+    next_peak_sample: f64,
     /// The usable paks folder chosen at step 2.
     chosen: Option<PathBuf>,
     /// Step 2's folders, checked.
@@ -295,6 +336,9 @@ impl Launcher {
             state: None,
             asks: Vec::new(),
             run: None,
+            recovery: Recovery::default(),
+            #[cfg(not(windows))]
+            next_peak_sample: 0.,
             chosen: None,
             found: Vec::new(),
             boot: None,
@@ -455,8 +499,10 @@ impl Launcher {
                 self.found = found.iter().map(|c| c.source.clone()).collect();
                 self.m.beta.sources = Some(self.found.iter().map(source).collect());
                 // (the first usable folder found is chosen)
-                if let Some(first) = self.found.iter().find(|s| usable(s)).cloned() {
-                    self.choose(&first);
+                if let Some(first) = self.found.iter().find(|s| usable(s)).cloned()
+                    && let Some(h) = host
+                {
+                    self.choose(h, &first);
                 }
             }
             (Ask::Detect, ImportEvent::Failed { say }) => {
@@ -469,7 +515,9 @@ impl Launcher {
                 self.found.insert(0, s.clone());
                 self.m.beta.sources.get_or_insert_with(Vec::new).insert(0, source(s));
                 if usable(s) {
-                    self.choose(s);
+                    if let Some(h) = host {
+                        self.choose(h, s);
+                    }
                 } else {
                     let dir = s.dir.display().to_string();
                     self.log(&dir, Tone::Warn, &s.note.clone());
@@ -571,6 +619,7 @@ impl Launcher {
         self.m.beta.why = s.why.filter(|why| !s.setup && *why != Why::SetupNotDone).map(|why| w::why(&why));
         self.chosen = None;
         self.m.beta.chosen = None;
+        self.m.beta.overlap = false;
         self.m.beta.sources = None;
         self.m.beta.problem = None;
         self.found.clear();
@@ -587,13 +636,16 @@ impl Launcher {
         self.chosen = None;
         self.found.clear();
         self.m.beta.chosen = None;
+        self.m.beta.overlap = false;
         self.m.beta.sources = Some(Vec::new());
         self.m.beta.problem = None;
         self.m.beta.checking_folder = true;
     }
 
     /// A usable folder chosen (launcher.ts choose).
-    fn choose(&mut self, s: &SourceInfo) {
+    fn choose(&mut self, host: &Host, s: &SourceInfo) {
+        self.m.beta.overlap = root_inside_beta(&Self::root(host), &s.paks).is_some();
+        self.m.beta.default_inside_beta = self.m.beta.overlap && root_inside_beta(&host.data, &s.paks).is_some();
         let paks = s.paks.display().to_string();
         self.log(&paks, Tone::Ok, w::EM_FOUND);
         self.m.beta.problem = None;
@@ -616,6 +668,15 @@ impl Launcher {
             return;
         }
         let root = Self::root(host);
+        if setup
+            && let Some(paks) = &self.chosen
+            && root_inside_beta(&root, paks).is_some()
+        {
+            self.m.beta.overlap = true;
+            self.m.beta.default_inside_beta = root_inside_beta(&host.data, paks).is_some();
+            self.m.screen = Screen::Beta;
+            return;
+        }
         // a rebuild writes each new pack before the old one goes: the drive must hold the stale kinds' packs too
         if !setup && let Some(s) = &self.state {
             let all = force || s.new_build;
@@ -633,6 +694,7 @@ impl Launcher {
             }
         }
         self.m.home.play_problem = None;
+        self.m.build.diagnostics = false;
         self.ui.set_picture(None);
         self.picture = Picture::None;
         self.picture_load = None;
@@ -669,8 +731,10 @@ impl Launcher {
             store: None,
         };
         self.m.build = Build::default();
+        self.recovery = Recovery::default();
         match Worker::start(WorkerOp::Run, &req) {
             Ok(wk) => {
+                self.recovery.retry = Some(req);
                 self.run = Some((wk, view));
                 self.draw_run();
                 if setup {
@@ -734,6 +798,15 @@ impl Launcher {
     /// The run's events taken in (launcher.ts onImportEvent).
     fn run_events(&mut self, host: &mut Host) {
         let Some((wk, _)) = &mut self.run else { return };
+        // Linux can only read the high-water mark while the process is alive.
+        #[cfg(not(windows))]
+        {
+            let now = self.clock.elapsed().as_secs_f64();
+            if now >= self.next_peak_sample {
+                wk.peak_memory();
+                self.next_peak_sample = now + 1.;
+            }
+        }
         let events = wk.poll();
         for e in events {
             let Some((_, view)) = &mut self.run else { return };
@@ -767,6 +840,8 @@ impl Launcher {
                     let failed: u64 = kinds.iter().map(|k| k.failed).sum();
                     let built = kinds.iter().filter(|k| k.status == "built").count();
                     let min = view.minutes_spent(self.now());
+                    self.m.build.recovering = false;
+                    self.recovery = Recovery::default();
                     self.log(&w::built(built, u64::from(min), failed), Tone::Ok, w::EM_BUILD_DONE);
                     self.picture = Picture::None;
                     if self.showcase && view.setup {
@@ -778,7 +853,43 @@ impl Launcher {
                 }
                 ImportEvent::Failed { say } => {
                     let run = FailedRun::Build { setup: view.setup, then_play: view.then_play };
-                    self.stopped(host, run, &w::stopped(&w::say(say)));
+                    self.draw_run();
+                    let Some((worker, view)) = self.run.take() else { return };
+                    let stats = worker.stats();
+                    drop(worker);
+                    let message = self.recovery.record(&view, say, stats);
+                    if let Some(req) = self.recovery.next(say)
+                        && !self.game_running(host)
+                        && req.data_root == Self::root(host)
+                    {
+                        match Worker::start(WorkerOp::Run, &req) {
+                            Ok(wk) => {
+                                self.log(w::RECOVERING, Tone::Warn, "");
+                                self.m.build = Build { recovering: true, ..Build::default() };
+                                // Keep completed packs visible. The next worker skips them on normal installs.
+                                let mut resumed = view;
+                                resumed.resume(self.now(), req.force);
+                                self.run = Some((wk, resumed));
+                                self.draw_run();
+                                return;
+                            }
+                            Err(e) => {
+                                self.log(&w::not_started(&e.to_string()), Tone::Bad, "");
+                            }
+                        }
+                    }
+                    let b = &mut self.m.build;
+                    b.diagnostics = true;
+                    if matches!(say, Say::WorkerStopped { .. }) {
+                        b.count.clear();
+                        b.now.clear();
+                        for phase in &mut b.phases {
+                            if phase.state == PhaseState::Now {
+                                phase.state = PhaseState::Wait;
+                            }
+                        }
+                    }
+                    self.stopped(host, run, &message);
                     return;
                 }
                 ImportEvent::Cancelled => {
@@ -799,6 +910,7 @@ impl Launcher {
         if self.picture == Picture::Failed {
             self.picture = Picture::None;
         }
+        self.m.build.recovering = false;
         run.show(&mut self.m, message);
         if !matches!(run, FailedRun::Build { setup: true, .. }) {
             self.ask_state(host, Then::Home);
@@ -811,6 +923,7 @@ impl Launcher {
     /// Play can fail before Home has appeared, for instance on a shortcut's `--play`.
     fn play_failed(&mut self, host: &mut Host, problem: PlayProblem) {
         self.log(problem.message(), Tone::Bad, "");
+        self.m.build.diagnostics = false;
         self.m.home.play_problem = Some(problem);
         self.home(host);
     }
@@ -1080,6 +1193,7 @@ impl Launcher {
             return false;
         }
         self.m.home.play_problem = None;
+        self.m.build.diagnostics = false;
         self.mods.rescan();
         match play_step(self.state.as_ref(), self.mods_pending(host)) {
             PlayStep::Setup => {
@@ -1343,6 +1457,7 @@ impl Launcher {
             return;
         }
         self.m.home.play_problem = None;
+        self.m.build.diagnostics = false;
         if !update::INSTALLS {
             let opened = self.update.page().ok_or_else(|| w::NO_PAGE.to_owned()).and_then(|p| setup_os::web_page(&p));
             if let Err(e) = opened {
@@ -1410,6 +1525,28 @@ impl Launcher {
                     self.new_root(host);
                 }
             }
+            Action::UseRecommended => {
+                if self.m.beta.overlap
+                    && let Some(paks) = &self.chosen
+                {
+                    if root_inside_beta(&host.data, paks).is_some() {
+                        // Even the launcher was extracted into the beta.
+                        return self.act(host, Action::PickRoot);
+                    } else {
+                        host.settings.launcher.data_root = None;
+                        self.save(host);
+                        self.step_install(host);
+                        if self.m.install.can_continue && self.m.install.problem.is_none() {
+                            self.m.beta.overlap = false;
+                            self.m.beta.why = None;
+                            self.m.screen = Screen::Beta;
+                            self.ask_state(host, Then::Nothing);
+                        } else {
+                            self.ask_state(host, Then::Install);
+                        }
+                    }
+                }
+            }
             Action::DefaultRoot => {
                 host.settings.launcher.data_root = None;
                 self.save(host);
@@ -1429,7 +1566,7 @@ impl Launcher {
             // again through setup.check); the run checks it once more at its start.
             Action::Choose(paks) => {
                 if let Some(s) = self.found.iter().find(|s| s.paks == paks && usable(s)).cloned() {
-                    self.choose(&s);
+                    self.choose(host, &s);
                 }
             }
             Action::SteamConsole => {
@@ -1468,6 +1605,7 @@ impl Launcher {
             }
             Action::DismissPlayProblem => {
                 self.m.home.play_problem = None;
+                self.m.build.diagnostics = false;
                 self.home(host);
             }
             Action::DismissUpdateProblem => self.m.home.update_problem = None,
@@ -1538,6 +1676,11 @@ impl Launcher {
             Action::TestConnection => {
                 self.online.start_test(&host.game);
                 *self.m.settings.online = self.online.view(&host.settings.online);
+            }
+            Action::CopyDiagnostics => {
+                if self.m.build.diagnostics {
+                    self.m.build.copied = Some(setup_os::copy_text(hwnd, &self.recovery.report).is_ok());
+                }
             }
             Action::CopyTest => {
                 if let Some(text) = self.online.copy_test() {
@@ -1910,6 +2053,34 @@ mod tests {
         s.current = true;
         assert_eq!(play_step(Some(&s), true), PlayStep::ApplyMods);
         assert_eq!(play_step(Some(&s), false), PlayStep::Start);
+    }
+
+    #[test]
+    fn only_a_crash_retries_once_on_one_thread() {
+        let req = ImportRequest {
+            data_root: "Classic".into(),
+            paks: "Beta".into(),
+            setup: true,
+            then_play: true,
+            ..Default::default()
+        };
+        let attempt = || Recovery { retry: Some(req.clone()), ..Default::default() };
+        let crash = Say::WorkerStopped { code: Some(-1073740791) };
+        let mut r = attempt();
+        assert_eq!(r.next(&crash), Some(ImportRequest { threads: 1, ..req.clone() }));
+        assert_eq!(r.next(&crash), None);
+        let view = ImportView::new(true, true, false, None, None, 0.);
+        let stats = crate::import::WorkerStats { threads: 16, allocation_failed: true, ..Default::default() };
+        assert_eq!(r.record(&view, &crash, stats), w::BUILD_MEMORY);
+        assert_eq!(
+            r.record(&view, &crash, crate::import::WorkerStats { threads: 1, ..Default::default() }),
+            w::BUILD_CRASH
+        );
+        assert_eq!(r.report.matches("0xC0000409").count(), 2);
+        for cause in [Say::Cancelled, Say::NoBetaChosen, Say::Error { detail: "disk".into() }] {
+            assert_eq!(attempt().next(&cause), None);
+        }
+        assert_eq!(Recovery::default().next(&crash), None);
     }
 
     #[test]

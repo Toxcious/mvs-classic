@@ -112,7 +112,13 @@ pub(super) fn source(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4],
     let [x, top, width, height] = r;
     let ready = b.chosen.is_some();
     let busy = b.sources.is_none() || b.checking_folder;
-    let (title, lead) = if ready { (w::FOUND_FILES, w::FOUND_LEAD) } else { (w::BETA_TITLE, w::FIND_LEAD) };
+    let (title, lead) = if b.overlap {
+        (w::OVERLAP_TITLE, w::OVERLAP)
+    } else if ready {
+        (w::FOUND_FILES, w::FOUND_LEAD)
+    } else {
+        (w::BETA_TITLE, w::FIND_LEAD)
+    };
     let y = head(c, r, &w::step_of(2), None, title, Some(lead)) + 18.;
     let bottom = top + height - 38.;
     let dirty = !st.beta_box.is_empty();
@@ -192,7 +198,8 @@ pub(super) fn source(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4],
             let h = if c.width(Face::Body, 14., 0., &m.install.root) > width - 76. { 92. } else { 72. };
             c.solid([x, y, width, h], hex(0x213766, 1.), 8.);
             folder(c, x + 16., y + 24., hex(0xffcf33, 1.));
-            c.text(Face::Semi, 15., x + 60., y + 12., 22., w::TARGET, WHITE);
+            let col = if b.overlap { ORANGE } else { WHITE };
+            c.text(Face::Semi, 15., x + 60., y + 12., 22., w::TARGET, col);
             folder_path(c, x + 60., y + 36., width - 76., &m.install.root);
             y += h + 12.;
         }
@@ -219,8 +226,13 @@ pub(super) fn source(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4],
         if primary(c, r, w::VERIFY_FOLDER, false) {
             out.push(Action::BetaTyped(std::mem::take(&mut st.beta_box)));
         }
+    } else if b.overlap {
+        let label = if b.default_inside_beta { w::CHANGE_LOCATION } else { w::USE_RECOMMENDED };
+        if primary(c, r, label, busy) {
+            out.push(Action::UseRecommended);
+        }
     } else if ready {
-        if primary(c, r, w::BUILD_NOW, false) {
+        if primary(c, r, w::BUILD_NOW, busy) {
             out.push(Action::StartBuild);
         }
     } else if primary(c, r, w::BROWSE_BETA, false) {

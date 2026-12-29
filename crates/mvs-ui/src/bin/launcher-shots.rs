@@ -212,8 +212,6 @@ fn model(notes: Vec<PatchNote>) -> Model {
     m.beta.chosen = Some(PathBuf::from("C:/beta/Paks"));
     let phase = |name: &str, state, n: &str| Phase { name: name.into(), state, n: n.into() };
     m.build = Build {
-        verifying: false,
-        stopped: None,
         frac: 0.43,
         now: "Models and textures".into(),
         count: "texture 3,214 / 7,980".into(),
@@ -236,6 +234,7 @@ fn model(notes: Vec<PatchNote>) -> Model {
             ("21:06:02".into(), Tone::Warn, "texture T_Unused_01: no mips, skipped".into()),
             ("21:07:15".into(), Tone::Plain, "fighter: 26 built".into()),
         ],
+        ..Build::default()
     };
     m.home.state = HomeState::Ready;
     m.home.status = (Tone::Plain, w::READY_TO_PLAY.into(), String::new());
@@ -386,15 +385,60 @@ fn main() -> Result<(), String> {
             },
             none,
         ),
+        (
+            "setup-2-overlap",
+            |m| {
+                m.screen = Screen::Beta;
+                m.beta.overlap = true;
+                m.install.root =
+                    r"C:\Program Files (x86)\Steam\steamapps\content\app_1818750\depot_1818751\data".into();
+            },
+            none,
+        ),
         ("setup-3-build", |m| m.screen = Screen::Build, none),
+        (
+            "setup-3-recovering",
+            |m| {
+                m.screen = Screen::Build;
+                m.build.recovering = true;
+            },
+            none,
+        ),
         ("home", |m| m.screen = Screen::Home, none),
         ("setup-3-details", |m| m.screen = Screen::Build, (false, None, false, true)),
+        (
+            "setup-3-crash",
+            |m| {
+                m.screen = Screen::Build;
+                m.build.stopped = Some(w::BUILD_CRASH.into());
+                m.build.diagnostics = true;
+                m.build.frac = 0.1;
+                m.build.now.clear();
+                m.build.count.clear();
+                m.build.written.clear();
+                for phase in &mut m.build.phases[2..] {
+                    phase.state = PhaseState::Wait;
+                    phase.n.clear();
+                }
+            },
+            none,
+        ),
         (
             "setup-3-stopped",
             |m| {
                 m.screen = Screen::Build;
-                m.build.stopped = Some(w::stopped("the beta's file pakchunk3-WindowsNoEditor.pak could not be read"));
+                m.build.stopped = Some(w::BUILD_FILES.into());
+                m.build.diagnostics = true;
                 m.build.left.clear();
+            },
+            none,
+        ),
+        (
+            "home-build-error",
+            |m| {
+                m.screen = Screen::Home;
+                m.home.play_problem = Some(mvs_ui::launcher::PlayProblem::Rebuild(w::BUILD_MEMORY.into()));
+                m.build.diagnostics = true;
             },
             none,
         ),

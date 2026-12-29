@@ -5,7 +5,13 @@ use super::*;
 pub(super) fn progress_header(c: &mut Canvas, b: &Build, r: [f32; 4]) -> f32 {
     let [x, _, width, _] = r;
     let stopped = b.stopped.is_some();
-    let title = if stopped { w::BUILD_STOPPED } else { w::IMPORT_TITLE };
+    let title = if stopped {
+        w::BUILD_STOPPED
+    } else if b.recovering && !b.verifying {
+        w::RECOVERING
+    } else {
+        w::IMPORT_TITLE
+    };
     let y = head(c, r, &w::step_of(3), None, title, None) + 17.;
     let frac = b.frac.clamp(0., 1.) as f32;
     let area = [x, y, width, 143.];
@@ -17,10 +23,23 @@ pub(super) fn progress_header(c: &mut Canvas, b: &Build, r: [f32; 4]) -> f32 {
     c.text(Face::Display, size, x + 74. - tw * 0.5, y + 16., 65., &pct, WHITE);
     let tx = x + 150.;
     let span = width - 168.;
-    let label = if b.verifying { w::IMPORT_LAST_CHECK } else { &b.now };
+    let interrupted = stopped && b.now.is_empty();
+    let label = if interrupted {
+        w::INTERRUPTED
+    } else if b.verifying {
+        w::IMPORT_LAST_CHECK
+    } else {
+        &b.now
+    };
     c.text_cut(Face::Semi, 19., tx, y + 21., 26., label, WHITE, span);
-    let detail = if b.verifying || b.count.is_empty() { w::IMPORT_WAIT } else { &b.count };
-    if !stopped || (!b.verifying && !b.count.is_empty()) {
+    let detail = if interrupted {
+        w::SAVED_PARTS
+    } else if b.verifying || b.count.is_empty() {
+        w::IMPORT_WAIT
+    } else {
+        &b.count
+    };
+    if interrupted || !stopped || (!b.verifying && !b.count.is_empty()) {
         c.text_cut(Face::Body, 14., tx, y + 49., 22., detail, DIM, span);
     }
     if !stopped && !b.verifying {

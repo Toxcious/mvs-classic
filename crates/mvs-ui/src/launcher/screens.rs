@@ -849,7 +849,8 @@ const ICON_CHECK: Icon = &[
 
 fn beta(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut Vec<Action>) {
     let b = &m.beta;
-    let y = head(c, r, &w::step_of(2), None, w::BETA_TITLE, Some(w::BETA_LEAD));
+    let (title, lead) = if b.overlap { (w::OVERLAP_TITLE, w::OVERLAP) } else { (w::BETA_TITLE, w::BETA_LEAD) };
+    let y = head(c, r, &w::step_of(2), None, title, Some(lead));
     let actions = r[1] + r[3] - 38.0;
     let br = [r[0], y + 18.0, r[2], actions - 16.0 - (y + 18.0)];
     let mut guide = false;
@@ -968,15 +969,28 @@ fn beta(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut Ve
     if c.button(r[0], actions, w::BACK, false, Btn::Ghost, false).0 {
         out.push(Action::BackToInstall);
     }
-    let cw = c.btn_width(w::CONTINUE, false, Btn::Primary);
-    if c.button(r[0] + r[2] - cw, actions, w::CONTINUE, false, Btn::Primary, b.chosen.is_none()).0 {
-        out.push(Action::StartBuild);
+    let (label, action) = if b.overlap {
+        let label = if b.default_inside_beta { w::CHANGE_LOCATION } else { w::USE_RECOMMENDED };
+        (label, Action::UseRecommended)
+    } else {
+        (w::CONTINUE, Action::StartBuild)
+    };
+    let cw = c.btn_width(label, false, Btn::Primary);
+    let busy = b.chosen.is_none() || b.checking_folder || b.sources.is_none();
+    if c.button(r[0] + r[2] - cw, actions, label, false, Btn::Primary, busy).0 {
+        out.push(action);
     }
 }
 
 fn legacy_header(c: &mut Canvas, b: &super::Build, r: [f32; 4]) -> f32 {
     let stopped = b.stopped.is_some();
-    let title = if stopped { w::BUILD_STOPPED } else { w::BUILDING };
+    let title = if stopped {
+        w::BUILD_STOPPED
+    } else if b.recovering {
+        w::RECOVERING
+    } else {
+        w::BUILDING
+    };
     let mut y = head(c, r, &w::step_of(3), (!stopped).then_some(w::ONLY_ONCE), title, None);
     // The hero: the percent, the facts beside it, the bar, the place.
     y += 26.0;
@@ -1009,9 +1023,12 @@ fn legacy_header(c: &mut Canvas, b: &super::Build, r: [f32; 4]) -> f32 {
     let tw = r[0] + r[2] - tx;
     let facts_h = 17.0 * 1.45 + 19.0 + 8.0 + 19.0;
     let mut fy = y + (hero_h - facts_h) * 0.5;
-    c.text_cut(Face::Semi, 17.0, tx, fy, 17.0 * 1.45, &b.now, WHITE, tw);
+    let interrupted = stopped && b.now.is_empty();
+    let (label, detail) =
+        if interrupted { (w::INTERRUPTED, w::SAVED_PARTS) } else { (b.now.as_str(), b.count.as_str()) };
+    c.text_cut(Face::Semi, 17.0, tx, fy, 17.0 * 1.45, label, WHITE, tw);
     fy += 17.0 * 1.45;
-    c.text_cut(Face::Body, 14.5, tx, fy, 19.0, &b.count, DIM, tw);
+    c.text_cut(Face::Body, 14.5, tx, fy, 19.0, detail, DIM, tw);
     fy += 19.0 + 8.0;
     let mut mx = tx;
     if !b.left.is_empty() {
@@ -1040,6 +1057,17 @@ fn legacy_header(c: &mut Canvas, b: &super::Build, r: [f32; 4]) -> f32 {
     c.hline(r[0], y, r[2], LINE);
     y += 1.0;
     y
+}
+
+fn import_diagnostics(c: &mut Canvas, b: &super::Build, x: f32, y: f32, out: &mut Vec<Action>) {
+    let label = match b.copied {
+        Some(true) => w::COPIED,
+        Some(false) => w::COPY_FAILED,
+        None => w::COPY_DIAGNOSTICS,
+    };
+    if c.button(x, y, label, true, Btn::Plain, false).0 {
+        out.push(Action::CopyDiagnostics);
+    }
 }
 
 fn build(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut Vec<Action>) {
@@ -1115,12 +1143,16 @@ fn build(c: &mut Canvas, m: &Model, st: &mut PageState, r: [f32; 4], out: &mut V
         }
     });
     let label = if st.details { w::HIDE_DETAILS } else { w::SHOW_DETAILS };
-    if c.button(r[0], actions, label, false, Btn::Ghost, false).0 {
+    let (toggle, width) = c.button(r[0], actions, label, false, Btn::Ghost, false);
+    if toggle {
         st.details = !st.details;
         st.scroll[2] = if st.details { 1e9 } else { 0.0 };
     }
     let mut x = r[0] + r[2];
     if stopped {
+        if b.diagnostics {
+            import_diagnostics(c, b, r[0] + width + 4., actions + 4., out);
+        }
         x -= c.btn_width(w::TRY_AGAIN, false, Btn::Primary);
         if c.button(x, actions, w::TRY_AGAIN, false, Btn::Primary, false).0 {
             out.push(Action::Retry);
@@ -1313,9 +1345,14 @@ fn home(c: &mut Canvas, m: &Model, st: &mut PageState, stars: &[Star], out: &mut
     if let Some(msg) = &h.play_problem
         && h.state != HomeState::Problem
         && !matches!(m.mods.applied, super::mods::Applied::Failed(_))
-        && banner(c, 52.0, 640.0, msg.message(), Some(w::CLOSE), rgba(60, 8, 24, 0.9))
     {
-        out.push(Action::DismissPlayProblem);
+        if banner(c, 52.0, 640.0, msg.message(), Some(w::CLOSE), rgba(60, 8, 24, 0.9)) {
+            out.push(Action::DismissPlayProblem);
+        }
+        if m.build.diagnostics {
+            let x = c.size[0] * 0.5 + 332.;
+            import_diagnostics(c, &m.build, x, 62., out);
+        }
     }
     if let super::mods::Applied::Failed(why) = &m.mods.applied
         && !st.mods

@@ -16,7 +16,7 @@ pub mod job;
 pub mod serve;
 pub mod steam;
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -48,7 +48,7 @@ pub struct ImportRequest {
     pub then_play: bool,
     /// Every kind rebuilt.
     pub force: bool,
-    /// The worker threads (0: the import's own choice, the machine's logical cores).
+    /// The build threads (0: choose automatically within the job's budget for a run).
     pub threads: usize,
     /// (the port's own) The mod paks on, lowest priority first (`mvs_pak::mods::mod_paks`): the mods op's layer, the
     /// state op's `mods_stale` against them.
@@ -98,8 +98,7 @@ impl WorkerOp {
 }
 
 const GB: u64 = 1 << 30;
-/// The least and most memory a worker may commit: the import's peak at 16 threads measured 1.7 to 2.3 GB of
-/// working set (mvs-import run/memory.rs); the min-spec run takes 2.5 GB.
+/// The least and most memory a worker may commit. The minimum-spec test uses one thread at 2.5 GiB.
 const MIN_CAP: u64 = 5 * GB / 2;
 const MAX_CAP: u64 = 8 * GB;
 /// The time a cancelled worker has to end before it is killed.
@@ -111,7 +110,79 @@ const CANCEL_GRACE: Duration = Duration::from_secs(5);
 /// The worker's memory cap on this machine: three quarters of the memory free now, within 2.5 to 8 GB.
 // Unverified: the share and the bounds are this port's choice (an import in one process is uncapped).
 pub fn default_memory_cap() -> u64 {
-    (mvs_import::run::memory::free_memory() / 4 * 3).clamp(MIN_CAP, MAX_CAP)
+    memory_cap(mvs_import::run::memory::free_memory())
+}
+
+fn memory_cap(free: u64) -> u64 {
+    (free / 4 * 3).clamp(MIN_CAP, MAX_CAP)
+}
+
+/// Measurements for the launcher's local failure report. Bytes committed on Windows, peak resident bytes on Linux.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WorkerStats {
+    pub free: u64,
+    pub cap: u64,
+    /// Planned build threads. The pack writers run separately.
+    pub threads: usize,
+    /// Zero if the platform could not measure a peak.
+    pub peak: u64,
+    pub allocation_failed: bool,
+}
+
+/// The first builds can overlap enough to exceed a small job's cap even with a small cache
+/// (`mvs_import::run::memory::Budget`). Keep Rayon's normal choice on machines with room.
+fn run_threads(requested: usize, rayon: Option<usize>, cores: usize, budget: u64) -> usize {
+    if requested > 0 {
+        return requested;
+    }
+    if let Some(n) = rayon.filter(|&n| n > 0) {
+        return n;
+    }
+    let limit = if budget <= MIN_CAP {
+        1
+    } else if budget < 3 * GB {
+        2
+    } else if budget < 9 * GB / 2 {
+        4
+    } else if budget < 6 * GB {
+        8
+    } else {
+        cores
+    };
+    cores.min(limit)
+}
+
+fn rayon_threads() -> Option<usize> {
+    let count = |key| std::env::var(key).ok()?.parse::<usize>().ok();
+    // Rayon's explicit zero selects the machine default even when the older variable is present.
+    count("RAYON_NUM_THREADS").or_else(|| count("RAYON_RS_NUM_CPUS"))
+}
+
+/// Rust's allocator aborts before the worker can send an event. Drain even long or non-UTF8 lines,
+/// keeping only the fact that an allocation failed, never a path or any other text.
+fn read_allocation_failure(stderr: impl Read, mut forward: impl Write) -> bool {
+    let mut input = BufReader::new(stderr);
+    let mut line = Vec::with_capacity(96);
+    let mut failed = false;
+    let mut continuation = false;
+    loop {
+        line.clear();
+        match input.by_ref().take(96).read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => return failed,
+            _ => {}
+        }
+        // A terminal or redirected log still receives every byte. Explorer has no stderr.
+        let _ = forward.write_all(&line);
+        let first = !continuation;
+        continuation = line.len() == 96 && !line.ends_with(b"\n");
+        if !first || continuation {
+            continue;
+        }
+        failed |= std::str::from_utf8(&line)
+            .ok()
+            .and_then(|s| s.trim_end().strip_prefix("memory allocation of ")?.strip_suffix(" bytes failed"))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    }
 }
 
 /// Windows' process creation flags: no console window, below normal priority.
@@ -153,30 +224,53 @@ pub struct Worker {
     cancelled: Option<Instant>,
     /// The job was told to end the worker.
     killed: bool,
+    stats: WorkerStats,
+    allocation_failed: Arc<AtomicBool>,
 }
 
 impl Worker {
     /// The worker started on `op` with `req` (below normal priority, in a job object with the memory cap).
     pub fn start(op: WorkerOp, req: &ImportRequest) -> Result<Worker> {
-        Worker::start_capped(op, req, default_memory_cap())
+        Self::launch_here(op, req, None)
     }
 
     /// [`Worker::start`] with the memory cap given (bytes).
     pub fn start_capped(op: WorkerOp, req: &ImportRequest, memory: u64) -> Result<Worker> {
+        Self::launch_here(op, req, Some(memory))
+    }
+
+    fn launch_here(op: WorkerOp, req: &ImportRequest, cap: Option<u64>) -> Result<Worker> {
         let exe =
             std::env::current_exe().map_err(|e| Error::Match(format!("the import worker: the exe's path: {e}")))?;
-        Worker::start_exe(&exe, op, req, memory)
+        Self::launch(&exe, op, req, cap)
     }
 
     /// [`Worker::start_capped`] of the game's exe at `exe` (the tests': Cargo's `mvs`).
     pub fn start_exe(exe: &Path, op: WorkerOp, req: &ImportRequest, memory: u64) -> Result<Worker> {
+        Self::launch(exe, op, req, Some(memory))
+    }
+
+    fn launch(exe: &Path, op: WorkerOp, req: &ImportRequest, cap: Option<u64>) -> Result<Worker> {
+        let free = mvs_import::run::memory::free_memory();
+        let memory = cap.unwrap_or_else(|| memory_cap(free));
+        let mut stats = WorkerStats { free, cap: memory, threads: req.threads, ..Default::default() };
+        let mut req = std::borrow::Cow::Borrowed(req);
+        if op == WorkerOp::Run {
+            let cores = std::thread::available_parallelism().map_or(1, usize::from);
+            let rayon = rayon_threads();
+            stats.threads = run_threads(req.threads, rayon, cores, memory.min(memory_cap(free)));
+            if req.threads == 0 && rayon.unwrap_or(0) == 0 && stats.threads < cores {
+                req.to_mut().threads = stats.threads;
+            }
+        }
         let os = |what: &str, e: std::io::Error| Error::Match(format!("the import worker: {what}: {e}"));
         let job = job::Job::new(memory)?;
+        let capture = op == WorkerOp::Run;
         let mut child = child_command(&job, exe)
             .args(["--import-worker", op.name()])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
+            .stderr(if capture { Stdio::piped() } else { Stdio::inherit() })
             .spawn()
             .map_err(|e| os("its start", e))?;
         // Unverified: the child runs a moment before it is in the job (std starts no process suspended); it reads
@@ -186,12 +280,25 @@ impl Worker {
             return Err(e);
         }
         let mut stdin = child.stdin.take();
-        let line = serde_json::to_string(req).map_err(|e| Error::Match(format!("the import request: {e}")))?;
+        let line = serde_json::to_string(req.as_ref()).map_err(|e| Error::Match(format!("the import request: {e}")))?;
         if let Some(s) = stdin.as_mut() {
             writeln!(s, "{line}").and_then(|()| s.flush()).map_err(|e| os("its request", e))?;
         }
         let stdout = child.stdout.take().ok_or_else(|| Error::Match("the import worker: no stdout".into()))?;
         let (tx, events) = mpsc::channel();
+        let allocation_failed = Arc::new(AtomicBool::new(false));
+        if let Some(stderr) = child.stderr.take() {
+            // Keep the channel open until both streams drained, so the final poll sees the allocator's verdict.
+            let keep = tx.clone();
+            let failed = allocation_failed.clone();
+            std::thread::Builder::new()
+                .name("import stderr".into())
+                .spawn(move || {
+                    failed.store(read_allocation_failure(stderr, std::io::stderr()), Ordering::Release);
+                    drop(keep);
+                })
+                .map_err(|e| os("its stderr reader", e))?;
+        }
         std::thread::Builder::new()
             .name("import events".into())
             .spawn(move || {
@@ -211,7 +318,7 @@ impl Worker {
                 }
             })
             .map_err(|e| os("its reader thread", e))?;
-        Ok(Worker { child, stdin, events, job, ended: false, cancelled: None, killed: false })
+        Ok(Worker { child, stdin, events, job, ended: false, cancelled: None, killed: false, stats, allocation_failed })
     }
 
     /// The events come since the last poll; never blocks. A worker that ended without its answer (a crash, a kill,
@@ -271,6 +378,11 @@ impl Worker {
             out.push(ImportEvent::Cancelled);
             return;
         }
+        // STATUS_NO_MEMORY and STATUS_COMMITMENT_LIMIT. A generic fast fail alone cannot identify the cause.
+        #[cfg(windows)]
+        {
+            self.stats.allocation_failed = matches!(code.map(i32::cast_unsigned), Some(0xC000_0017 | 0xC000_012D));
+        }
         let say = Say::WorkerStopped { code };
         out.push(ImportEvent::Log { level: LogLevel::Error, say: say.clone() });
         out.push(ImportEvent::Failed { say });
@@ -284,6 +396,14 @@ impl Worker {
     /// The most memory the worker has committed so far (bytes).
     pub fn peak_memory(&self) -> u64 {
         self.job.peak_memory()
+    }
+
+    pub fn stats(&self) -> WorkerStats {
+        WorkerStats {
+            allocation_failed: self.stats.allocation_failed || self.allocation_failed.load(Ordering::Acquire),
+            peak: self.peak_memory(),
+            ..self.stats
+        }
     }
 
     /// Whether the op has ended (its answer or its end polled).
@@ -359,4 +479,36 @@ pub fn worker_main(op: &str) -> i32 {
         }
     };
     serve::serve(op, &req, &out, &cancel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_limits_follow_the_job_and_preserve_explicit_threads() {
+        let n = |free: u64, cap: u64| run_threads(0, None, 16, cap.min(memory_cap(free)));
+        assert_eq!(n(2 * GB, MAX_CAP), 1);
+        assert_eq!(n(3 * GB, MAX_CAP), 1);
+        assert_eq!(n(4 * GB - 1, MAX_CAP), 2);
+        assert_eq!(n(4 * GB, MAX_CAP), 4);
+        assert_eq!(n(6 * GB, MAX_CAP), 8);
+        assert_eq!(n(8 * GB, MAX_CAP), 16);
+        assert_eq!(n(32 * GB, MIN_CAP), 1);
+        assert_eq!(run_threads(0, None, 2, 4 * GB), 2);
+        assert_eq!(run_threads(0, Some(0), 16, MIN_CAP), 1);
+        assert_eq!(run_threads(0, Some(3), 16, MIN_CAP), 3);
+        assert_eq!(run_threads(1, Some(16), 16, MAX_CAP), 1);
+    }
+
+    #[test]
+    fn only_a_rust_allocation_failure_is_recognized_in_stderr() {
+        let mut log = vec![0xff; 4096];
+        log.extend_from_slice(b"\nmemory allocation of unknown bytes failed\nexit code -1073740791\n");
+        let mut copy = Vec::new();
+        assert!(!read_allocation_failure(log.as_slice(), &mut copy));
+        assert_eq!(copy, log);
+        log.extend_from_slice(b"memory allocation of 1048576 bytes failed\r\n");
+        assert!(read_allocation_failure(log.as_slice(), std::io::sink()));
+    }
 }

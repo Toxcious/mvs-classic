@@ -112,6 +112,9 @@ pub struct BetaStep {
     /// The folders found (None while they are looked for).
     pub sources: Option<Vec<Source>>,
     pub checking_folder: bool,
+    /// The install location is inside the chosen Open Beta folder.
+    pub overlap: bool,
+    pub default_inside_beta: bool,
     pub depot_copied: Option<bool>,
     pub steam_open_failed: bool,
     pub chosen: Option<PathBuf>,
@@ -140,6 +143,10 @@ pub struct Phase {
 pub struct Build {
     /// Import is done, waiting for the store check before returning to Home.
     pub verifying: bool,
+    pub recovering: bool,
+    /// A report can be copied after setup or a rebuild fails.
+    pub diagnostics: bool,
+    pub copied: Option<bool>,
     /// Setup's build stopped with this message. Rebuilds report failures on Home.
     pub stopped: Option<String>,
     /// 0..1.
@@ -488,6 +495,10 @@ pub enum Action {
     CopyDepot,
     /// Step 2's Continue: the build.
     StartBuild,
+    /// Step 2: restore the default install location or pick another if the default also overlaps.
+    UseRecommended,
+    /// Copy the last failed build's diagnostics.
+    CopyDiagnostics,
     /// Step 3's Cancel.
     CancelBuild,
     /// Step 3's Try again.
@@ -1123,6 +1134,38 @@ mod navigation_tests {
             .unwrap();
         let ui = LauncherUi::new(&gpu).unwrap();
         Some((gpu, target, ui))
+    }
+
+    #[test]
+    fn setup_offers_a_separate_destination_and_a_report_on_failure() {
+        use super::{Action, words as w};
+        let Some((gpu, target, mut ui)) = launcher() else { return };
+        let mut m = Model { screen: Screen::Beta, ..Model::default() };
+        m.beta.chosen = Some("D:/Beta".into());
+        m.beta.sources = Some(Vec::new());
+        m.beta.overlap = true;
+        let mut click = |m: &Model, x, y| {
+            let at = Pointer { at: Some([x, y]), click: true, ..Pointer::default() };
+            ui.frame(&gpu, &target, m, at, &[], &[], 1.).unwrap()
+        };
+        assert_eq!(click(&m, 960., 570.), [Action::UseRecommended]);
+        m.beta.default_inside_beta = true;
+        assert_eq!(click(&m, 960., 570.), [Action::UseRecommended]);
+        m.beta.overlap = false;
+        assert_eq!(click(&m, 960., 570.), [Action::StartBuild]);
+        m.screen = Screen::Build;
+        m.build.recovering = true;
+        assert_eq!(click(&m, 980., 570.), [Action::CancelBuild]);
+        m.build.recovering = false;
+        m.build.stopped = Some(w::BUILD_CRASH.into());
+        assert!(click(&m, 650., 570.).is_empty());
+        m.build.diagnostics = true;
+        assert_eq!(click(&m, 650., 570.), [Action::CopyDiagnostics]);
+        assert_eq!(click(&m, 850., 570.), [Action::BackToSetup]);
+        assert_eq!(click(&m, 980., 570.), [Action::Retry]);
+        m.screen = Screen::Home;
+        m.home.play_problem = Some(super::PlayProblem::Rebuild("Test".into()));
+        assert_eq!(click(&m, 100., 325.), [Action::CopyDiagnostics]);
     }
 
     #[test]

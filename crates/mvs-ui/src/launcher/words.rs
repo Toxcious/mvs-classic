@@ -32,12 +32,10 @@ pub fn space_ok(free: &str) -> String {
     format!("{free} free on this drive.")
 }
 pub fn space_short(free: &str, need: &str) -> String {
-    format!("Not enough space: {free} free on this drive, the game needs {need}.")
+    format!("Classic needs {need}, but this drive only has {free} free. Choose another drive or free up space.")
 }
 pub fn rebuild_space_short(free: &str, need: &str) -> String {
-    format!(
-        "Not enough space to rebuild: {free} free on this drive, the parts to rebuild take {need} while they are written."
-    )
+    format!("The rebuild needs {need}. Free up space on the install drive, which has {free} available.")
 }
 pub fn folder_unusable(why: &str) -> String {
     format!("This folder cannot be used: {why}")
@@ -90,6 +88,19 @@ pub const GOT_IT: &str = "Got it";
 
 pub const BUILDING: &str = "Building the game";
 pub const BUILD_STOPPED: &str = "The build stopped";
+pub const OVERLAP_TITLE: &str = "Choose a separate install folder";
+pub const OVERLAP: &str = "Classic needs a folder outside the Open Beta folder.";
+pub const USE_RECOMMENDED: &str = "Use recommended folder";
+pub const INTERRUPTED: &str = "Installation interrupted";
+pub const SAVED_PARTS: &str = "Completed parts are saved.";
+pub const RECOVERING: &str = "Trying again with less memory";
+pub const COPY_DIAGNOSTICS: &str = "Copy diagnostics";
+pub const COPY_FAILED: &str = "Copy failed";
+pub const BUILD_CRASH: &str = "The build stopped unexpectedly. Copy diagnostics for help.";
+pub const BUILD_MEMORY: &str = "Classic ran out of memory. Close other apps and try again.";
+pub const BUILD_SPACE: &str = "Not enough disk space. Free up space on the install drive and try again.";
+pub const BUILD_ACCESS: &str = "Close apps using the game files and check your folder permissions.";
+pub const BUILD_FILES: &str = "Check for missing or damaged Open Beta files and select the folder again.";
 pub fn installing_to(root: &str) -> String {
     format!("Installing to {root}")
 }
@@ -338,16 +349,14 @@ pub fn say(s: &Say) -> String {
         Say::ItemFailed { kind, path, detail } => format!("{kind} {path}: {detail}"),
         Say::MoreFailures { count } => format!("... and {count} more failures"),
         Say::KindNotBuilt { kind, detail } => format!("{kind}: not built: {detail}"),
-        Say::KindsNotBuilt { kinds } => format!("kinds not built: {}", kinds.join(", ")),
+        Say::KindsNotBuilt { kinds } => format!("could not build {}", kinds.join(", ")),
         Say::ImportDone { secs } => format!("import done in {secs:.1} s"),
-        Say::Cancelled => "import cancelled: the store keeps every kind switched in before it".into(),
+        Say::Cancelled => CANCELLED.into(),
         Say::WorkerStopped { code } => {
             let code = code.map_or("none".to_string(), |c| c.to_string());
-            format!(
-                "the import process stopped (exit code {code}); start again to finish: the kinds already imported are kept"
-            )
+            format!("The importer closed unexpectedly (exit code {code}).")
         }
-        Say::NoAnswer => "the import process answered nothing".into(),
+        Say::NoAnswer => "The importer did not respond.".into(),
     }
 }
 

@@ -151,7 +151,10 @@ pub(super) fn page(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<
     let status = if title.is_empty() { w::READY_TO_PLAY } else { title };
     let work = match h.state {
         HomeState::Updating => Some((h.percent.clamp(0., 100.), h.progress_label.as_str())),
-        HomeState::Rebuild => Some((m.build.frac.clamp(0., 1.) * 100., m.build.now.as_str())),
+        HomeState::Rebuild => {
+            let task = if m.build.recovering { w::RECOVERING } else { m.build.now.as_str() };
+            Some((m.build.frac.clamp(0., 1.) * 100., task))
+        }
         _ => None,
     };
     let running = h.state == HomeState::Running;
@@ -557,6 +560,10 @@ fn issues(c: &mut Canvas, m: &Model, st: &mut PageState, x: f32, sy: f32, out: &
         }
         if let Some(problem) = play {
             py += notice(c, x, py, wd, problem.message(), Tone::Bad) + 8.;
+            if m.build.diagnostics {
+                import_diagnostics(c, &m.build, x, py, out);
+                py += 38.;
+            }
         }
         if let Some(msg) = update {
             py += notice(c, x, py, wd, msg, Tone::Warn) + 8.;
