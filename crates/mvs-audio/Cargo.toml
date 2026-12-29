@@ -8,7 +8,8 @@ publish.workspace = true
 autotests = false
 
 [features]
-custom-fighters = []
+custom-fighters = ["package-audio"]
+package-audio = []
 
 [dependencies]
 indexmap.workspace = true

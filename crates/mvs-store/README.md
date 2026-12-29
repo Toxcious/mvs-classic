@@ -33,6 +33,9 @@ and one pack file per kind. `mvs-import` writes it (`writer`, `manage`); `mvs-da
 
 ## How a read flows
 1. `Store::open(dir)` reads `store.json` and, when `mods/manifest` is current for it, the layer.
+   The store knows the base build. The app also calls `mvs_import::mods::matches_open_store` to
+   check the layer's packs and the current profile's ordered paks. An older layer without a
+   source path hint takes the hash check even when a file's name, size and timestamp match.
 2. `store.kind("texture")` opens the pack once (shared by every clone of the `Store`) and reads its index.
 3. `pack.bytes(path)` does a positioned read and inflates the entry; any number of threads can read at once.
 4. `store.cached(key, make, weight)` keeps a typed value built from an entry; two threads asking for it build it once.

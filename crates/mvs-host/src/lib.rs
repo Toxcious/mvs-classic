@@ -4,6 +4,7 @@
 //! game data, no file and no socket: players come as links, the time as the `now` each call is given, and the core's
 //! own deadlines run in `Core::pump`.
 
+mod agreement;
 pub mod bucket;
 pub mod core;
 pub mod draws;
@@ -45,8 +46,9 @@ pub struct HostTimes {
     /// The start gate: a match whose peers have not all reported their level loaded by then is ended for all of
     /// them, the late ones named as leavers.
     pub load_ms: f64,
-    /// A found queue match starts at the latest this long after queue.found.
+    /// A queue match going straight to perks starts at the latest this long after queue.found.
     pub queue_start_ms: f64,
+    /// A first-game repick adds the time to return from Wait in the Lab.
     pub pick_ms: f64,
     pub perks_ms: f64,
     pub result_ms: f64,

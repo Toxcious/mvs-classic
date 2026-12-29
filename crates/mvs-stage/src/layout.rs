@@ -14,10 +14,17 @@ use crate::LayoutError;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Layout {
+    /// A replay can use a previous approved copy while the menus retain the active selection.
+    /// Files cannot supply this reference. A pinned package stores its original, unpinned layout.
+    #[serde(skip)]
+    pub replay: Option<std::sync::Arc<crate::package::Package>>,
     /// The map's own key: its sim name is `Custom_<key>`.
     pub key: String,
-    /// The base stage's key (`m011`): its sky, lights, fog, post, music and scenery are the map's.
+    /// The base stage's key. On a blank stage the package loader supplies [`crate::BLANK_BASE`].
     pub base: String,
+    /// Start with an empty scene. Only explicitly placed pieces and the stage's own scene draw.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blank: bool,
     /// The map is a variant of its base: a layout on the base's own card of the stage select, named after it. None: a
     /// map of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -262,9 +269,31 @@ fn zero_x() -> Vec<f64> {
 }
 
 impl Layout {
-    /// A layout from its JSON text.
+    /// A layout from its JSON text. Keep the written order of the shipped maps' camera
+    /// and blast-box tables. Going through a JSON value first would sort their keys.
     pub fn read(json: &str) -> Result<Layout, LayoutError> {
-        serde_json::from_str(json).map_err(|e| LayoutError::Json(e.to_string()))
+        match serde_json::from_str(json) {
+            Ok(layout) => Ok(layout),
+            Err(error) => {
+                if let Ok(value @ serde_json::Value::Object(_)) = serde_json::from_str(json)
+                    && value.get("base").is_none()
+                    && value.get("blank").and_then(serde_json::Value::as_bool) == Some(true)
+                {
+                    return Self::from_value(value).map_err(|e| LayoutError::Json(e.to_string()));
+                }
+                Err(LayoutError::Json(error.to_string()))
+            }
+        }
+    }
+
+    /// The package source, after expanding includes and assigning the package's key.
+    pub(crate) fn from_value(mut value: serde_json::Value) -> Result<Self, serde_json::Error> {
+        if let Some(fields) = value.as_object_mut()
+            && fields.get("blank").and_then(serde_json::Value::as_bool) == Some(true)
+        {
+            fields.entry("base").or_insert_with(|| serde_json::Value::from(crate::BLANK_BASE));
+        }
+        serde_json::from_value(value)
     }
 
     /// The sim's name of the map: `Custom_<key>`.
@@ -284,7 +313,8 @@ impl Layout {
 
     /// Whether the piece is the base's own instance moved in place (no other name, not a platform's).
     pub fn moved_in_place(&self, p: &Piece) -> bool {
-        p.mesh.is_none()
+        !self.blank
+            && p.mesh.is_none()
             && p.stage.as_deref().is_none_or(|s| s == self.base)
             && p.platform.is_none()
             && p.name.as_deref().is_none_or(|n| n == p.instance)

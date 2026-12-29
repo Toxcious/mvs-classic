@@ -12,6 +12,7 @@
 pub mod bind;
 pub mod blast;
 pub mod catch_up;
+pub mod custom_rules;
 pub mod depth3d;
 pub mod flow;
 pub mod items;
@@ -22,11 +23,13 @@ pub mod own_rules;
 pub mod pawns;
 pub mod profiles;
 pub mod reset;
+pub mod rotation;
 pub mod spawn_spot;
 pub mod spawned_platform;
 pub mod spawning;
 pub mod stage;
 pub mod stage_actors;
+pub mod stage_logic;
 pub mod stage_query;
 pub mod starts;
 pub mod wall_bp;
@@ -83,6 +86,9 @@ pub struct StageCenter {
 /// mutators, the stage's centre. Their element types come with the ports that read them.
 #[derive(Clone, Debug, Default)]
 pub struct Fixed {
+    /// Per-slot author changes, shared by every rollback snapshot of this match.
+    #[cfg(feature = "custom-fighters")]
+    pub(crate) variants: Vec<Option<crate::package::variant::Binding>>,
     /// `perks`: each player's perk buff classes, by player index.
     pub perks: Vec<Vec<Name>>,
     /// `arcadeRows`: each player's ApplyArcadeModeBuffs rows, by player index.
@@ -363,6 +369,9 @@ pub struct World {
 
     /// `stageRun`: the stage's own state, where the stage has some.
     pub stage_run: Option<StageState>,
+    /// Player-authored state contributes no hash words on an ordinary stage or without custom rules.
+    pub stage_logic: stage_logic::ActiveStage,
+    pub custom_rules: custom_rules::ActiveRules,
     /// `itemArea`: FFAGameMode's random items.
     pub item_area: Option<items::ItemArea>,
     /// `worldMutators`: the world mutators' handler.
@@ -489,6 +498,10 @@ impl World {
                 players.push(fighters.insert(Fighter::new(i32::try_from(i).expect("a player slot"), ch, hooks, rng)));
             }
         }
+        let stage_logic = stage_logic::bind(&data.stage, seed)?;
+        if stage_logic.bound() {
+            names.intern(&data.stage.name);
+        }
         let mut w = World {
             data,
             names: Arc::new(names),
@@ -509,6 +522,8 @@ impl World {
             rng: Rng::new(crate::math::dbl::to_int32(f64::from(seed) * 31337.0 + 7.0)),
             time_seconds: 0.0,
             stage_run: None,
+            stage_logic,
+            custom_rules: Default::default(),
             item_area: None,
             world_mutators: None,
             runtime_solids: None,
@@ -541,6 +556,7 @@ impl World {
     /// One tick, in the order of the step.
     pub fn step(&mut self, inputs: &[InputState]) {
         let w = self;
+        let event_start = w.events.len();
         if w.zoom.ko_zoom.is_some() && ko_zoom::hold(w, inputs) {
             return;
         }
@@ -572,6 +588,7 @@ impl World {
             crate::package::script::portals::advance(w);
             crate::package::script::advance_marks(w);
         }
+        stage_logic::tick(w);
         spawning::platforms_of_frame(w);
 
         // The fighters' ticks (`fs`: the pawns, else the players).
@@ -694,6 +711,8 @@ impl World {
         // The frame's tail.
         items::item_uses_unowned(w);
         spawning::end_dead(w);
+        stage_logic::collect(w);
+        custom_rules::tick(w, event_start);
         flow::match_tick(w);
         items::update_item_reach_all(w);
         spawning::end_projectiles(w);

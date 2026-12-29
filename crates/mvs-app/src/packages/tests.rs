@@ -24,6 +24,7 @@ mod pixels;
 mod presentation;
 #[cfg(feature = "package-parity")]
 mod sound;
+mod variants;
 
 const A: &str = "mod.test.a";
 const B: &str = "mod.test.b";

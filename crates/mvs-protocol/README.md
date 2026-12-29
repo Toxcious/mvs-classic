@@ -43,8 +43,9 @@ Two layers of messages:
    than its core's: the ticket, its secret, the server's signed news; `version::MATCH_FORMAT` says which servers can.
 9. `queue_rules.rs`, `online.rs`, `lobby_listing.rs`, `record.rs`, `profile.rs`: queue rules, the compatibility id and
    hello shapes, the browser's listing, the match record, the career screen's data.
-10. `fighters.rs`: the enabled fighters a lobby or queue join carries and the exact gameplay check for admission.
-11. `vectors.rs`: where tests find golden vectors (see "Check your change").
+10. `fighters.rs`: the enabled fighters a lobby or queue join carries and the exact gameplay check for custom lobbies.
+11. `agreement.rs`: the stages and rules selected for a custom lobby, their checks and the exact draw.
+12. `vectors.rs`: where tests find golden vectors (see "Check your change").
 
 ## Versions and compatibility
 Four numbers decide who may talk, and each fails differently.
@@ -55,7 +56,7 @@ Four numbers decide who may talk, and each fails differently.
   to what crosses the wire.
 - The compatibility id (`mvs-app` `online/glue.rs`, `compat_id`) says whether two games build the same sim and
   tables. Nobody bumps it: it hashes the store's build id, the game version, `NUMERICS_VERSION`, the importer's kind
-  versions and the custom maps.
+  versions and the shipped layouts. Which stages and rules a player installs or enables stays out of that id.
 - The code versions (`LOBBY_CODE_VERSION` in `mvs-net` `codes.rs`, `DIRECT_CODE_VERSION` in `mvs-net`
   `lan/direct_code.rs`) guard the layout of a pasted lobby code. Bump one by hand when its code's layout changes.
 
@@ -73,6 +74,57 @@ A `PROTOCOL` bump makes every relay out of date: the relay runs host cores of th
 rebuilt and redeployed (`docs/relay.md`). Do not bump it for a change older readers survive. Fields a reader ignores
 and a message an old core drops are safe: a lobby's `name` is the example in `version.rs`. When in doubt, bump and
 add a line to the history.
+
+## Queue content
+
+Protocol 45 changes the game and the host core. Rebuild both and the relay that hosts rooms and queues.
+The relay wire, the referee's `MATCH_FORMAT` and the input packets are unchanged.
+The `match.record` message no longer includes the redundant `modded` flag.
+In custom games `lobby.check` includes `mode: true` when a checked rule replaces scoring.
+All human players must confirm this for their two-team match before the host accepts scores
+above the ordinary ring-out limit.
+
+* Each `queue.join` advertises up to 64 fighters and 64 enabled external stages. A stage row carries a map ID,
+  combined revision and eligible modes in `QUEUE_MODES` order. Stage rows are sorted by unique map ID. When
+  sending stages the game also sends `stock`, the four base map counts in the same mode order. The join fits
+  in 64 KiB with `t` first. The game omits creator links.
+* `queue.found` pins the fighters with matching IDs and gameplay hashes and the stages with matching IDs and
+  revisions eligible for this mode across every human. Shared maps follow the base maps. Without a common
+  count or shared stages, games use only their base maps. The same `mapPick` and `queue_rules::map_index`
+  choose every round. A base draw leaves `map` empty on the wire. An external draw includes its exact
+  `map` and `content` in the reveal and start.
+* A player who picks a custom fighter can include a stock `backup` in `queue.join` with its own `character`,
+  `skin` and optional `loadout`. If the group lacks that custom fighter, the host uses this player's backup
+  and sends it as their ordinary pick in `queue.found`. When every pick is resolved, play goes straight to
+  perk selection.
+* An unavailable pick without a backup is cleared in `queue.found`, which sets `repick`. A `pm.begin` with
+  that same match ID and no `rematch` opens selection for all. A timeout ends the match before play.
+  Later rematches keep the same shared content.
+
+## Custom stage and rule agreement
+
+Custom lobby admission checks the build and full enabled fighter roster. A custom lobby with a package
+stage or selected rule then uses these ordered channel 0 messages. A plain map selection uses `lobby.setMaps`.
+
+| Message | Contents |
+|---|---|
+| Leader to host, `lobby.propose` | One complete ordered rotation of up to 64 distinct map names, and up to four rules sorted by unique ID. Each package stage, including Moonbridge, has a combined play and presentation revision. Each rule has a revision and up to eight signed integer settings. |
+| Host to room, `lobby.state` | When `data.proposal` is true, a returning screen waits for the current agreement before sending saved map or weather preferences. |
+| Host to room, `lobby.agreement` | Generation, proposal, match shape, player IDs and team numbers in slot order including bots. An empty proposal clears the check. |
+| Member to host, `lobby.check` | Generation and an indexed status for every stage and rule. A different revision includes the installed digest. |
+| Host to room, `lobby.checked` | The member's ID from the connection and the reply. A missing reply stays pending. |
+
+The map ID reserves `map_stage_<id>` for external packages and `map_custom_moonbridge` for the included one.
+Each requires a lowercase SHA-256 digest. A stock name carrying a digest or a package name without one is invalid.
+The name shown for a missing package has no authority. The host never receives package files.
+
+The host accepts a proposal atomically, with a 32 KiB limit. A check has an 8 KiB limit. The older map list and
+start request have 12 and 8 KiB limits to fit long names. Like a fighter list, each long message puts `t` first.
+The transport still caps a reassembled message at 64 KiB. See the size and round-trip tests in `agreement.rs`.
+
+The chosen `content` travels in a watcher's `pm.begin`, in `pm.all` at the reveal, and in `match.start`.
+It includes the exact stage, weather and rules even when a mixed rotation draws a standard stage.
+See [the host's agreement checks](../mvs-host/README.md#checking-a-custom-rotation).
 
 ## How to ...
 

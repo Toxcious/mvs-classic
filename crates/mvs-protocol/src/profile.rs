@@ -7,6 +7,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+/// A durable roster key. Records remain readable after a fighter or one of its
+/// variants has been disabled, updated or removed.
+pub fn is_character(key: &str) -> bool {
+    crate::roster::CHARACTERS.contains(&key) || crate::fighters::is_fighter_key(key)
+}
+
 /// One slot's numbers at the end of a match, as a game's sim saw them (PFGPlayerState DamageDealt, RingOuts,
 /// Deaths; Score the slot's team's knockouts in PandaGameState TeamKnockouts). The rest feed the stat trackers,
 /// counted in the sim's own state: `assists` the player state's Assists (the assist leader), `assisted` its ring-outs
@@ -65,7 +71,7 @@ pub struct MatchRecord {
     /// Milliseconds since 1970 (order only: the build shows no date).
     pub ended_at: u64,
     pub mode: HistoryMode,
-    /// The MapData name it was played on ("" when the reports split).
+    /// The map ID it was played on. Empty if only the games knew the map and their reports split.
     pub map: String,
     pub custom: bool,
     /// -1: none.
@@ -143,6 +149,15 @@ pub const PROFILE_MATCHES: usize = 10;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn career_keys_cover_the_roster_and_stable_package_ids() {
+        assert!(is_character("shaggy"));
+        assert!(is_character("mod.ann.fox.variant"));
+        for key in ["", "fake", "mod.ann", "mod.ann.", "mod.ann.fox/other"] {
+            assert!(!is_character(key));
+        }
+    }
 
     #[test]
     fn json_names_are_the_ts_ones() {

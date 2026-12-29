@@ -287,21 +287,35 @@ fn directory<R: Read + Seek>(f: &mut R, most: Most) -> Result<Vec<Item>, String>
     Ok(out)
 }
 
-/// Copies the entry `it` of `f` to `out`, checking its size and CRC-32; at most `cap` bytes are unpacked, whatever
-/// the directory says.
-fn extract<R: Read + Seek>(f: &mut R, it: &Item, out: &mut dyn Write, cap: u64) -> Result<(), String> {
-    if it.size > cap {
-        return Err(format!("zip: {}: larger than {cap} bytes", it.name));
-    }
+fn payload<R: Read + Seek>(f: &mut R, it: &Item, check_name: bool) -> Result<u64, String> {
     f.seek(SeekFrom::Start(it.at)).map_err(io)?;
     let mut h = [0u8; 30];
     f.read_exact(&mut h).map_err(io)?;
     if u32_at(&h, 0) != LOCAL_SIG {
         return Err(format!("zip: {}: a damaged local header", it.name));
     }
-    let skip = u64::from(u16_at(&h, 26)) + u64::from(u16_at(&h, 28));
+    let len = u16_at(&h, 26);
+    if check_name {
+        if usize::from(len) != it.name.len() || u16_at(&h, 6) & 1 != 0 || u16_at(&h, 8) != it.method {
+            return Err(format!("zip: {}: the local header disagrees with the directory", it.name));
+        }
+        let mut name = vec![0; it.name.len()];
+        f.read_exact(&mut name).map_err(io)?;
+        if name != it.name.as_bytes() {
+            return Err(format!("zip: {}: conflicting file names", it.name));
+        }
+    }
+    let skip = u64::from(len) + u64::from(u16_at(&h, 28));
     // (an offset from a damaged or made-up Zip64 field may lie anywhere: no sum that overflows)
-    let body = it.at.checked_add(30 + skip).ok_or_else(|| format!("zip: {}: a damaged local header", it.name))?;
+    it.at.checked_add(30 + skip).ok_or_else(|| format!("zip: {}: a damaged local header", it.name))
+}
+
+/// Check the declared size and CRC while streaming. Stop at the cap even if the directory lies.
+fn extract<R: Read + Seek>(f: &mut R, it: &Item, out: &mut dyn Write, cap: u64) -> Result<(), String> {
+    if it.size > cap {
+        return Err(format!("zip: {}: larger than {cap} bytes", it.name));
+    }
+    let body = payload(f, it, false)?;
     f.seek(SeekFrom::Start(body)).map_err(io)?;
     let raw = f.take(it.packed);
     let mut src: Box<dyn Read + '_> = match it.method {
@@ -368,10 +382,54 @@ pub fn entries(zip: &Path) -> Result<Vec<ZipEntry>, String> {
         .collect())
 }
 
-/// A fighter's zip: its list of files bounded and read once, plain files and folders only.
+/// A mod zip: its list of files bounded and read once, plain files and folders only.
 pub struct Package {
     f: BufReader<File>,
     items: Vec<Item>,
+}
+
+/// Avoid aliases on either platform, including reserved Windows device names with extensions.
+fn plain_part(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or("").trim_end().to_uppercase();
+    let device = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"));
+    part.len() <= 255
+        && !part.contains(['<', '>', '"', '|', '?', '*'])
+        && !part.chars().any(char::is_control)
+        && !matches!(stem.as_str(), "CON" | "NUL" | "PRN" | "AUX" | "CONIN$" | "CONOUT$")
+        && !device.is_some_and(|n| matches!(n, "¹" | "²" | "³") || matches!(n.as_bytes(), [b'0'..=b'9']))
+}
+
+/// Check the destination tree before extracting. A folder may be named explicitly after its children.
+fn check_paths(items: &[Item]) -> Result<(), String> {
+    struct Node<'a> {
+        id: usize,
+        name: &'a str,
+        folder: bool,
+        explicit: bool,
+    }
+    let mut tree = std::collections::BTreeMap::new();
+    for it in items {
+        if !matches!((it.attrs >> 16) & 0o170000, 0 | 0o100000 | 0o040000) || it.attrs & 0x400 != 0 {
+            return Err(format!("zip: {} is a link or special file", it.name));
+        }
+        let parts = parts(&it.name)?;
+        if parts.len() > 16 || it.name.len() > 1024 || parts.iter().any(|part| !plain_part(part)) {
+            return Err(format!("zip: invalid or too long a path: {}", it.name));
+        }
+        let mut parent = 0;
+        for (i, &name) in parts.iter().enumerate() {
+            let explicit = i + 1 == parts.len();
+            let folder = !explicit || it.name.ends_with(['/', '\\']);
+            let id = tree.len() + 1;
+            let node = tree.entry((parent, name.to_uppercase())).or_insert(Node { id, name, folder, explicit: false });
+            if node.name != name || node.folder != folder || (explicit && node.explicit) {
+                return Err(format!("zip: conflicting paths at {}", it.name));
+            }
+            node.explicit |= explicit;
+            parent = node.id;
+        }
+    }
+    Ok(())
 }
 
 impl Package {
@@ -383,13 +441,23 @@ impl Package {
     pub fn open(zip: &Path) -> Result<Self, String> {
         let mut f = BufReader::new(File::open(zip).map_err(io)?);
         let items = directory(&mut f, Most { bytes: Self::DIRECTORY, records: Self::RECORDS })?;
-        for it in &items {
-            parts(&it.name)?;
-            if !matches!((it.attrs >> 16) & 0o170000, 0 | 0o100000 | 0o040000) || it.attrs & 0x400 != 0 {
-                return Err(format!("zip: {} is a link or special file", it.name));
+        check_paths(&items)?;
+        // A forged directory must not charge the same compressed bytes thousands of times.
+        let mut ordered: Vec<_> = items.iter().collect();
+        ordered.sort_by_key(|item| item.at);
+        let mut next = f.get_ref().metadata().map_err(io)?.len();
+        for item in ordered.into_iter().rev() {
+            if payload(&mut f, item, true)?.checked_add(item.packed).is_none_or(|end| end > next) {
+                return Err(format!("zip: invalid or overlapping data at {}", item.name));
             }
+            next = item.at;
         }
         Ok(Self { f, items })
+    }
+
+    /// Names in the central directory, including explicit folder entries.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.items.iter().map(|item| item.name.as_str())
     }
 
     /// Its files, without the folders.
@@ -492,6 +560,28 @@ mod tests {
         let mut link = zip.clone();
         link[cd + 38..cd + 42].copy_from_slice(&(0o120_777u32 << 16).to_le_bytes());
         assert!(open(&link).err().unwrap().contains("link"));
+        link[cd + 38..cd + 42].copy_from_slice(&0x400u32.to_le_bytes());
+        assert!(open(&link).err().unwrap().contains("link"));
+        let mut overlap = zip.clone();
+        overlap[cd + 20..cd + 24].copy_from_slice(&100u32.to_le_bytes());
+        assert!(open(&overlap).err().unwrap().contains("overlapping"));
+        let mut different_name = zip.clone();
+        different_name[30] = b'.';
+        assert!(open(&different_name).err().unwrap().contains("conflicting file names"));
+        // A directory can be implicit. Reject the same destination even when the host is case-sensitive.
+        for names in [
+            ["A/file", "a/file"],
+            ["A/file", "a/other"],
+            ["x", "x/y"],
+            ["x/y", "x"],
+            ["x/", "X"],
+            ["x/y", "x//y"],
+            ["x", "a/COM1.txt"],
+            ["x", "nul.pak"],
+        ] {
+            let contents = names.map(|name| Entry { name: name.into(), data: vec![], executable: false });
+            assert!(open(&write(&contents).unwrap()).is_err(), "{names:?}");
+        }
         std::fs::remove_file(&file).unwrap();
     }
 

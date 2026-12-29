@@ -122,16 +122,52 @@ impl Profiles {
     }
 }
 
-/// The profile.tell answering `to` with this game's profile, its oldest matches dropped until it fits TELL_MAX; none
-/// when even no match does not.
+/// A career can span more fighters than any single installation. Trim only the
+/// public copy, oldest matches first. If the character tables alone are too
+/// large, keep both rows of the most played fighters and every account total.
 pub fn tell(to: &str, p: Option<ProfileWire>) -> ClientMessage {
-    let profile = p.and_then(|p| {
-        (0..=p.matches.len()).rev().find_map(|n| {
+    let profile = p.and_then(|mut p| {
+        let fits = |p: &ProfileWire| {
+            ClientMessage::ProfileTell { to: to.to_owned(), profile: Some(p.clone()) }.text().len() <= TELL_MAX
+        };
+        loop {
+            if fits(&p) {
+                return Some(p);
+            }
+            if p.matches.pop().is_none() {
+                break;
+            }
+        }
+        let games = std::mem::take(&mut p.totals.characters);
+        let badges = std::mem::take(&mut p.trackers.characters);
+        if !fits(&p) {
+            return None;
+        }
+        let mut keys: Vec<_> = games.keys().chain(badges.keys().filter(|k| !games.contains_key(*k))).collect();
+        keys.sort_by_key(|k| std::cmp::Reverse(games.get(*k).map_or(0, |row| row[0])));
+        // Search by the actual serialized size, including the message envelope.
+        let with_rows = |n: usize| {
             let mut q = p.clone();
-            q.matches.truncate(n);
-            let m = ClientMessage::ProfileTell { to: to.to_owned(), profile: Some(q.clone()) };
-            (m.text().len() <= TELL_MAX).then_some(q)
-        })
+            for &id in &keys[..n] {
+                if let Some(&v) = games.get(id) {
+                    q.totals.characters.insert(id.clone(), v);
+                }
+                if let Some(&v) = badges.get(id) {
+                    q.trackers.characters.insert(id.clone(), v);
+                }
+            }
+            q
+        };
+        let (mut lo, mut hi) = (0, keys.len());
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if fits(&with_rows(mid)) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        Some(with_rows(lo))
     });
     ClientMessage::ProfileTell { to: to.to_owned(), profile }
 }
@@ -179,5 +215,23 @@ mod tests {
         let ClientMessage::ProfileTell { profile: Some(q), .. } = tell("a", Some(p)) else { panic!() };
         assert!(q.matches.len() < 20 && !q.matches.is_empty());
         assert!(ClientMessage::ProfileTell { to: "a".into(), profile: Some(q) }.text().len() <= TELL_MAX);
+    }
+
+    #[test]
+    fn a_long_career_still_shares_totals_and_the_most_played_variant() {
+        let mut p = ProfileWire::default();
+        p.totals.matches = 20_000;
+        for i in 0..1000 {
+            let key = format!("mod.creator.fox.variant_{i}");
+            p.totals.characters.insert(key.clone(), [i + 1, i]);
+            p.trackers.characters.insert(key, [1., 2., 3., 4.]);
+        }
+        let msg = tell("another_player", Some(p));
+        assert!(msg.text().len() <= TELL_MAX);
+        let ClientMessage::ProfileTell { profile: Some(q), .. } = msg else { panic!() };
+        assert_eq!(q.totals.matches, 20_000);
+        assert!(q.totals.characters.len() < 1000);
+        assert_eq!(q.totals.characters["mod.creator.fox.variant_999"], [1000, 999]);
+        assert!(q.totals.characters.keys().eq(q.trackers.characters.keys()));
     }
 }

@@ -16,6 +16,18 @@ roster does.
 
 None of them changes a fighter's moves or feel (`AGENTS.md` "What the game is").
 
+## Custom rules
+
+In an offline custom game or a private online lobby, the host can choose **Custom rules**
+after enabling rule packages in the launcher. Each
+[mutator or mode](making-rules.md) has its own ID, revision and settings. Select up to four,
+including at most one scoring mode. The lobby checks compatibility with teams and stages.
+In an online game, everyone playing must confirm the same selection and rotation before
+the draw. Spectators need the drawn stage and selected rules.
+
+Clearing the selection leaves the packages available for another custom game. Local Play,
+the Lab and Quick play keep their existing rules. The built-in mutator checklist below is separate.
+
 ## Stock Mode (`stocks`)
 
 Each player has the lobby's ring-out count as lives, in every team style (Free For All's drop is unlocked and the
@@ -309,7 +321,7 @@ every game of its set); the code is
   it goes past that frame where the game camera lags a fighter launched hard, so the victim stays in view.
 - The re-run has no HUD (a KO CAM tag and a skip hint instead) and no sound; the music goes on.
 - KO Cam can show a winning ring-out in Local Play too. Timeouts, leaving, forfeits and replay playback
-  do not trigger it. Matches with custom fighters enabled have no recording for KO Cam.
+  do not trigger it. [Matches with mods](mods.md#career-replays-and-highlights) follow the same rules.
 - Online each game keeps its own copy of the confirmed line (the same on every game, a spectator's too), handed by
   its session (`Session::on_kept`, `on_confirmed_events`), never the predicted line it shows. At Travel the game
   sends its result and leaves the match before its highlights (the KO cam, the play of the match), so nobody waits

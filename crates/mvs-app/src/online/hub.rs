@@ -11,6 +11,8 @@
 //! net service.
 
 mod admission;
+mod agreement;
+mod queue_mods;
 
 use std::collections::BTreeMap;
 
@@ -128,6 +130,8 @@ pub struct OnlineHub {
     /// (the port's own) The roster required by the lobby and the one offered by this player.
     fighters: Vec<mvs_protocol::fighters::LobbyFighter>,
     admission: admission::Admission,
+    rotation: agreement::Rotation,
+    queue_mods: queue_mods::QueueMods,
     party: Option<PartyView>,
     /// The fighter this player's main menu shows (`set_menu_fighter`), and the last one sent to the service.
     menu_fighter: Option<MenuFighter>,
@@ -448,6 +452,8 @@ impl OnlineHub {
             lobby: None,
             fighters: Vec::new(),
             admission: admission::Admission::default(),
+            rotation: agreement::Rotation::default(),
+            queue_mods: queue_mods::QueueMods::default(),
             party: None,
             menu_fighter: None,
             fighter_sent: None,
@@ -1100,8 +1106,11 @@ impl OnlineHub {
     }
 
     fn message(&mut self, m: ServerMessage, now: f64) {
-        if self.queue.as_ref().is_some_and(|q| q.stale(&m)) {
+        if self.queue.as_mut().is_some_and(|q| q.stale(&m)) {
             eprintln!("mvs: online: a match found for an earlier search is dropped");
+            return;
+        }
+        if !self.content_allowed(&m, now) {
             return;
         }
         if matches!(m, ServerMessage::PmBegin(_) | ServerMessage::QueueFound(_)) {
@@ -1152,13 +1161,11 @@ impl OnlineHub {
             }
             ServerMessage::PmEnd { .. } => self.playing = false,
             ServerMessage::LobbyFighterList { fighters } => self.fighters.clone_from(fighters),
-            ServerMessage::MatchRecord { record, modded, .. } => {
+            ServerMessage::MatchRecord { .. } => {
                 self.playing = false;
-                // Records can arrive after a reconnect into a different lobby.
-                // Use the roster flag of the completed match, even with two base picks.
-                let custom =
-                    *modded || record.players.iter().any(|p| mvs_protocol::fighters::is_fighter_key(&p.character));
-                if !custom && let Ok(v) = serde_json::to_value(&m) {
+                // A late record belongs to the finished round, even if the player
+                // has since changed lobbies or disabled one of its packages.
+                if let Ok(v) = serde_json::to_value(&m) {
                     self.records.push(v);
                 }
             }
@@ -1226,6 +1233,10 @@ impl OnlineHub {
         match self.hub.take(&m, &self.tables) {
             Some(HubNews::Begun) => {
                 self.attached = false;
+                if let Some(q) = self.queue.as_mut().filter(|q| q.repick && q.live) {
+                    q.opening_repick = true;
+                    self.events.push(OnlineEvent::PreMatch(PreMatchEvent::Repick));
+                }
                 let begin = self.hub.current.as_ref().map(|c| c.begin.clone());
                 if let (Some(q), Some(b)) = (&mut self.queue_end, begin) {
                     let news = q.begun(&b, &mut self.hub, now);
@@ -1523,15 +1534,21 @@ impl OnlineHub {
     // Out of the lobby: its fighters go with it, and the next one is told anew.
     fn no_lobby(&mut self) {
         self.lobby = None;
+        self.rotation.clear();
+        self.queue_mods = queue_mods::QueueMods::default();
+        self.tables.shared.clear();
         self.fighters.clear();
         self.admission.clear();
     }
 
-    /// The initial queue match (queue.found), rematches, spectators and
-    /// lobby games all use the same set agreed at admission.
+    /// A queue uses only the shared roster. A lobby and its spectators keep the entire admitted set.
     #[cfg(feature = "custom-fighters")]
     pub(super) fn pin_match(&self, setup: &mvs_sim::MatchSetup) -> Option<crate::packages::online::Held> {
-        crate::packages::online::Held::begin(self.data.clone(), self.admission.pins(), setup)
+        if self.queue_session {
+            crate::packages::online::Held::begin_subset(self.data.clone(), self.admission.pins(), setup)
+        } else {
+            crate::packages::online::Held::begin(self.data.clone(), self.admission.pins(), setup)
+        }
     }
 
     /// (the port's own) The online match just started could not load here: it is left before its go, and the core
@@ -1796,11 +1813,12 @@ impl OnlineHub {
     // A queue match's start: the program's match, and its set's end session.
     fn queue_started(&mut self) {
         let Some(m) = self.queue.as_mut().and_then(|q| q.started.take()) else { return };
-        let QueueMatch { setup, perks, me, usernames, map, mode, seed, local, highlights } = m;
+        let QueueMatch { setup, perks, me, usernames, map, mode, seed, local, highlights, content } = m;
         self.queue = None;
         self.queue_end = Some(NetQueueEnd::new(mode, &mut self.hub));
         self.start(NetMatchStart {
             start: PreMatchStarted {
+                content,
                 seed,
                 setup,
                 slot: me,
@@ -1861,6 +1879,9 @@ impl OnlineHub {
             _ => None,
         };
         if let Some(m) = send {
+            if let ClientMessage::PmLock { character, skin, .. } = &m {
+                self.queue_lock(character, skin);
+            }
             self.send(&m);
         }
         self.deliver();
@@ -1873,11 +1894,16 @@ impl OnlineHub {
         let mut out = Vec::new();
         let Some(q) = &mut self.queue else { return };
         match c {
-            PreMatchCmd::ScreenUp => q.screen_up(&mut out),
-            PreMatchCmd::LocalLocked(p) => {
-                q.loadout = loadout(&p.character);
-                q.local_locked(p);
+            PreMatchCmd::ScreenUp => {
+                q.screen_up(&mut out);
+                // The find may have happened in the Lab. Only a live queue screen can reopen selection.
+                if q.repick && self.hub.current.as_ref().is_some_and(|pm| pm.open()) {
+                    q.opening_repick = true;
+                    out.push(QOut::Screen(PreMatchEvent::Repick));
+                }
             }
+            PreMatchCmd::LocalLocked(p) => q.local_locked(p, None, loadout, &mut out),
+            PreMatchCmd::QueueLocked { primary, backup } => q.local_locked(primary, Some(backup), loadout, &mut out),
             PreMatchCmd::LocalUnlocked => q.local_unlocked(&mut out),
             PreMatchCmd::StartMatchmaking if q.mine.is_some() && q.party.as_ref().is_some_and(|p| !p.leader) => {
                 return self.member_ready(now);
@@ -1997,6 +2023,12 @@ impl OnlineHub {
         q.live = false;
         let Some(level) = level else { return };
         if level == "TrainingContainer" && (q.searching || q.found.is_some()) {
+            q.opening_repick = false;
+            return;
+        }
+        if level == "PreMatch" && q.opening_repick {
+            // Same link and set. The next screen attaches to the pending pm.begin.
+            self.queue = None;
             return;
         }
         if level != "New_MainMenu" && q.started.is_some() {
@@ -2034,7 +2066,10 @@ impl OnlineHub {
             return None;
         }
         // (a spectator's pre-match opens no level: the lobby page's own screen follows it)
-        self.hub.current.as_ref().filter(|c| c.open() && !c.begin.watcher).map(|c| &c.begin)
+        // A repick can end during the transition. Open the already chosen screen so it gets the
+        // kept pm.end instead of falling through to an offline pre-match.
+        let transferring = self.queue.as_ref().is_some_and(|q| q.opening_repick);
+        self.hub.current.as_ref().filter(|c| (c.open() || transferring) && !c.begin.watcher).map(|c| &c.begin)
     }
 
     /// The queue a Lab entered with Wait in the Lab runs beside (app.queue as app/match/lab.ts reads it): None
@@ -2132,50 +2167,59 @@ mod tests {
     }
 
     #[test]
-    fn a_modded_match_with_only_base_fighters_is_no_record() {
-        use mvs_protocol::profile::{MatchRecord, MatchRecordPlayer};
+    fn late_results_keep_the_finished_rounds_fighter_and_map_ids() {
+        use mvs_protocol::profile::{MatchRecord, MatchRecordPlayer, TrackerCounts};
         let (mut h, _) = hub();
-        let fighter = row("mod.a.one");
-        h.admission.sent = Some(vec![fighter]);
-        let players =
-            ["shaggy", "bugs"].map(|c| MatchRecordPlayer { character: c.into(), ..Default::default() }).into();
-        let record = MatchRecord { players, ..Default::default() };
-        h.message(
-            ServerMessage::MatchRecord {
-                record: record.clone(),
-                modded: false,
-                game: 1,
-                totals: true,
-                trackers: None,
-                left: None,
-            },
-            0.,
-        );
-        assert_eq!(h.records.len(), 1, "late vanilla result in a modded lobby");
-        h.no_lobby();
-        h.message(
-            ServerMessage::MatchRecord { record, modded: true, game: 1, totals: false, trackers: None, left: None },
-            0.,
-        );
-        assert_eq!(h.records.len(), 1, "late modded result after leaving");
-    }
-
-    #[test]
-    fn a_match_with_a_custom_fighter_is_no_record() {
-        use mvs_protocol::profile::{MatchRecord, MatchRecordPlayer};
-        let (mut h, _) = hub();
-        for (characters, kept) in [(["shaggy", "mod.a.one"], 0), (["mod.a.one", "shaggy"], 0), (["shaggy", "bugs"], 1)]
+        let mut file = mvs_settings::stats::StatsFile::memory();
+        h.admission.sent = Some(vec![row("mod.a.one")]);
+        for (i, (map, character, custom)) in [
+            ("map_m011", "shaggy", false),
+            ("map_stage_landing", "mod.a.one", true),
+            ("map_custom_moonbridge", "mod.a.one.variant", false),
+        ]
+        .into_iter()
+        .enumerate()
         {
+            if i == 1 {
+                h.no_lobby();
+            }
             h.playing = true;
-            let players = characters.map(|c| MatchRecordPlayer { character: c.into(), ..Default::default() }).into();
-            let record = MatchRecord { players, ..Default::default() };
+            let players = [(0, character), (1, "bugs")]
+                .map(|(slot, c)| MatchRecordPlayer {
+                    id: format!("p{slot}"),
+                    character: c.into(),
+                    slot,
+                    team: slot,
+                    winner: slot == 0,
+                    ..Default::default()
+                })
+                .into();
+            let record =
+                MatchRecord { id: format!("result-{i}"), map: map.into(), players, custom, ..Default::default() };
+            let mut stats = TrackerCounts::default();
+            stats.characters.insert(character.into(), [1., 25., 25., 2.]);
             h.message(
-                ServerMessage::MatchRecord { record, modded: false, game: 1, totals: true, trackers: None, left: None },
-                0.0,
+                ServerMessage::MatchRecord { record, game: 1, totals: !custom, trackers: Some(stats), left: None },
+                0.,
             );
-            assert_eq!(h.records.len(), kept);
             assert!(!h.playing);
+            assert_eq!(h.records.len(), i + 1);
+            let result = &h.records[i];
+            assert_eq!(result["record"]["map"], map);
+            assert_eq!(result["record"]["players"][0]["character"], character);
+            assert_eq!(result["totals"], !custom);
+            assert_eq!(result["trackers"]["characters"][character][2].as_f64(), Some(25.));
+            assert!(file.add(result, "p0"));
+            assert!(!file.add(result, "p0"), "a retransmitted record must count only once");
         }
+        let profile = file.profile("p0");
+        assert_eq!(profile.matches.len(), 3);
+        assert_eq!(profile.totals.matches, 2);
+        assert_eq!(profile.totals.characters["shaggy"], [1, 1]);
+        assert_eq!(profile.totals.characters["mod.a.one.variant"], [1, 1]);
+        assert!(!profile.totals.characters.contains_key("mod.a.one"));
+        assert_eq!(profile.trackers.characters["mod.a.one"], [1., 25., 25., 2.]);
+        assert_eq!(profile.matches[1].map, "map_stage_landing");
     }
 
     #[test]
@@ -2449,19 +2493,35 @@ mod tests {
             serde_json::json!({ "t": "pm.begin", "id": "pm1", "kind": kind, "mode": mode, "teamStyle": 1,
                 "map": "", "me": 0, "players": [
                     { "id": "a", "name": "Ann", "team": 0, "character": "", "skin": "", "bot": false },
-                    { "id": "b", "name": "Bob", "team": 0, "character": "", "skin": "", "bot": false },
-                    { "id": "c", "name": "Cy", "team": 1, "character": "", "skin": "", "bot": false },
+                    { "id": "b", "name": "Bob", "team": 1, "character": "", "skin": "", "bot": false },
+                    { "id": "c", "name": "Cy", "team": 0, "character": "", "skin": "", "bot": false },
                     { "id": "d", "name": "Di", "team": 1, "character": "", "skin": "", "bot": false },
                 ] })
-            .to_string()
         };
-        w.borrow_mut().events = vec![NetEvent::Msg(begin("lobby", None))];
+        w.borrow_mut().events = vec![NetEvent::Msg(begin("lobby", None).to_string())];
         h.frame(prefs(true), 20.0);
         assert_eq!(last(&w), Some((Some(PresenceStatus::TwoVTwo), vec![])));
         w.borrow_mut().events = vec![msg(&ServerMessage::PmEnd { why: PmEndWhy::Left, name: String::new() })];
         h.frame(prefs(true), 30.0);
-        w.borrow_mut().events = vec![NetEvent::Msg(begin("queue", Some("chaos")))];
+        // A queue pick phase belongs to a found set. One opponent's unavailable pick opens it.
+        h.queue_open(vec![QueueMode::Chaos], 31.0);
+        // NetPort attributes events to the old lobby until the service sends its close.
+        let mut events = vec![NetEvent::Closed(ClosedWhy::Left)];
+        events.extend(queue_ready("a"));
+        w.borrow_mut().events = events;
+        h.frame(prefs(true), 32.0);
+        assert!(h.client.as_ref().is_some_and(|c| c.ready));
+        lock_and_search(&mut h);
+        let next = begin("queue", Some("chaos"));
+        let mut players = next["players"].clone();
+        players[0]["character"] = "shaggy".into();
+        players[1]["character"] = "jake".into();
+        players[2]["character"] = "taz".into();
+        let found = serde_json::json!({ "t": "queue.found", "match": "pm1", "mode": "chaos", "mapPick": 0,
+            "players": players, "repick": true, "me": 0 });
+        w.borrow_mut().events = vec![NetEvent::Msg(found.to_string()), NetEvent::Msg(next.to_string())];
         h.frame(prefs(true), 40.0);
+        assert!(h.pending_pre_match().is_some_and(|p| p.mode == Some(QueueMode::Chaos)));
         assert_eq!(last(&w), Some((Some(PresenceStatus::TwoVTwo), vec![QueueMode::Chaos])));
     }
 

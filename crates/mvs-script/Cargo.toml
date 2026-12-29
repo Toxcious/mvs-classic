@@ -1,6 +1,6 @@
 [package]
 name = "mvs-script"
-description = "Deterministic Wasm callbacks for opt-in Lab fighters."
+description = "Deterministic Wasm callbacks for opt-in fighters, stages, mutators and modes."
 edition.workspace = true
 version.workspace = true
 license.workspace = true

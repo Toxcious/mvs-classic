@@ -1,7 +1,8 @@
 # mvs-script
 
-Custom fighters load compiled WebAssembly with `compile`. This crate knows
-nothing about combat. The simulation owns words, the budget remaining for this tick, the fault
+Custom fighters load WebAssembly with `compile`. Stages, mutators and modes use
+`compile_world` with their own [interfaces](#stages-mutators-and-modes).
+The simulation owns words, the budget remaining for this tick, the fault
 history and the final decision whether to accept the entire returned batch.
 
 - `src/lib.rs` defines the boundary. To add a phase, extend `Phase`, check its export and call
@@ -10,12 +11,51 @@ history and the final decision whether to accept the entire returned batch.
   `src/runtime.rs` resolves imports and exports and verifies that the module instantiates.
 - `src/host.rs` stages scalar accesses and commands. New imports need a signature, phase and
   bounds checks, a work charge before access and a transactional return path.
+- `src/world.rs` defines the world snapshots and the commands each kind of script can submit.
+  `src/tests/world.rs` exercises isolation, rollback, metering and rejected batches.
 - `src/tests.rs` runs the built Spark guest and synthetic fault cases through the real engine.
   Run `cargo test --release -p mvs-script -- --nocapture` to print the measured callback costs.
 
+## Stages, mutators and modes
+
+A world script exports `tick()` returning nothing, and a fixed 64 KiB memory called
+`memory`. It shares the [Wasm limits](#accepted-profile) and [work charges](#calls-and-rollback)
+with fighters. Import functions from just the selected interface. The loader checks every
+import, including unused imports. Each argument and each read result is an `i32`.
+Commands and writes return nothing.
+
+| All three interfaces | Meaning |
+|---|---|
+| `input(field)` | 0 tick, 1 seed, 2 hazards enabled, 3 phase, 4 player count, 5 object count, 6 event count |
+| `setting(index)` | One of eight settings in the tick snapshot |
+| `player(row, field)`, `object(row, field)`, `event(row, field)` | A frozen field, 0 through 7, in simulation order |
+| `read_i32(index)`, `write_i32(index, value)` | Private words. Reads see earlier writes in this tick |
+| `signal(id)` | Request a cue. Scripts cannot read presentation state |
+
+Indices start at zero. Check row counts before reading. The runtime accepts at most
+32 player rows, 256 objects, 256 events and 1,024 words. The caller supplies the rows
+and defines what their fields mean. The seed and tick retain all 32 bits. To make
+repeatable random decisions, keep an evolving state in a word.
+
+| Interface | Additional commands | Limits |
+|---|---|---|
+| `mvs_stage_v1` | `move(object, x, y)`, `rotate(object, centidegrees)`, `enable(object, active)`, `timer(object, ticks)` | One of each per object. Rotation within ±36,000, active 0 or 1, timer 0 through 65,535 |
+| `mvs_stage_v1` | `phase(value)` | One nonnegative phase |
+| `mvs_mutator_v1` | `effect(index, x, y)` | Index 0 through 255 |
+| `mvs_mode_v1` | `score(team, points)`, `finish(team)` | Team 0 through 31, one award of 1 through 65,535 per team and one finish |
+
+Coordinates must fit ±65,535. The runtime accepts up to 32 commands in one tick,
+including signals. See [Switchyard](../mvs-stage/src/logic/switchyard.wat) for a stage example.
+The simulation checks the returned commands against its own objects, teams, bindings
+and capacity before accepting the whole batch and its word changes. An invalid
+read, duplicate exclusive command, exhausted budget or trap discards the batch.
+Budget charges survive failure. Keep the script's accepted words and fault status
+with the match for rollback. The VM restores its memory and written globals on
+every call, including after a trap.
+
 ## Accepted profile
 
-The module exports `before_control()`, `hit_given(f32)` and one fixed 64 KiB memory called
+The fighter module exports `before_control()`, `hit_given(f32)` and one fixed 64 KiB memory called
 `memory`. Optional callbacks are `contact(i32, i32, f32)`, `hit_taken(f32)`,
 `outcome(i32, i32)`, `team_outcome(i32, i32, i32)`, `on_signal(i32, i32)` and
 `on_actor(i32, i32, i32, i32)`. All callbacks return nothing. Import only functions in `mvs_v1`.

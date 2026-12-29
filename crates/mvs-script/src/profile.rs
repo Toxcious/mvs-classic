@@ -1,5 +1,6 @@
 //! Accepted Wasm subset. Check the whole module, including unused functions,
 //! before asking Cranelift to compile it. Wasmtime also validates Wasm typing.
+use crate::{Interface, world};
 use wasmparser::{BlockType, DataKind, ExternalKind, Operator, Parser, Payload, TypeRef, ValType};
 
 const IMPORTS: &[&str] = &[
@@ -89,10 +90,18 @@ fn height(i: usize, calls: &[Vec<usize>], memo: &mut [Option<usize>]) -> Result<
     Ok(h)
 }
 
-pub(super) fn check(bytes: &[u8]) -> Result<Vec<String>, String> {
+const FIGHTER_CALLBACKS: &[&str] =
+    &["before_control", "hit_given", "contact", "hit_taken", "outcome", "on_signal", "on_actor", "team_outcome"];
+
+pub(super) fn check(bytes: &[u8], interface: Option<Interface>) -> Result<Vec<String>, String> {
     if bytes.len() > 1024 * 1024 {
         return Err("module exceeds 1 MiB".into());
     }
+    let (abi, common, specific, callbacks) = match interface {
+        None => ("mvs_v1", IMPORTS, &[][..], FIGHTER_CALLBACKS),
+        Some(role) => (role.namespace(), world::COMMON, role.commands(), &["tick"][..]),
+    };
+    let max_imports = common.len() + specific.len();
     let mut calls = Vec::new();
     let mut imports = 0;
     let mut memories = 0;
@@ -120,11 +129,14 @@ pub(super) fn check(bytes: &[u8]) -> Result<Vec<String>, String> {
                 for item in list.into_imports() {
                     let imp = item.map_err(bad)?;
                     imports += 1;
-                    if imports as usize > IMPORTS.len() {
-                        return Err(format!("too many imports (maximum {})", IMPORTS.len()));
+                    if imports as usize > max_imports {
+                        return Err(format!("too many imports (maximum {max_imports})"));
                     }
-                    if !matches!(imp.ty, TypeRef::Func(_)) || imp.module != "mvs_v1" || !IMPORTS.contains(&imp.name) {
-                        return Err("expected only known mvs_v1 function imports".into());
+                    if !matches!(imp.ty, TypeRef::Func(_))
+                        || imp.module != abi
+                        || !(common.contains(&imp.name) || specific.contains(&imp.name))
+                    {
+                        return Err(format!("expected only known {abi} function imports"));
                     }
                 }
             }
@@ -162,18 +174,7 @@ pub(super) fn check(bytes: &[u8]) -> Result<Vec<String>, String> {
                     }
                     match e.kind {
                         ExternalKind::Global if e.name != "on_actor" => exported.push((e.index, e.name.to_owned())),
-                        ExternalKind::Func
-                            if matches!(
-                                e.name,
-                                "before_control"
-                                    | "hit_given"
-                                    | "contact"
-                                    | "hit_taken"
-                                    | "outcome"
-                                    | "on_signal"
-                                    | "on_actor"
-                                    | "team_outcome"
-                            ) && e.index >= imports => {}
+                        ExternalKind::Func if callbacks.contains(&e.name) && e.index >= imports => {}
                         ExternalKind::Memory if e.name == "memory" => {}
                         _ => return Err(format!("unsupported export {}", e.name)),
                     }

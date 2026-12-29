@@ -226,7 +226,7 @@ pub enum OnlineEvent {
     PreMatch(PreMatchEvent),
 }
 
-/// The local roster checked for a join. An empty, verified roster is the original queue.
+/// The local roster checked for a join. The queue stays open to players with different rosters.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum FighterPool {
     #[default]
@@ -468,6 +468,8 @@ pub enum PreMatchEvent {
     MatchmakingStarted,
     /// The search was cancelled (onMatchmakingCancel: OnMatchmakingCancel PM@81099).
     MatchmakingCancel,
+    /// A queued fighter isn't available to everyone. The host opened a new pick on the shared roster.
+    Repick,
     /// The queue found the match (onAllPlayersRegistered: OnAllPlayersRegisgeredForMatch).
     AllRegistered(Box<Registered>),
     /// A party's search started on the leader's page (partyStarted: state 11).
@@ -494,6 +496,8 @@ pub enum PreMatchCmd {
     LocalPreview(NetPick),
     /// HandleCharacterConfirmed, and the timer's HandleTimerExpired (localLocked).
     LocalLocked(NetPick),
+    /// A custom queue pick is ready only when the player has also confirmed an original fighter.
+    QueueLocked { primary: NetPick, backup: NetPick },
     /// The pick taken back (localUnlocked: state 4's Back, the cancel of state 5).
     LocalUnlocked,
     /// The four slots ('' an empty one: HandlePerkSelected PM@31031).

@@ -19,18 +19,23 @@ plain_struct!(StageTimer {
 plain_struct!(StageSolid {
     "act" = m.act, "dx" = m.dx, "dy" = m.dy, "enabled" = enabled, "ev" = m.ev, "fresh" = fresh, "id" = id,
     "mx" = m.mx, "my" = m.my, "owner" = m.owner, "tpx" ~ m.tpx, "tpy" ~ m.tpy, "vx" = m.vx, "vy" = m.vy,
+    "angle" ~ rotation.angle, "delta" ~ rotation.delta,
 });
 
 /// `StageRun` whole, or `None` where the World has none (the key is then absent from the rest).
 pub fn run_put(r: &StageState, x: &Wx) -> Value {
     let boxes = r.boxes.iter().map(|b| box_put(r, b, x)).collect();
-    obj(vec![
+    let mut keys = vec![
         ("actors", Value::List(r.actors.iter().map(|a| actor_put(a, x)).collect())),
         ("boxes", Value::List(boxes)),
         ("s", own_put(&r.s, x)),
         ("solids", r.solids.to_value(x)),
         ("timers", r.timers.to_value(x)),
-    ])
+    ];
+    if let Some(state) = x.w.stage_logic() {
+        keys.push(("logic", Value::Str(serde_json::to_string(state).expect("integer stage state"))));
+    }
+    obj(keys)
 }
 
 /// Sets `w`'s stage run from its record: the World's construction made the actors' classes and the stage's own
@@ -41,7 +46,7 @@ pub fn run_load(w: &mut World, v: &Value, l: &mut Lx) {
         return;
     };
     let Some(ob) = as_obj(v, l) else { return };
-    check_keys(ob, &["actors", "boxes", "s", "solids", "timers"], l);
+    check_keys(ob, &["actors", "boxes", "s", "solids", "timers", "logic"], l);
     let key = |n: &str, l: &mut Lx, f: &mut dyn FnMut(&Value, &mut Lx)| match ob.get(n) {
         Some(v) => l.at(n, |l| f(v, l)),
         None => l.miss(format_args!("key {n} absent")),
@@ -51,6 +56,14 @@ pub fn run_load(w: &mut World, v: &Value, l: &mut Lx) {
     key("s", l, &mut |v, l| own_load(&mut r.s, v, l));
     key("boxes", l, &mut |v, l| boxes_load(r, v, l));
     key("actors", l, &mut |v, l| actors_load(r, v, l));
+    if let Some(value) = ob.get("logic") {
+        let state = text(value, l).and_then(|s| serde_json::from_str(s).ok());
+        if !state.is_some_and(|s| w.restore_stage_logic(s)) {
+            l.miss("stage logic differs from the bound layout");
+        }
+    } else if w.stage_logic().is_some() {
+        l.miss("missing stage logic");
+    }
 }
 
 /// A box whole (`PlatformBox`'s keys), its `s` the solid written whole as stateOf writes an object no list holds.
@@ -209,6 +222,9 @@ fn run_of_put(r: &PlatformRun, data: Option<&Platform>, x: &Wx) -> Value {
                 d.curves.iter().map(|c| obj(vec![("d", nums(&c.d)), ("duration", Value::Num(c.duration))])).collect();
             o.push(("d".to_owned(), obj(vec![("curves", Value::List(curves)), ("start", nums(&d.start))])));
         }
+        Some((None, None)) if x.w.stage_logic().is_some() => {
+            o.push(("d".to_owned(), Value::Null));
+        }
         _ => x.unmapped("a moving platform's data"),
     }
     Value::Obj(Obj::new(o))
@@ -264,7 +280,10 @@ pub fn platforms_load(w: &mut World, v: &Value, l: &mut Lx) {
                         .as_mut()
                         .and_then(|r| r.platforms.iter_mut().find(|r| i32::try_from(r.index) == Ok(index)));
                     match run {
-                        Some(r) => run_of_load(r, rv, l),
+                        Some(r) => {
+                            run_of_load(r, rv, l);
+                            p.last_move_z = Some(r.last_move_z);
+                        }
                         None => l.miss("a platform run the World has none of"),
                     }
                 });

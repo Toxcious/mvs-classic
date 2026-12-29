@@ -396,6 +396,13 @@ fn a_bot_match_is_the_same_twice_and_with_rollbacks() {
         assert_eq!(hash_of(&w), *want, "tick {t}: the hash differs from the straight run's");
     }
     assert!(rolls > 100, "{rolls} rollbacks");
+    // Loading an earlier snapshot leaves no field from the later sea or weather state behind.
+    let book = mvs_sim_trace::Book::new(&w.data);
+    let record = mvs_sim_trace::frame_of(&w, &book, &[], &[]);
+    let mut restored = World::new(w.data.clone(), 57, &w.setup).unwrap();
+    let loaded = mvs_sim_trace::load_frame(&mut restored, &book, &record.frame);
+    assert!(!loaded.misses.iter().any(|k| k.contains("stageRun")), "{:?}", loaded.misses);
+    assert_eq!(hash_of(&restored.stage_run), hash_of(&w.stage_run));
 }
 
 /// Steps a copy of `w` (no flow) to the next geyser's tell: its tick and its vent (sim x).

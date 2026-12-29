@@ -271,13 +271,12 @@ impl Plan {
         Ok(())
     }
 
-    pub(crate) fn bind_audio(&self, world: &World, audio: &mut mvs_audio::Audio) {
-        let banks = world.players.iter().enumerate().filter_map(|(i, &id)| {
+    pub(crate) fn audio_banks<'a>(&'a self, world: &'a World) -> impl Iterator<Item = (i32, &'a Bank)> {
+        world.players.iter().enumerate().filter_map(move |(i, &id)| {
             let f = world.fighter(id);
             let bank = self.audio_bank(world.names.str(f.ch), i)?;
             (!bank.is_empty() || !bank.events.is_empty()).then_some((f.id, bank))
-        });
-        audio.bind_packages(world.flow.tick.unsigned_abs(), banks);
+        })
     }
 }
 

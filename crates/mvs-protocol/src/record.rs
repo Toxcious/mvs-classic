@@ -38,7 +38,8 @@ pub struct FactPlayer {
     pub bot: bool,
 }
 
-/// What the host core knows of a match itself. `map`: a lobby's MapData name; '' for a queue match.
+/// What the host core knows of a match itself. `map` holds the lobby or package
+/// draw and is empty when the games resolve a queue draw from the build.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecordFacts {
     pub id: String,

@@ -460,7 +460,7 @@ pub fn custom_depth_state() -> DepthKey {
 
 /// FMeshPassProcessor::ComputeMeshCullMode on UE's D3D11 rasterizer (FrontCounterClockwise true): CM_None for a
 /// two-sided material, else CM_CW (D3D11 back) or, mirrored, CM_CCW (front).
-fn raster_key(two_sided: bool, mirrored: bool) -> RasterKey {
+pub(crate) fn raster_key(two_sided: bool, mirrored: bool) -> RasterKey {
     let cull = if two_sided {
         D3D11_CULL_NONE
     } else if mirrored {

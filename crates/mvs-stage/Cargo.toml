@@ -12,6 +12,15 @@ serde_json.workspace = true
 thiserror.workspace = true
 mvs-data.workspace = true
 mvs-math.workspace = true
+mvs-pak.workspace = true
+mvs-script = { path = "../mvs-script" }
+png.workspace = true
+sha2.workspace = true
+toml = { version = "0.8", default-features = false, features = ["parse", "display"] }
+zstd.workspace = true
+
+[build-dependencies]
+wat = "=1.264.0"
 
 [dev-dependencies]
 mvs-sim = { path = "../mvs-sim" }

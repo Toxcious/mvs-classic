@@ -19,7 +19,8 @@ Posing is render code, not sim: it may compute in `f32`, and is checked against 
 6. `src/actors.rs` and `src/actor_view.rs`: the projectiles' and items' views.
 7. `src/chars/mod.rs`: `CharRender`, what one character's module adds to the shared view, and the `ENTRIES` and
    `RULES` tables; one file per character in `src/chars/`.
-8. `src/camera.rs`: `MatchCamera`, the match camera and its shake.
+8. `src/camera.rs` holds `MatchCamera`, the match camera and its shake. A player stage's active focus joins
+   the tracker spheres. Its moving bounds update the framing and the camera clamp from the current World.
 
 ## How it flows
 1. `ViewPoser::new_local` makes a view per fighter from the World and the store at the match's start.

@@ -29,7 +29,7 @@ use std::time::UNIX_EPOCH;
 
 use indexmap::{IndexMap, IndexSet};
 use mvs_pak::deps::Reads;
-use mvs_pak::mods::{ModFailure, ModInfo, ModLeftOut, ModReport, ModTarget};
+use mvs_pak::mods::{Cosmetics, ModFailure, ModInfo, ModLeftOut, ModList, ModReport, ModTarget};
 use mvs_pak::{BuildPaths, PakSet, setup};
 use mvs_store::layer::{LAYER_FORMAT, LayerManifest, LayerMod, read_layer, write_layer};
 use mvs_store::manage::{Asked, clean_store, read_manifest, staleness, write_synced};
@@ -45,7 +45,7 @@ use crate::run::store_lock::StoreLock;
 use crate::run::{Hooks, ImportError, ImportOptions, KindStatus, KindSummary, Switch, run_id, run_wave};
 
 pub use looks::LookOverlay;
-pub use view::{GAMEPLAY_CLASSES, LOOKS_SAME, LOOKS_UNUSED, ModFile, Taken, look_part, part_of};
+pub use view::{GAMEPLAY_CLASSES, LOOKS_SAME, LOOKS_UNUSED, ModFile, Taken, is_relaunch, look_part, part_of};
 
 /// The layer's folder inside a store folder.
 pub fn layer_dir(store: &Path) -> PathBuf {
@@ -104,6 +104,16 @@ pub fn apply_mods(
     let paths = Arc::new(BuildPaths::from_paks(beta).map_err(|e| ImportError::Paks(e.to_string()))?);
     let catalog_file = base.catalog.as_ref().expect("a current store names its catalog");
     let base_catalog = crate::run::read_catalog(&dir.join(catalog_file))?;
+    // A rebuild can take minutes. Never publish old bytes with a replacement file's
+    // timestamp, or keep a cosmetic that became part of a package during the build.
+    let stamps = || {
+        mods.iter()
+            .map(|p| {
+                (modified_ms(p), source_hint(p), is_relaunch(p), p.parent().and_then(mvs_pak::mods::manifest_kind))
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = stamps();
     let view = view::open(beta, &paths, &base_catalog, mods).map_err(ImportError::Paks)?;
     let total = view.headers.len() as u64;
     progress(Progress { phase: Phase::Catalog, kind: None, done: 0, total, bytes: 0 });
@@ -194,6 +204,9 @@ pub fn apply_mods(
         base: base.kinds.iter().map(|(k, r)| (k.clone(), r.file.clone())).collect(),
         kinds: next.kinds,
     };
+    if stamps() != before {
+        return Err(ImportError::Kinds("the cosmetic files changed during the import".into()));
+    }
     write_layer(&layer, &manifest)?;
     clean_store(&layer, Some(&manifest.as_manifest()), &|_| false)?;
     let text = serde_json::to_vec_pretty(&report).map_err(|e| ImportError::Kinds(format!("the report: {e}")))?;
@@ -224,7 +237,23 @@ fn clear_layer(dir: &Path) -> Result<(), ImportError> {
 
 /// The manifest's line of a mod.
 fn layer_mod(path: &Path, info: &ModInfo) -> LayerMod {
-    LayerMod { file: info.file.clone(), bytes: info.bytes, hash: info.hash.clone(), modified: modified_ms(path) }
+    LayerMod {
+        file: info.file.clone(),
+        bytes: info.bytes,
+        hash: info.hash.clone(),
+        modified: modified_ms(path),
+        source: source_hint(path),
+        relaunch: is_relaunch(path),
+    }
+}
+
+// Do not write a player's full path into a layer. If the hash function changes, the
+// timestamp shortcut is lost and the usual content check verifies the pak instead.
+fn source_hint(path: &Path) -> Option<u64> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut source = DefaultHasher::new();
+    path.canonicalize().ok()?.hash(&mut source);
+    Some(source.finish())
 }
 
 /// A file's last write time in milliseconds since 1970 (0 when it does not read).
@@ -446,6 +475,22 @@ fn fighter_names(dir: &Path, base: &Manifest) -> IndexMap<String, String> {
     out
 }
 
+/// Read the launcher's cosmetic selection without migrating files or writing the list.
+/// With no profile, take every unambiguous cosmetic in name order.
+pub fn profile_paks(root: &Path, data: Option<&Path>) -> Result<Vec<PathBuf>, String> {
+    let mut list = match data {
+        Some(dir) => ModList::read(&dir.join("mods.json")).map_err(|e| format!("cannot read mods.json: {e}"))?,
+        None => ModList::default(),
+    };
+    if !list.use_mods {
+        return Ok(Vec::new());
+    }
+    let found =
+        Cosmetics::read(root, &list).ok_or_else(|| format!("cannot read the mods folder {}", root.display()))?;
+    found.reconcile(&mut list, |_| false);
+    Ok(list.mods.iter().filter(|m| m.on).filter_map(|m| found.path(&m.file).map(Path::to_owned)).collect())
+}
+
 /// Whether the layer in `store` was built from exactly `mods` (files, sizes, hashes) over the base store as it is
 /// now (each kind's version and build): false means `apply_mods` has to run before the game starts.
 pub fn mods_current(store: &Path, mods: &[PathBuf]) -> bool {
@@ -454,7 +499,24 @@ pub fn mods_current(store: &Path, mods: &[PathBuf]) -> bool {
         return !layer.exists();
     }
     let (Ok(Some(l)), Ok(Some(base))) = (read_layer(&layer), read_manifest(store)) else { return false };
-    if !l.current_for(&base) || l.mods.len() != mods.len() {
+    matches_layer(&layer, &l, &base, mods)
+}
+
+/// Check the exact layer this game opened, even if a different one has since been published.
+pub fn matches_open_store(store: &mvs_store::Store, mods: &[PathBuf]) -> bool {
+    match store.mods_layer() {
+        None => mods.is_empty(),
+        Some(layer) => matches_layer(&layer_dir(store.dir()), layer, store.manifest(), mods),
+    }
+}
+
+fn matches_layer(dir: &Path, l: &LayerManifest, base: &Manifest, mods: &[PathBuf]) -> bool {
+    if mods.is_empty() || !l.current_for(base) || l.mods.len() != mods.len() {
+        return false;
+    }
+    if !l.kinds.values().all(|r| {
+        Path::new(&r.file).file_name() == Some(r.file.as_ref()) && mvs_store::manage::pack_complete(&dir.join(&r.file))
+    }) {
         return false;
     }
     // each kind of the registry the base holds at the version this importer builds
@@ -464,11 +526,12 @@ pub fn mods_current(store: &Path, mods: &[PathBuf]) -> bool {
     mods.iter().zip(&l.mods).all(|(p, m)| {
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let Ok(meta) = std::fs::metadata(p) else { return false };
-        if name != m.file || meta.len() != m.bytes {
+        if name != m.file || meta.len() != m.bytes || is_relaunch(p) != m.relaunch {
             return false;
         }
-        // the write time first; the hash only when it moved
-        modified_ms(p) == m.modified || mvs_pak::mods::hash_file(p).is_ok_and(|(_, h)| h == m.hash)
+        // A pak in another folder can have the same name, length and archive timestamp.
+        (m.modified != 0 && modified_ms(p) == m.modified && m.source.is_some() && source_hint(p) == m.source)
+            || mvs_pak::mods::hash_file(p).is_ok_and(|(_, h)| h == m.hash)
     })
 }
 

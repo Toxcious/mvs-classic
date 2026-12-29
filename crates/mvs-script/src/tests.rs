@@ -2,6 +2,7 @@
 use crate::{Budget, Commands, Fault, Phase, View, compile};
 
 mod actor;
+mod world;
 
 const fn input(pressed: u32) -> Phase {
     Phase::BeforeControl {

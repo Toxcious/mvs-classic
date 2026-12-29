@@ -37,6 +37,9 @@ mod finn_aim_gems;
 mod finn_shop;
 mod fire_wall_gate_paths;
 mod forced_turn_paths;
+mod freight;
+#[cfg(feature = "custom-fighters")]
+mod freight_combined;
 mod friendly_fire;
 mod frost;
 mod garnet_c;
@@ -87,6 +90,7 @@ mod recovery_stun_paths;
 mod reindog_spin_paths;
 mod rick_actors;
 mod rick_portals;
+mod rotation;
 mod round_trip;
 mod self_branch;
 mod shaggy_shockwave_paths;

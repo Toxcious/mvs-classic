@@ -180,7 +180,7 @@ pub fn target(w: &World, me: FighterId) -> Option<FighterId> {
 
 /// The fighter is off the stage: in the air outside the floor's span or below its top.
 pub fn off_stage(w: &World, f: FighterId) -> bool {
-    let g = &w.stage.ground;
+    let g = crate::ai::support::nearest(w, f);
     let b = &w.fighter(f).body;
     !b.on_floor
         && (b.x < math::narrow(g.left) || b.x > math::narrow(g.right) || b.y < math::narrow(g.top) - BELOW_FLOOR)
@@ -244,7 +244,7 @@ pub struct View {
 pub fn view(w: &World, me: FighterId) -> View {
     let m = w.fighter(me);
     let (mx, my) = (m.body.x, m.body.y);
-    let g = &w.stage.ground;
+    let g = crate::ai::support::nearest(w, me);
     let centre = math::narrow((g.left + g.right) / 2.0);
     // toward the stage's centre, toward the target, away from it
     let s = side(centre - mx, m.body.facing_dir);

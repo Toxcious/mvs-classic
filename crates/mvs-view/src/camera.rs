@@ -467,6 +467,8 @@ pub struct CameraRig {
     ctl: [f64; 2],
     cbr: [f64; 2],
     inset: [f64; 3],
+    /// Player stages can move or resize the entire arena between ticks.
+    stage_corners: Option<[[f64; 2]; 2]>,
     /// CameraCenter OriginalCameraAngle, ShrunkCameraAngle and CameraAngle.
     angle0: f64,
     angle1: f64,
@@ -530,6 +532,7 @@ impl CameraRig {
             ctl: tl,
             cbr: br,
             inset: [bb.y[1] - tl[0], bb.z[1] - tl[1], br[1] - bb.z[0]],
+            stage_corners: None,
             angle0,
             angle1: stage.camera_shrunk_angle.unwrap_or(angle0),
             angle: angle0,
@@ -551,6 +554,13 @@ impl CameraRig {
         self.ctl[1] = f64::from(blast.top) - self.inset[1];
         self.cbr[0] = -f64::from(blast.right) + self.inset[0];
         self.cbr[1] = f64::from(blast.bottom) + self.inset[2];
+    }
+
+    fn set_stage_corners(&mut self, bounds: Option<mvs_sim::world::blast::BlastCorners>) {
+        self.stage_corners = bounds.and_then(|b| {
+            let (tl, br) = (b.top_left.map(f64::from), b.bottom_right.map(f64::from));
+            (tl[0] > br[0] && tl[1] > br[1]).then_some([tl, br])
+        });
     }
 
     /// SetCameraMovement(Eased) (ubergraph 18835): UseEasedMovement, read only by the SelectTransform between the eased
@@ -615,10 +625,11 @@ impl CameraRig {
         let mut arm = self.arm_default;
         let (mut mid_y, mut mid_z) = (self.c[1], self.c[2]);
         if self.count >= 1 {
-            let top_y = (self.max_y + self.edge_h).min(self.tl[0]);
-            let top_z = (self.max_z + self.edge_top).min(self.tl[1]);
-            let bot_y = (self.min_y - self.edge_h).max(self.br[0]);
-            let bot_z = (self.min_z - self.edge_bottom).max(self.br[1]);
+            let [tl, br] = self.stage_corners.unwrap_or([self.tl, self.br]);
+            let top_y = (self.max_y + self.edge_h).min(tl[0]);
+            let top_z = (self.max_z + self.edge_top).min(tl[1]);
+            let bot_y = (self.min_y - self.edge_h).max(br[0]);
+            let bot_z = (self.min_z - self.edge_bottom).max(br[1]);
             let tan = dtan(self.fov / 2.0);
             let by_w = ((top_y - bot_y) / 2.0 + PAD) / tan;
             let by_h = ((top_z - bot_z) / 2.0 + PAD) * self.aspect / tan;
@@ -674,7 +685,7 @@ impl CameraRig {
 
     /// ClampCameraMoveToBlastBox.
     fn clamp_to_blast_box(&self, mut x: f64, mut y: f64, mut z: f64, angle: f64) -> [f64; 3] {
-        let ([tl_y, tl_z], [br_y, br_z]) = (self.ctl, self.cbr);
+        let [[tl_y, tl_z], [br_y, br_z]] = self.stage_corners.unwrap_or([self.ctl, self.cbr]);
         let (bb_w, bb_h) = (tl_y - br_y, tl_z - br_z);
         let mut fr = self.frustum(x, y, z, angle);
         let (wb, hb) = (fr.w - bb_w, fr.h - bb_h);
@@ -697,7 +708,7 @@ impl CameraRig {
         } else if right && wb <= 0.0 {
             y += br_y - fr.br_y;
         } else if wb > 0.0 {
-            y = 0.0;
+            y = if self.stage_corners.is_some() { (tl_y + br_y) / 2.0 } else { 0.0 };
         }
         [x, y, z]
     }
@@ -950,6 +961,12 @@ impl MatchCamera {
             self.rig.set_blast_shrink(f64::from(w.flow.blast_shrink), &w.stage.blast);
         }
         self.shrink_shown = w.flow.blast_shrink_tick;
+        // Player stages can translate the whole arena. Read both corners
+        // from the restored box each tick so a rewind undoes the movement.
+        let moving = w.stage_logic().is_some()
+            && w.flow.blast_shrink_tick < 0
+            && (w.stage.ko_box.y != w.stage.ko_box0.y || w.stage.ko_box.z != w.stage.ko_box0.z);
+        self.rig.set_stage_corners(moving.then(|| mvs_sim::world::blast::blast_corners(w)));
         // AABB Add keeps dead fighters (frozen by DisableMovement): in a 1v1 RemoveCameraFocus never unregisters them
         // (it needs more than 2 registered actors), so the camera holds on the KO point until the respawn; with more
         // fighters the dead one leaves 0.5 s after the ring-out and is back at its respawn. Before a fighter's intro
@@ -961,6 +978,11 @@ impl MatchCamera {
         let now = &mut self.now;
         spheres.clear();
         now.clear();
+        // The stage may widen the fighters' framing. Treat its focus like a
+        // tracker sphere so it cannot take over an empty intro or register a KO.
+        if let Some(point) = w.stage_camera() {
+            spheres.push(point.map(f64::from));
+        }
         // (the fighters in the World's order: a minion is never on the camera, its on_camera false)
         // Unverified: a destroyed mode pawn leaves the feed with its record; PFGCamera's registration of it is native
         // and not read.
@@ -1058,6 +1080,37 @@ fn tracker_z(w: &World, f: FighterId) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stage_focus_keeps_fighters_and_the_clamp_follows_the_live_arena() {
+        let data: StageData = serde_json::from_value(serde_json::json!({
+            "name":"test", "units":"cm", "meshes":[], "materials":{}, "spawns":[], "respawns":[],
+            "waypoints":[], "lights":[], "postProcess":[],
+            "floor":{"center":[0,0,0],"halfExtent":[1,1,1],"top":0,"tags":[]},
+            "skyLight":{"cubemap":"","intensity":1,"color":[1,1,1],"lowerHemisphere":[0,0,0]},
+            "blastBoxes":{"CollisionComp":{"center":[0,0,0],"halfExtent":[1,5000,3500],
+                "y":[-5000,5000],"z":[-3500,3500]}},
+            "blastBoxCorners":{"topLeft":[5000,3500],"bottomRight":[-5000,-3500]},
+            "camera":{"CameraFOV":26}, "cameraCenter":[9000,0,0]
+        }))
+        .unwrap();
+        let mut rig = CameraRig::new(&data, 100., 50.);
+        let point = [[2000., 500.]];
+        rig.tick(&[], &point);
+        assert_eq!(rig.c, [9000., 0., 0.]);
+        let fighter = CameraTarget { x: -250., ..CameraTarget::default() };
+        for _ in 0..10 {
+            rig.tick(&[fighter], &point);
+        }
+        assert_eq!((rig.count, rig.min_y, rig.max_y), (1, -1600., 250.));
+        rig.set_stage_corners(Some(mvs_sim::world::blast::BlastCorners {
+            top_left: [6000., 1500.],
+            bottom_right: [2000., -1500.],
+        }));
+        assert_eq!(rig.clamp_to_blast_box(30000., 0., 0., 0.)[1], 4000.);
+        rig.set_stage_corners(None);
+        assert_eq!(rig.clamp_to_blast_box(30000., 0., 0., 0.)[1], 0.);
+    }
 
     #[test]
     fn a_paused_seek_frames_the_fighters_before_another_tick() {

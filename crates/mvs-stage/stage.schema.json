@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MVS Classic stage.toml",
+  "description": "One stage package. File references are relative to the manifest. Run stage check for byte limits, portable file names, references and asset validation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "id", "name", "version", "layout"],
+  "dependentRequired": { "script": ["logic"] },
+  "properties": {
+    "format": { "const": 1 },
+    "id": {
+      "description": "Stable, portable stage ID.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z0-9_-]+$",
+      "not": {
+        "pattern": "^(map_|custom_|stage_|m[0-9]{3}(_|$)|(con|nul|prn|aux|com[0-9]|lpt[0-9]|moonbridge|sky_arena_large|sky_arena_platforms_large|trophys_edge_large|treehouse|trophyroom|scoobydoo|trainingroom|training|rising)$)"
+      }
+    },
+    "name": { "type": "string", "minLength": 1, "maxLength": 96, "pattern": "\\S" },
+    "version": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "\\S" },
+    "author": { "type": "string", "maxLength": 96 },
+    "page": { "type": "string", "maxLength": 512, "pattern": "^https://\\S+$" },
+    "layout": { "$ref": "#/$defs/document" },
+    "scene": { "$ref": "#/$defs/document" },
+    "audio": { "$ref": "#/$defs/document" },
+    "logic": { "$ref": "#/$defs/document" },
+    "script": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["api", "module"],
+      "properties": {
+        "api": { "const": 1 },
+        "module": { "type": "string", "maxLength": 220, "pattern": "^[a-zA-Z0-9_ -][a-zA-Z0-9_ ./-]*\\.wasm$" }
+      }
+    }
+  },
+  "$defs": {
+    "document": { "type": "string", "maxLength": 220, "pattern": "^[a-zA-Z0-9_ -][a-zA-Z0-9_ ./-]*\\.json$" }
+  }
+}

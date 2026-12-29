@@ -4,7 +4,7 @@ use super::{Info, Plan};
 use mvs_render::menuscene::package::Loaded;
 pub(super) use mvs_render::menuscene::package::MenuPoses;
 use mvs_ui::{
-    bundle::{FighterInfo, SkinInfo, SkinRef},
+    bundle::{FighterInfo, MenuData, RosterEntry, SkinInfo, SkinRef},
     menu::{
         MenuView,
         custom_content::{CustomInfo, decorate},
@@ -77,6 +77,70 @@ fn skin_info(
     }
 }
 
+/// The imported menu remains untouched. A signature goes over the wire as
+/// this package's choice, then resolves back to the imported key at bind.
+pub(super) fn variant_menu(
+    menu: &MenuData,
+    h: &super::catalog::Header,
+    row: &mut RosterEntry,
+    available: impl Fn(&str) -> bool,
+) -> Option<FighterInfo> {
+    let base = h.base.as_deref()?;
+    let native = menu.roster.iter().find(|r| r.fighter.as_deref() == Some(base))?;
+    let mut info = menu.fighters.get(base)?.clone();
+    if !available(&h.id) {
+        row.portrait.clone_from(&native.portrait);
+        row.collections_portrait.clone_from(&native.collections_portrait);
+    }
+    if row.class.is_empty() {
+        row.class.clone_from(&native.class);
+    }
+    if row.kind.is_empty() {
+        row.kind.clone_from(&native.kind);
+    }
+    if row.property.is_empty() {
+        row.property.clone_from(&native.property);
+    }
+    if h.roster.difficulty.is_none() {
+        row.difficulty.clone_from(&native.difficulty);
+    }
+    if h.roster.background.is_none() {
+        row.background_color.clone_from(&native.background_color);
+    }
+    row.bio.clone_from(&native.bio);
+    info.slug.clone_from(&h.id);
+    info.display_name.clone_from(&h.name);
+    info.background_color.clone_from(&row.background_color);
+    info.collections_portrait.clone_from(&row.collections_portrait);
+    if let Some(perks) = &mut info.perks {
+        let mut signature = String::new();
+        let mut general = Vec::new();
+        for id in &perks.recommended {
+            if menu.perks.get(id).is_some_and(|p| p.category == 3) {
+                signature = format!("{}#{id}", h.id);
+            } else {
+                general.push(id.clone());
+            }
+        }
+        perks.recommended = std::iter::once(signature).chain(general).collect();
+        if let Some(list) = perks.lists.get_mut(3) {
+            for id in list {
+                if let Some(mut perk) = menu.perks.get(id).cloned() {
+                    *id = format!("{}#{id}", h.id);
+                    perk.slug.clone_from(id);
+                    perk.fighter = Some(h.id.clone());
+                    info.signatures.push(perk);
+                }
+            }
+        }
+    }
+    for m in &h.moves {
+        let icon = picture(&h.id, &m.icon, "", &available);
+        info.moves[&m.id] = serde_json::json!({"title":m.name,"description":m.description,"icon":icon});
+    }
+    Some(info)
+}
+
 pub(crate) fn menu_view(data: &Path, lab: bool, ui: &mut crate::app::UiShared, view: &mut MenuView) -> PreviewVoices {
     let Some(menu) = ui.menu.menu.as_ref() else { return PreviewVoices::default() };
     let plan = Plan::installed(data, lab).unwrap_or_default();
@@ -86,6 +150,12 @@ pub(crate) fn menu_view(data: &Path, lab: bool, ui: &mut crate::app::UiShared, v
         let slug = h.id.clone();
         let available = |key: &str| ui.list.lab_portraits.contains_key(key);
         row.collections_portrait = available(&slug).then(|| slug.clone());
+        if h.base.is_some() {
+            if let Some(info) = variant_menu(menu, h, &mut row, available) {
+                rows.push((row, info));
+            }
+            continue;
+        }
         let base = skin_info(&slug, "default", &h.name, true, &h.default_skin, available);
         let skin = SkinRef {
             name: base.name.clone(),

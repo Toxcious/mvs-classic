@@ -474,6 +474,7 @@ impl Weather {
         stage_key: &str,
         data: &mvs_data::stage::StageData,
         storm: f32,
+        profile: Option<mvs_stage::scene::Weather>,
     ) -> Result<bool> {
         let row = stage(stage_key);
         let at = WeatherAt { fade: at.fade * (1.0 - storm.clamp(0.0, 1.0)), ..*at };
@@ -481,8 +482,13 @@ impl Weather {
             return Ok(false);
         }
         let blizzard = self.blizzard;
-        let light =
-            at.time.filter(|t| *t != TimeOfDay::Rave).map(|t| self.light_at(fr.input.camera, t, stage_key, at.seed));
+        let light = at.time.filter(|t| *t != TimeOfDay::Rave).map(|t| {
+            if profile.is_some_and(|p| p.hide_disc) {
+                [-10., -10.]
+            } else {
+                self.light_at(fr.input.camera, t, stage_key, at.seed)
+            }
+        });
         if at.time == Some(TimeOfDay::Rave) && self.rave_frame.as_ref().is_none_or(|(k, _)| k != stage_key) {
             self.rave_frame = Some((stage_key.to_owned(), StageFrame::of(stage_key, data)));
         }
@@ -502,6 +508,19 @@ impl Weather {
                 continue;
             }
             let mut rows = rows(kind, &at, stage_key, &row);
+            if let Some(p) = profile {
+                match kind {
+                    WeatherKind::Rain | WeatherKind::Thunder => {
+                        rows[3][3] = p.lightning;
+                        rows[7][0] *= p.precipitation;
+                    }
+                    WeatherKind::Snow => {
+                        snow::profile(&mut rows, &at, p);
+                        rows[7][0] *= p.precipitation;
+                    }
+                    _ => {}
+                }
+            }
             if kind == WeatherKind::Snow {
                 rows[snow::BLIZZARD_ROW] = blizzard;
                 if let Some(t) = &self.sheets {

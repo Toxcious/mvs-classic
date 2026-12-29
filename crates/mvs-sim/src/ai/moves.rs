@@ -478,7 +478,8 @@ impl Task for FindRandomWaypoint {
         }
         let n = crate::real(u32::try_from(list.len()).expect("a few waypoints"));
         let pick = cx.bot.rand_int_range(0.0, n);
-        let v = list.get(index_of(pick)).map_or(ZERO, vec_of);
+        let fallback = if super::support::external(cx.w) { list.first() } else { None };
+        let v = list.get(index_of(pick)).or(fallback).map_or(ZERO, vec_of);
         set_vec(cx, "Waypoint", v);
         Step::Finish(true)
     }
@@ -494,6 +495,9 @@ pub struct SetWaypointForRecoveryOnly {
 
 impl Task for SetWaypointForRecoveryOnly {
     fn run(&mut self, cx: &mut Cx, _r: Resume) -> Step {
+        if super::support::external(cx.w) {
+            self.cached = None;
+        }
         if self.cached.is_none() {
             let want = crate::real(cx.w.fighter(cx.me).id) + 1.0;
             // InitializeCachedWaypoint @753: the first match returns

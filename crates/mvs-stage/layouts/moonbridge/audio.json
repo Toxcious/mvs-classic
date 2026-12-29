@@ -1,0 +1,25 @@
+{
+  "replace": true,
+  "music_map": "mus_map_lionwatch",
+  "layers": [
+    { "event": "amb_map_trophyroom_bed_main", "wide": true, "gain": -8, "pan": 0.12, "pan_curve": [0.14, 0, 0] },
+    { "event": "amb_map_treehouse_bed_main", "wide": true, "gain": -13, "gain_curve": [2.5, -2, 0], "pan": -0.46, "pan_curve": [0.25, 0, 0] },
+    { "event": "amb_map_m011_bed_wind", "gain": -5, "gain_curve": [0, 2, 1.6], "pan_curve": [0, 0, 0.15] },
+    { "event": "amb_map_treehouse_emit_treehouse_flag", "gain": -2, "gain_curve": [-2, 0, 0], "pan": 0.53, "pan_curve": [0.24, 0, 0] }
+  ],
+  "cues": [
+    {
+      "event": "sfx_cha_steven_emote_wipegem_sparkle",
+      "gain": -19,
+      "pan_curve": [0.18, 0, 0],
+      "first_tick": 124,
+      "resume_tick": 1510,
+      "quiet_only": true,
+      "sequence": [
+        { "pan": -0.41, "gap": 1435 },
+        { "pan": 0.25, "gap": 1970 },
+        { "pan": 0.57, "gap": 1622 }
+      ]
+    }
+  ]
+}

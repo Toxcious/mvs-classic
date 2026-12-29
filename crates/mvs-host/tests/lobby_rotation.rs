@@ -129,6 +129,13 @@ impl Lobby {
 
 /// p0 (the host, the leader) and p1 seated, p2.. in the line, Winner Stays On on and its first match started.
 fn rotation(n: usize) -> Lobby {
+    let mut l = before_start(n);
+    l.say(0, json!({ "t": "lobby.startMatch", "maps": MAPS }));
+    assert_eq!(l.begins(0), 1, "{:?}", l.p[0].of("lobby.startFailed"));
+    l
+}
+
+fn before_start(n: usize) -> Lobby {
     let rand: Box<dyn HostRand> = Box::new(SystemRand);
     let mut core = Core::new(
         HostOptions {
@@ -164,9 +171,38 @@ fn rotation(n: usize) -> Lobby {
     l.say(0, json!({ "t": "lobby.setOption", "key": "rotation", "value": true }));
     assert!(l.on() == (n >= 3), "on with a line of one at least");
     l.say(1, json!({ "t": "lobby.setReady", "on": true }));
-    l.say(0, json!({ "t": "lobby.startMatch", "maps": MAPS }));
-    assert_eq!(l.begins(0), 1, "{:?}", l.p[0].of("lobby.startFailed"));
     l
+}
+
+#[test]
+fn winner_stays_waits_for_the_new_pairs_checks() {
+    let mut l = before_start(3);
+    l.say(0, json!({"t":"lobby.propose","stages":[{"map":"map_stage_landing","revision":"a".repeat(64)}],"rules":[]}));
+    let first = l.p[0].of("lobby.agreement").pop().unwrap();
+    let check =
+        |a: &Value, status: &str| json!({"t":"lobby.check","generation":a["generation"],"stages":[status],"rules":[]});
+    for p in [0, 1, 2] {
+        l.say(p, check(&first, "available"));
+    }
+    l.say(0, json!({"t":"lobby.startMatch"}));
+    l.play(0, None);
+    let next = l.p[2].of("lobby.agreement").pop().unwrap();
+    assert_ne!(first["generation"], next["generation"]);
+    assert_eq!(next["players"], json!(["p0", "p2"]));
+    l.say(0, check(&next, "available"));
+    l.say(2, check(&first, "available"));
+    l.wait(STOP_MS);
+    assert_eq!(l.begins(2), 0);
+    l.say(2, check(&next, "missing"));
+    assert_eq!(l.begins(2), 0);
+    l.say(0, json!({"t":"lobby.propose","stages":[{"map":"map_stage_shared","revision":"d".repeat(64)}],"rules":[]}));
+    let shared = l.p[2].of("lobby.agreement").pop().unwrap();
+    assert_ne!(next["generation"], shared["generation"]);
+    l.say(2, check(&next, "available"));
+    l.say(0, check(&shared, "available"));
+    assert_eq!(l.begins(2), 0);
+    l.say(2, check(&shared, "available"));
+    assert_eq!(l.begins(2), 1);
 }
 
 #[test]

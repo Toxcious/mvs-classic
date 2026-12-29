@@ -53,7 +53,7 @@ struct SceneryHeader {
     systems: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Scenery {
     lightmaps: Vec<String>,
@@ -297,6 +297,22 @@ pub fn level_emitters(store: &mvs_store::Store, map: &str) -> Result<Vec<LevelEm
     Ok(emitters)
 }
 
+/// The level emitters visible on a stage, for both the stage-select preview and the match.
+pub fn level_emitters_with(
+    store: &mvs_store::Store,
+    map: &str,
+    layout: Option<&mvs_stage::Layout>,
+) -> Result<Vec<LevelEmitter>> {
+    if layout.is_some_and(|l| l.blank) {
+        return Ok(Vec::new());
+    }
+    let mut emitters = level_emitters(store, map)?;
+    if let Some(l) = layout {
+        emitters.retain(|e| !l.hide.contains(&e.name));
+    }
+    Ok(emitters)
+}
+
 /// The sound events the scenery of the stage `map` names and posts, read without a renderer (what
 /// [`Renderer::scenery_sound_events`] gives once the stage is set).
 pub fn sound_events(store: &mvs_store::Store, map: &str) -> Result<Vec<String>> {
@@ -315,13 +331,18 @@ pub fn sound_events(store: &mvs_store::Store, map: &str) -> Result<Vec<String>> 
 /// stage's block changes that state.
 // Unverified: an instance receives the decals when the scenery has none or lists it in `decalReceivers`.
 pub(crate) fn scenery(assets: &crate::Assets, entry: &str, layout: Option<&mvs_stage::Layout>) -> Result<SceneryOut> {
-    let pack = assets.store().kind("scenery")?;
-    let bytes = pack.bytes(entry)?;
-    let bin = JsonBin::split(b"MVSC", &bytes, entry)?;
-    let h: SceneryHeader = bin.parse(entry)?;
-    let mut s = h.scenery;
-    // (the tutorial level's solid instances, one per live solid: scenery/tutorial.rs)
-    tutorial::clone_solids(&mut s.instances, s.rest.get("tutorialSolids"));
+    let (mut s, body) = if layout.is_some_and(|l| l.blank) {
+        (Scenery::default(), Vec::new())
+    } else {
+        let pack = assets.store().kind("scenery")?;
+        let bytes = pack.bytes(entry)?;
+        let bin = JsonBin::split(b"MVSC", &bytes, entry)?;
+        let h: SceneryHeader = bin.parse(entry)?;
+        let mut s = h.scenery;
+        // (the tutorial level's solid instances, one per live solid: scenery/tutorial.rs)
+        tutorial::clone_solids(&mut s.instances, s.rest.get("tutorialSolids"));
+        (s, bin.body.to_vec())
+    };
     // (a custom stage's layout over its base: scenery/layout.rs)
     if let Some(l) = layout {
         layout::apply_from_store(&mut s, l, assets.store())?;
@@ -417,7 +438,7 @@ pub(crate) fn scenery(assets: &crate::Assets, entry: &str, layout: Option<&mvs_s
         emitters: s.emitters,
         lightmaps: s.lightmaps,
         meshes: s.meshes.into_iter().map(|(k, m)| (k, m.path)).collect(),
-        body: bin.body.to_vec(),
+        body,
         lightmap_cache: lightmaps,
         blast_border: border,
         instances: s.instances,

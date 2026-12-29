@@ -266,9 +266,15 @@ entries touched by the player's paks. The game loads [custom fighters](making-fi
 The importer's own commands build and check the cosmetic layer
 (`cargo run --release -p mvs-import -- help` lists them all):
 
-- `mvs-import mods --store content/.store --mods <dir>` builds the layer from a folder's paks (one level of
-  subfolders, in name order; `--data <dir>`: that data folder's `mods.json` gives the order and switches, as the
-  launcher's) and prints what each mod changes. An empty folder deletes the layer.
+- `mvs-import mods --store content/.store --data <dir>` builds the layer from the profile's `mods/` folder
+  and `mods.json` switches and order. The report lists each pak's changes. Package folders keep their private
+  files even when their manifest is invalid.
+- `--mods <dir>` picks a different source folder. Without `--data` the importer takes cosmetics in name order.
+  An empty selection or omitting both options deletes the layer. The base store stays intact.
+- To play with the result, give `mvs` the same `--store` and `--data`. The game checks the opened layer against
+  the enabled files in that profile's library. A mismatch leaves the game on the base store.
+- For a comparison, use `mvs-import import --store <other-dir> --mods <dir> --data <profile>` to build
+  a separate whole store with the same selection.
 - `mvs-import layer-check --store <dir> --whole <dir>` compares the layered store with a whole import over beta
   and mods.
 - `mvs-import same-entries --store <a> --other <b>` compares two stores entry by entry (packs are not

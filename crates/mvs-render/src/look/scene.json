@@ -1,0 +1,8 @@
+{
+  "shader": "scene.hlsl",
+  "shapes": [
+    {"entry": "Aura", "center": [0,0,0], "u": [0,1,0], "v": [0,0,1], "blend": "add"},
+    {"entry": "HallGlass", "center": [0,0,0], "u": [0,1,0], "v": [0,0,1], "blend": "alpha"}
+  ],
+  "screen": ["Dusk"]
+}

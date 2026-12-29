@@ -26,6 +26,7 @@ mod package_script;
 mod package_sections;
 mod package_state;
 mod package_stress;
+mod package_variant;
 mod perks;
 mod registry;
 mod slot_blend_tape;

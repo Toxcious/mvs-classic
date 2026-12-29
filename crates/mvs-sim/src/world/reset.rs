@@ -554,10 +554,13 @@ pub fn new_pawn(w: &mut World, f: FighterId, x: Real, y: Real, facing: Real) {
 
 /// `reset`.
 pub fn reset(w: &mut World) {
+    w.custom_rules.reset();
     w.zoom = super::ZoomState::default();
     destroy_all_spawned(w);
     crate::actors::item::clear_item_queues(w); // the old items' ItemThrowHit / ActivateItem calls go with them
     pawns::drop_pawns(w);
+    // A Lab reset may interrupt a script in the middle of a turn. Spawn against the initial terrain.
+    super::stage_logic::reset(w);
     // The stage solids' boxes are walking boxes for the spawn's floor (`match_side::spawn`): the list ahead of the
     // first frame's (`World::step` sets it each frame).
     if w.stage_run.as_ref().is_some_and(|r| !r.boxes.is_empty()) || w.runtime_solids.is_some() {
@@ -600,6 +603,7 @@ pub fn reset(w: &mut World) {
     if w.flow.blast_shrink != 0.0 {
         blast::set_blast_shrink(w, 0.0);
     }
+    super::stage_logic::reset_anchors(w);
     // New pawns and a new NonOverlappingActors: a pawn's capsule begins its overlaps where it spawns.
     for &f in &players {
         let b = blast::blast_overlaps(w, f);

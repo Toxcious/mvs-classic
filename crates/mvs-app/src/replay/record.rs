@@ -23,10 +23,9 @@ pub fn hash(w: &World) -> u32 {
 
 /// What kind of replay a match of `kind` makes, None for one never recorded: the solo modes (an arcade round, a
 /// Waves run, a Gauntlet run), the Lab, a tutorial, a trace's or a replay's playback.
-pub fn kind_of(kind: &MatchKind, spectating: bool, modded: bool) -> Option<ReplayKind> {
-    // The enabled gameplay set makes this a modded match even if both players chose beta fighters.
-    // The replay format has no package manifest. Cosmetic changes alone never set this flag.
-    if modded {
+pub fn kind_of(kind: &MatchKind, spectating: bool, own_layout: bool) -> Option<ReplayKind> {
+    // A developer layout has no approved package identity to replay.
+    if own_layout {
         return None;
     }
     match kind {
@@ -45,7 +44,7 @@ pub fn kind_of(kind: &MatchKind, spectating: bool, modded: bool) -> Option<Repla
 }
 
 #[test]
-fn enabled_gameplay_packages_disable_recording_even_with_beta_picks() {
+fn a_preview_layout_never_writes_a_replay() {
     for (kind, spectator, expected) in [
         (MatchKind::Default, false, ReplayKind::Versus),
         (MatchKind::LocalPlay, false, ReplayKind::LocalPlay),
@@ -129,6 +128,8 @@ pub struct Begin {
 #[derive(Debug)]
 pub struct Recorder {
     header: Header,
+    /// An unavailable dependency can still be replayed from the live match's kept Worlds.
+    persist: bool,
     streams: Vec<Stream>,
     events: Vec<(u32, TickEvent)>,
     hashes: Vec<(u32, u32)>,
@@ -143,12 +144,44 @@ impl Recorder {
     /// The recording of the match `b` on `world`: every slot's input (a bot's as it thought it; an online match's
     /// from its line). None, with the reason said, when a replay cannot hold its set-up.
     pub fn new(b: Begin, world: &World) -> Option<Recorder> {
+        Self::for_match(
+            b,
+            world,
+            #[cfg(feature = "custom-fighters")]
+            None,
+        )
+    }
+
+    pub(crate) fn for_match(
+        b: Begin,
+        world: &World,
+        #[cfg(feature = "custom-fighters")] plan: Option<&crate::packages::Plan>,
+    ) -> Option<Recorder> {
         let Some(setup) = super::file::wire_of(&b.setup) else {
             eprintln!("mvs: replay: this match's set-up is not one a replay holds: not recorded");
             return None;
         };
+        let stage_package = b.map.as_deref().and_then(super::stage::StageRevision::active);
+        let captured = super::deps::Dependencies::capture(
+            &b,
+            world,
+            #[cfg(feature = "custom-fighters")]
+            plan,
+        );
+        let (dependencies, problem) = match captured {
+            Ok(deps) => (deps, None),
+            Err(reason) => (Default::default(), Some(reason)),
+        };
         let header = Header {
-            format: super::file::FORMAT,
+            format: if !dependencies.is_empty() {
+                super::file::FORMAT
+            } else if stage_package.is_some() {
+                super::file::STAGE_FORMAT
+            } else {
+                super::file::BASE_FORMAT
+            },
+            dependencies,
+            stage_package,
             protocol: mvs_protocol::version::PROTOCOL,
             version: mvs_version::VERSION.to_owned(),
             content: b.content,
@@ -168,8 +201,14 @@ impl Recorder {
             ended: false,
             winners: Vec::new(),
         };
+        let problem = problem
+            .or_else(|| super::deps::validate(&header).err())
+            .or_else(|| super::stage::check(&header, false, Some(&b.data)).err());
+        if let Some(why) = &problem {
+            eprintln!("mvs: replay: highlights only ({why})");
+        }
         match super::file::setup_of(&header) {
-            Ok(s) if s == b.setup => {}
+            Ok(s) if s == b.setup && header.slots_valid() => {}
             _ => {
                 eprintln!("mvs: replay: this match's set-up does not read back from a replay: not recorded");
                 return None;
@@ -178,6 +217,7 @@ impl Recorder {
         let mut header = header;
         header.humans = (0..header.inputs).collect();
         Some(Recorder {
+            persist: problem.is_none(),
             streams: vec![Stream::default(); header.humans.len()],
             header,
             events: Vec::new(),
@@ -220,7 +260,16 @@ impl Recorder {
 
     /// The replay of the match as `world` ends it; `line` an online match's confirmed line (its inputs and hashes
     /// are the replay's, the World's own predicted ticks are not). None when it is no replay.
-    pub fn finish(mut self, world: &World, line: Option<Line>) -> Option<ReplayFile> {
+    pub fn finish(self, world: &World, line: Option<Line>) -> Option<ReplayFile> {
+        if !self.persist {
+            return None;
+        }
+        self.finish_for_highlights(world, line)
+    }
+
+    /// Highlights start from a kept World. They can still use the input stream
+    /// when a recording could not identify a mod to restore at tick zero.
+    pub(crate) fn finish_for_highlights(mut self, world: &World, line: Option<Line>) -> Option<ReplayFile> {
         if self.header.kind.online() {
             let Some(line) = line else {
                 self.spoil("no confirmed line".to_owned());
@@ -259,7 +308,7 @@ impl Recorder {
             eprintln!("mvs: replay: not written ({why})");
             return None;
         }
-        if self.ticks == 0 {
+        if self.ticks == 0 || world.script_failed() {
             return None;
         }
         let mut header = self.header;
@@ -272,6 +321,10 @@ impl Recorder {
     /// The folder the replay goes to.
     pub fn folder(&self) -> &Path {
         &self.folder
+    }
+
+    pub(crate) fn persists(&self) -> bool {
+        self.persist
     }
 
     /// The ticks recorded so far.
@@ -292,15 +345,26 @@ fn winners(w: &World) -> Vec<usize> {
 /// The writes begun and not joined.
 static WRITES: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
+/// Replay files and their local snapshots finish before this process closes.
+pub(crate) fn join_on_exit(handle: JoinHandle<()>) {
+    WRITES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(handle);
+}
+
 /// The replay written to `folder` on a thread of its own. Every replay stays: the player clears the folder.
 pub fn write(file: ReplayFile, folder: PathBuf) {
-    let spawned =
-        std::thread::Builder::new().name("replay-write".to_owned()).spawn(move || match write_now(&file, &folder) {
+    let spawned = std::thread::Builder::new().name("replay-write".to_owned()).spawn(move || {
+        if let Some(data) = folder.parent()
+            && let Err(e) = super::stage::remember(data, &file.header)
+        {
+            eprintln!("mvs: replay: stage copy unavailable ({e})");
+        }
+        match write_now(&file, &folder) {
             Ok(path) => eprintln!("mvs: replay: {}", path.display()),
             Err(e) => eprintln!("mvs: replay: in {}: {e}", folder.display()),
-        });
+        }
+    });
     match spawned {
-        Ok(h) => WRITES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(h),
+        Ok(h) => join_on_exit(h),
         Err(e) => eprintln!("mvs: replay: no thread to write it: {e}"),
     }
 }
@@ -320,9 +384,9 @@ fn name_of(h: &Header) -> String {
         .chars()
         .take(19)
         .map(|c| match c {
-            'T' => '_',
-            ':' => '-',
-            c => c,
+            '0'..='9' => c,
+            ':' | '-' => '-',
+            _ => '_',
         })
         .collect();
     let kind = serde_json::to_value(h.kind).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();

@@ -34,6 +34,9 @@ pub(super) fn observe(w: &World, moves: Option<&Moves>) -> Value {
     if let Some(m) = active
         && let Some(md) = fighter::anim::montage_data(w, a, m.montage.name)
     {
+        if movement.is_none() && mvs_sim::package::roster_key(w, a) != w.names.str(pawn.ch) {
+            movement = Some(w.names.str(m.montage.name));
+        }
         section =
             md.sections.get(m.section_index_at(md, m.pos)).map(|s| s.name.as_str()).filter(|name| *name != "Default");
     }

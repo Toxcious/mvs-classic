@@ -100,6 +100,7 @@ impl Core {
         };
         // (a Winner Stays On match waits for its result with no vote)
         let vote = lobby && set.is_some_and(|p| self.pms.get(&p).is_some_and(|p| !p.rotation));
+        let content = if lobby { self.draw_content(&map) } else { set.and_then(|pm| self.pm_content(pm)) };
         for &k in peers {
             let c = self.cm(k);
             c.match_id = Some(id);
@@ -110,6 +111,7 @@ impl Core {
                 slot: slot_u32(c.slot),
                 usernames: usernames.clone(),
                 map: map.clone(),
+                content: content.clone(),
                 map_pick,
                 local: local.then_some(true),
                 match_id: Some(match_id.clone()),
@@ -130,6 +132,7 @@ impl Core {
                 slot: no_slot,
                 usernames: usernames.clone(),
                 map: map.clone(),
+                content: content.clone(),
                 map_pick,
                 local: None,
                 match_id: Some(match_id.clone()),
@@ -153,6 +156,7 @@ impl Core {
                 slot: no_slot,
                 usernames: usernames.clone(),
                 map: map.clone(),
+                content: content.clone(),
                 map_pick,
                 local: None,
                 match_id: Some(match_id.clone()),
@@ -318,6 +322,9 @@ impl Core {
         if mt.local || mt.peers.is_empty() {
             return;
         }
+        if !mt.watch_start.as_ref().is_some_and(|start| l.can_watch(k, &start.map)) {
+            return;
+        }
         // (a match that a human's app referees, or will from its go: one it cannot be sent to waits for the next)
         let chosen = self.chosen(m);
         let app = if mt.going { mt.by.is_some() } else { chosen.is_some() };
@@ -358,6 +365,10 @@ impl Core {
             setup.spectators[i] = spectator;
         } else {
             setup.spectators.push(spectator);
+        }
+        // A second late check must see the previous one's occupied index.
+        if let Some(next) = &mut self.match_mut(m).watch_start {
+            next.setup.spectators.clone_from(&setup.spectators);
         }
         let name = self.c(k).name.clone();
         self.log(&format!("match watch joined {name} under way"));

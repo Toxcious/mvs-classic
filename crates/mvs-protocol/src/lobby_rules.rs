@@ -785,6 +785,10 @@ impl Default for LobbyRules {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LobbyData {
+    /// The host has a stage or rule proposal. A new screen waits for its agreement
+    /// before sending saved weather, even when every selected stage is standard.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub proposal: bool,
     pub team_style: LobbyStyle,
     pub match_duration: u32,
     pub num_ringouts_for_win: u32,
@@ -821,6 +825,7 @@ impl LobbyRules {
     /// The lobby as it travels (data).
     pub fn data(&self) -> LobbyData {
         LobbyData {
+            proposal: false,
             team_style: self.team_style,
             match_duration: self.match_duration,
             num_ringouts_for_win: self.num_ringouts_for_win,

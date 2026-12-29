@@ -95,6 +95,64 @@ fn shown(e: &mut Env, s: &mut MenuScreen, cls: &str) -> WidgetId {
     })
 }
 
+/// A variant can use its base's preview. Neither that nor removing the mod changes
+/// which fighter the player actually used. Absent maps keep their recorded ID too.
+#[cfg(feature = "custom-fighters")]
+#[test]
+fn career_keeps_variant_identity_after_removal() {
+    use mvs_protocol::profile::{MatchRecord, MatchRecordPlayer};
+    use mvs_ui::menu::profile_rules::history_entry;
+    use mvs_ui::menu::widgets::profile::{MatchBreakdownPlayer, MatchHistoryEntry, ProfileStats, ProfileValues};
+    use mvs_ui::slate::{Geometry, layout_widget};
+
+    let Some(mut e) = env() else { return };
+    let mut s = e.screen();
+    let key = "mod.example.comet";
+    let mut variant = s.view.roster().iter().find(|r| r.fighter.as_deref() == Some("shaggy")).unwrap().clone();
+    variant.variant_base = variant.fighter.replace(key.into());
+    variant.slug = key.into();
+    variant.display_name = "Comet".into();
+    let info = s.view.fighters()["shaggy"].clone();
+    s.view.set_packages(vec![(variant, info)]);
+    let player = MatchRecordPlayer { name: "Player".into(), character: key.into(), ..Default::default() };
+    let record =
+        MatchRecord { players: vec![player.clone()], map: "map_stage_lost_arena".into(), ..Default::default() };
+    let history = history_entry(&record, "");
+    for (installed, expected) in [(true, "Comet"), (false, key)] {
+        if !installed {
+            s.view.set_packages(Vec::new());
+        }
+        let row = shown(&mut e, &mut s, "UI_MatchHistoryEntry");
+        let line = shown(&mut e, &mut s, "UI_MatchBreakdownPlayer");
+        let stats = shown(&mut e, &mut s, "UI_ProfileStats");
+        s.with_cx(&mut e.run(), |cx| {
+            cx.visit::<MatchHistoryEntry, _>(row, |c, cx| c.populate_data(cx, history.clone())).unwrap();
+            cx.visit::<MatchBreakdownPlayer, _>(line, |c, cx| c.populate_data(cx, &player, &history, "")).unwrap();
+            let values = ProfileValues { most_played_character_slug: key.into(), ..Default::default() };
+            cx.visit::<ProfileStats, _>(stats, |c, cx| c.set_user(cx, &values)).unwrap();
+        });
+        for (root, width) in [(row, 820.), (line, 620.), (stats, 1000.)] {
+            let area = Geometry { pos: [0.; 2], size: [width, 180.] };
+            layout_widget(s.view.tree_mut(), &mut e.fonts, root, area, 1.);
+        }
+        let tree = s.view.tree();
+        let text = |widget, name| tree.widget(tree.find_in(widget, name)).text.as_str();
+        assert_eq!(text(row, "MapText"), "lost_arena");
+        for root in [row, line] {
+            let label = tree.find_in(root, "CareerFighter");
+            let parent = tree.widget(label).parent.unwrap();
+            let [_, _, width, height] = tree.arranged(parent);
+            assert!(width > 0. && height > 0.);
+            assert_eq!(tree.widget(label).text, expected);
+        }
+        assert_eq!(text(line, "UsernameText"), "Player");
+        assert_eq!(text(tree.find_in(stats, "UI_ProfileStat_Character"), "labelValue"), expected);
+        if !installed {
+            assert!(tree.widget(tree.find_in(row, "CharacterPortrait")).tex.is_none());
+        }
+    }
+}
+
 #[test]
 fn the_glossary_fills_its_lists_and_shows_the_modifiers() {
     let Some(mut e) = env() else { return };
@@ -278,12 +336,13 @@ fn quick_play_explains_the_checked_roster_before_search() {
     let tree = s.view.tree();
     assert_eq!(tree.widget(tree.find_in(modal, "FightersReady")).text, t::fighter_pool(1));
     assert_eq!(tree.widget(tree.find_in(modal, "FighterName")).text, "Demo v3");
-    assert!(tree.widget(tree.find_in(modal, "FighterPoolHint")).text.contains(t::RESTORE_ORIGINAL));
+    assert_eq!(tree.widget(tree.find_in(modal, "FighterPoolHint")).text, t::SHARED_SEARCH);
 
     s.view.session.online.fighter_pool = FighterPool::Ready(Vec::new());
     frames(&mut e, &mut s, 2.4, 0.2);
     let tree = s.view.tree();
     assert_eq!(tree.widget(tree.find_in(modal, "FightersReady")).text, t::ORIGINAL_POOL);
+    assert_eq!(tree.widget(tree.find_in(modal, "FighterPoolHint")).text, t::SHARED_SEARCH);
     assert!(tree.find_opt(modal, "FighterName").is_none());
 }
 

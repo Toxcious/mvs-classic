@@ -18,7 +18,9 @@ use crate::{Error, Result};
 #[derive(Debug)]
 pub struct Loading {
     start: Option<MatchStart>,
-    /// The match's load on the loader (None: a replay, no store, or taken).
+    /// Resolve a recording's selected packages before preparing anything from them.
+    replay: Option<mvs_load::Ticket<std::result::Result<crate::replay::play::Watch, String>>>,
+    /// The match's load on the loader (None: prerequisites, a trace, no store, or taken).
     pending: Option<Pending>,
     /// (the port's own) The online match is still checking the enabled fighters: the match's load begins after them.
     #[cfg(feature = "custom-fighters")]
@@ -33,7 +35,7 @@ pub struct Loading {
 }
 
 impl Loading {
-    pub fn new(shell: &mut Shell, start: MatchStart) -> Result<Loading> {
+    fn screen(shell: &Shell) -> Self {
         // FMath::RandRange over the images
         let pick = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -48,22 +50,44 @@ impl Loading {
             },
             _ => None,
         };
+        Self {
+            start: None,
+            replay: None,
+            pending: None,
+            #[cfg(feature = "custom-fighters")]
+            fighters_due: false,
+            shown: None,
+            screen,
+            lab_due: false,
+            lab_ahead: None,
+        }
+    }
+
+    pub fn new(shell: &Shell, start: MatchStart) -> Self {
+        let mut loading = Self::screen(shell);
         #[cfg(feature = "custom-fighters")]
         let fighters_due = start.fighters.as_ref().is_some_and(|h| !h.ready());
         #[cfg(not(feature = "custom-fighters"))]
         let fighters_due = false;
-        let pending = if fighters_due { None } else { PrepareJob::of(shell, &start, false).map(Pending::start) };
-        let lab_due = pending.is_some() && shell.ui.is_some() && matches!(start.kind, MatchKind::Lab { carry: None });
-        Ok(Loading {
-            start: Some(start),
-            pending,
-            #[cfg(feature = "custom-fighters")]
-            fighters_due,
-            shown: None,
-            screen,
-            lab_due,
-            lab_ahead: None,
-        })
+        if !fighters_due {
+            loading.pending = PrepareJob::of(shell, &start, false).map(Pending::start);
+        }
+        #[cfg(feature = "custom-fighters")]
+        {
+            loading.fighters_due = fighters_due;
+        }
+        loading.lab_due =
+            loading.pending.is_some() && shell.ui.is_some() && matches!(start.kind, MatchKind::Lab { carry: None });
+        loading.start = Some(start);
+        loading
+    }
+
+    pub(crate) fn watch(shell: &Shell, path: std::path::PathBuf) -> Self {
+        let mut loading = Self::screen(shell);
+        let data = shell.data.clone();
+        let content = shell.store().map(|s| crate::online::glue::replay_id(s.manifest())).unwrap_or_default();
+        loading.replay = Some(mvs_load::spawn(move || crate::replay::play::for_menu(&path, &content, &data)));
+        loading
     }
 
     /// One frame of the screen; `Go::Match` once the match's load has ended. A scripted run waits for it on its
@@ -76,6 +100,29 @@ impl Loading {
             self.draw(shell, 0.0)?;
             return Ok(Go::Stay);
         };
+        if let Some(mut replay) = self.replay.take() {
+            if !shell.waits_loads() && !replay.is_ready() {
+                self.replay = Some(replay);
+                self.draw(shell, shown.elapsed().as_secs_f64())?;
+                return Ok(Go::Stay);
+            }
+            let start = match replay.wait() {
+                Ok(Ok(watch)) => watch.start(),
+                Ok(Err(reason)) => return Ok(watch_failed(shell, reason)),
+                Err(e) => {
+                    eprintln!("mvs: replay: {e}");
+                    return Ok(watch_failed(shell, mvs_ui::menu::custom_text::REPLAY_UNREADABLE.into()));
+                }
+            };
+            if let Err(why) = start.stage_pin(shell.ui.as_ref().map(|u| u.menu.as_ref())) {
+                return Ok(watch_failed(shell, why));
+            }
+            let Some(job) = PrepareJob::of(shell, &start, false) else {
+                return Ok(watch_failed(shell, mvs_ui::menu::custom_text::MATCH_NOT_LOADED.into()));
+            };
+            self.pending = Some(Pending::start(job));
+            self.start = Some(start);
+        }
         #[cfg(feature = "custom-fighters")]
         if self.fighters_due {
             let held = self.start.as_ref().and_then(|s| s.fighters.as_ref());
@@ -110,6 +157,10 @@ impl Loading {
         let mut start = self.start.take().ok_or_else(|| Error::Match("the loading screen ran twice".into()))?;
         // (a load that panicked is not loaded again on the frame thread, where it would meet the same panic)
         let prepared = match prepared {
+            // A failed replay must not repeat a costly load on the frame thread.
+            Err(_) | Ok(None) if matches!(start.kind, MatchKind::Playback { .. }) => {
+                return Ok(watch_failed(shell, mvs_ui::menu::custom_text::MATCH_NOT_LOADED.into()));
+            }
             Ok(p) => p,
             // (a scripted run fails on it: its frames would not be the run's)
             Err(p) if shell.waits_loads() => return Err(Error::Match(format!("the match's load: {p}"))),
@@ -154,6 +205,11 @@ impl Loading {
         shell.swap.present(true)?;
         Ok(())
     }
+}
+
+fn watch_failed(shell: &mut Shell, reason: String) -> Go {
+    shell.session.replays.watch_error = Some(reason);
+    Go::Menu(MenuReturn::default())
 }
 
 /// A match whose load panicked, given up: back to the menu it was started from. A custom lobby's return shows no note

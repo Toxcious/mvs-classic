@@ -1,0 +1,8 @@
+format = 1
+id = "moonbridge"
+name = "Moonbridge"
+version = "1.0.0"
+author = "MVS Classic"
+layout = "layout.json"
+scene = "scene.json"
+audio = "audio.json"

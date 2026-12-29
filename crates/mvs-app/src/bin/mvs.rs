@@ -1,5 +1,5 @@
 //! The game. With `--play`: the title, the menus and their matches on the store `--store` names (the launcher,
-//! `mvs-launcher.exe`, starts it so); else one match in a window, from its load to its results.
+//! `mvs-launcher.exe`, starts it so). `stage` runs the offline creator tools. Otherwise one match in a window.
 //!
 //! Its command line, as `mvs --help` prints it:
 //! ```text
@@ -8,6 +8,8 @@
 
 // a desktop program: no console window of its own (mvs_app::console)
 #![windows_subsystem = "windows"]
+
+mod stage;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -122,6 +124,8 @@ struct Args {
     load_bench: bool,
     /// `--match-sweep`: every fighter and skin through a custom game's load and first ticks (`mvs_app::match_sweep`).
     sweep: Option<mvs_app::match_sweep::SweepOptions>,
+    /// Only a normal Play may rebuild this profile's cosmetic layer.
+    refresh_cosmetics: bool,
     /// The sound mixed but not heard: `--mute`, a run without `--play` or a test run's flag (`TEST_FLAGS`), unless
     /// `--sound`.
     muted: bool,
@@ -303,6 +307,7 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
         fake_online: false,
         load_bench: false,
         sweep: None,
+        refresh_cosmetics: false,
         muted: false,
         background: false,
         audio_tape: None,
@@ -658,6 +663,14 @@ fn parse(it: impl Iterator<Item = String>) -> Result<Args, String> {
     a.audio_tape = audio_tape;
     a.run.results_press = results_press;
     let test = test || !a.play;
+    a.refresh_cosmetics = !test
+        && !a.fake_online
+        && a.fake_lobbies.is_none()
+        && !a.load_bench
+        && a.sweep.is_none()
+        && !a.test_3d
+        && a.audio_tape.is_none()
+        && o.film.is_none();
     a.muted = (mute || test) && !sound;
     a.background = (back || test) && !front;
     // (an online match: a relay and one way into its lobby)
@@ -748,7 +761,14 @@ fn run(a: Args) -> mvs_app::Result<()> {
     // join links from its first moment (a link's launcher looks for it while the window opens)
     let player_run = a.online_config.is_none() && a.play && !a.run.script.active() && a.queue_fake.is_none();
     // (held to the run's end)
-    let _instance = if player_run { mvs_app::online::link::hold_instance(&a.shell.data) } else { None };
+    let instance = if player_run { mvs_app::online::link::hold_instance(&a.shell.data) } else { None };
+    let archive = mvs_app::mod_cache::Session::start(&a.shell.data);
+    if a.refresh_cosmetics
+        && instance.is_some()
+        && let Some(dir) = &a.shell.store
+    {
+        mvs_app::import::cosmetics::prepare(&a.shell.data, dir);
+    }
     // (before the store opens: its base scope is the tape's first line)
     if let Some(path) = &a.audio_tape {
         mvs_app::audio::TapeWriter::open(path)?;
@@ -854,7 +874,9 @@ fn run(a: Args) -> mvs_app::Result<()> {
         Go::Title
     } else if let Some(path) = &a.play_replay {
         let content = shell.store().map(|s| mvs_app::online::glue::replay_id(s.manifest())).unwrap_or_default();
-        Go::Match(Box::new(mvs_app::replay::play::start_of(path, &content).map_err(mvs_app::Error::Match)?))
+        Go::Match(Box::new(
+            mvs_app::replay::play::start_of_in(path, &content, &shell.data).map_err(mvs_app::Error::Match)?,
+        ))
     } else {
         Go::Match(Box::new(match &a.replay {
             Some(name) => MatchStart::replay(name),
@@ -936,6 +958,9 @@ fn run(a: Args) -> mvs_app::Result<()> {
     drop(app);
     mvs_app::online::settle();
     mvs_app::replay::record::settle();
+    if let Some(session) = archive {
+        session.finish();
+    }
     r
 }
 
@@ -976,6 +1001,9 @@ fn main() -> ExitCode {
     // (DXVK-native's settings, before any thread: the device reads them)
     mvs_d3d::set_linux_wsi();
     mvs_app::console::attach_parent();
+    if std::env::args().nth(1).as_deref() == Some("stage") {
+        return stage::main(std::env::args().skip(2).collect());
+    }
     if std::env::args().skip(1).any(|a| a == "--help") {
         print!("{USAGE}");
         return ExitCode::SUCCESS;
@@ -987,7 +1015,21 @@ fn main() -> ExitCode {
     }
     // (the custom maps' pictures, made with no window: mvs_app::map_pictures)
     if args.peek().is_some_and(|a| a == mvs_app::map_pictures::FLAG) {
-        return ExitCode::from(mvs_app::map_pictures::maker_main(args.skip(1)));
+        args.next();
+        let data = if args.peek().is_some_and(|a| a == "--data") {
+            let Some(path) = args.nth(1) else {
+                eprintln!("mvs: --data: no folder");
+                return ExitCode::from(2);
+            };
+            PathBuf::from(path)
+        } else {
+            mvs_settings::data_dir(None)
+        };
+        if let Err(e) = mvs_app::launcher::activate(&data) {
+            eprintln!("mvs: {e}");
+            return ExitCode::FAILURE;
+        }
+        return ExitCode::from(mvs_app::map_pictures::maker_main(args, &data));
     }
     // The updater's jobs, with no window (mvs_app::update).
     if args.peek().is_some_and(|a| a == "--update-now") {
@@ -1040,6 +1082,12 @@ fn main() -> ExitCode {
     if a.play && a.shell.store.is_none() {
         return to_launcher(&a);
     }
+    if a.layout.is_none()
+        && let Err(e) = mvs_app::launcher::activate(&a.shell.data)
+    {
+        eprintln!("mvs: {e}");
+        return ExitCode::FAILURE;
+    }
     mvs_audio::out::wasapi::set_muted(a.muted);
     mvs_app::platform::set_background(a.background);
     let data = a.shell.data.clone();
@@ -1070,6 +1118,18 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_player_start_may_refresh_cosmetics() {
+        let parse = |extra: &[&str]| {
+            let args = ["--store", "test-store", "--data", "test-profile"];
+            super::parse(args.iter().chain(extra).map(|s| s.to_string())).unwrap().refresh_cosmetics
+        };
+        assert!(parse(&["--play"]));
+        assert!(!parse(&[]));
+        assert!(!parse(&["--play", "--bench", "1"]));
+        assert!(!parse(&["--play", "--audio-tape", "test.tape"]));
+    }
+
     /// Every flag this file names in a string (the parser's arms, the early modes `main` peeks at) is in the help.
     #[test]
     fn flags_are_in_the_help() {

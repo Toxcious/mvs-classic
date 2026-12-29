@@ -243,10 +243,17 @@ static CATALOG: RwLock<Option<Open>> = RwLock::new(None);
 pub fn catalog(open: Open) {
     *CATALOG.write().unwrap_or_else(|e| e.into_inner()) = Some(open);
 }
+
+struct Ready {
+    view: Loaded,
+    picker: Option<Box<PreviewEntry>>,
+}
+
 pub(super) struct Preview {
     cancel: Arc<AtomicBool>,
-    job: Option<mvs_load::Ticket<Option<Loaded>>>,
+    job: Option<mvs_load::Ticket<Option<Ready>>>,
     pose: Option<Pose>,
+    pub(super) picker: Option<Box<PreviewEntry>>,
 }
 impl Drop for Preview {
     fn drop(&mut self) {
@@ -260,6 +267,14 @@ impl std::fmt::Debug for Preview {
 }
 impl Preview {
     pub(super) fn load(store: &mvs_store::Store, key: &str, skin: &str) -> Self {
+        Self::start(store, key, skin, false)
+    }
+
+    pub(super) fn for_picker(store: &mvs_store::Store, key: &str, skin: &str) -> Self {
+        Self::start(store, key, skin, true)
+    }
+
+    fn start(store: &mvs_store::Store, key: &str, skin: &str, picker: bool) -> Self {
         let open = CATALOG.read().unwrap_or_else(|e| e.into_inner()).clone();
         let (store, key, skin) = (store.clone(), key.to_string(), skin.to_string());
         let cancel = Arc::new(AtomicBool::new(false));
@@ -269,14 +284,20 @@ impl Preview {
                 return None;
             }
             match open?(&store, &key, &skin) {
-                Ok(p) => Some(p),
+                Ok(view) => {
+                    let picker = match &view {
+                        Loaded::Rig(pose) if picker => rig_picker(&store, pose, skin).map(Box::new),
+                        _ => None,
+                    };
+                    Some(Ready { view, picker })
+                }
                 Err(e) => {
                     eprintln!("preview {key}: {e}");
                     None
                 }
             }
         });
-        Self { job: Some(job), pose: None, cancel }
+        Self { job: Some(job), pose: None, picker: None, cancel }
     }
     pub(super) fn model(&mut self, wait: bool) -> Option<Box<Model>> {
         let result = if wait {
@@ -286,7 +307,9 @@ impl Preview {
             self.job = None;
             done
         };
-        match result.ok().flatten()? {
+        let Ready { view, picker } = result.ok().flatten()?;
+        self.picker = picker;
+        match view {
             Loaded::Model(model) => Some(model),
             Loaded::Rig(pose) => {
                 self.pose = Some(pose);
@@ -296,6 +319,68 @@ impl Preview {
     }
     pub(super) fn pose(&self, clip: &str, time: f64, world: &M4, slot: u32) -> Option<FighterPose> {
         self.pose.as_ref()?(clip, time, crate::stage::to_world(world), slot)
+    }
+}
+
+/// Short GLBs have no menu placements or spotlights. Measure their mounted
+/// idle on the loader, before they can appear under the character grid.
+fn rig_picker(store: &mvs_store::Store, pose: &Pose, skin: String) -> Option<PreviewEntry> {
+    let world = super::preview::mesh_world([0.; 3], [1.; 3], false);
+    let idle = pose("idle", 0., crate::stage::to_world(&world), 0)?;
+    let mut bottom = f64::INFINITY;
+    let mut top = f64::NEG_INFINITY;
+    for mesh in &idle.meshes {
+        let Ok(boxes) = mvs_view::mesh::bone_boxes(store, &mesh.mesh) else { continue };
+        for (bone, bounds) in mesh.bones.iter().zip(boxes.iter()) {
+            let Some([lo, hi]) = bounds else { continue };
+            // The rig turns about Z, so the unit preview preserves height.
+            let mut min = f64::from(bone[11]);
+            let mut max = min;
+            for axis in 0..3 {
+                let a = f64::from(bone[8 + axis]) * f64::from(lo[axis]);
+                let b = f64::from(bone[8 + axis]) * f64::from(hi[axis]);
+                min += a.min(b);
+                max += a.max(b);
+            }
+            bottom = bottom.min(min);
+            top = top.max(max);
+        }
+    }
+    // Use the player's compact preview lighting. Only the imported lights
+    // and their mirror rule apply. The model still plays its own idle clip.
+    let mut entry = super::preview::preview_asset(store, "marvin", "")
+        .or_else(|_| super::preview::preview_asset(store, "gizmo", ""))
+        .ok()?;
+    entry.skin = skin;
+    entry.preview_idle = None;
+    entry.homescreen_idle = None;
+    for (name, placement) in &mut entry.placements {
+        *placement = rig_placement(name, bottom, top);
+    }
+    Some(entry)
+}
+
+fn rig_placement(name: &str, bottom: f64, top: f64) -> Placement {
+    if name.starts_with("FaceOff") {
+        return Placement { loc: [0.; 3], scale: [1.; 3] };
+    }
+    // At CameraTarget_CharSelect the Player1 anchor is 265 cm below
+    // centre. Span the open area above the name and the two roster rows.
+    let height = top - bottom;
+    let (bottom, height) =
+        if bottom.abs() <= 1e6 && (0.01..=2e6).contains(&height) { (bottom, height) } else { (0., 180.) };
+    let scale = (if name.starts_with("MainMenu") { 200. } else { 216. }) / height;
+    Placement { loc: [0., -10., 174. - bottom * scale], scale: [scale; 3] }
+}
+
+#[test]
+fn short_rigs_fit_the_picker_above_the_grid_and_return_to_the_faceoff_floor() {
+    for (bottom, top) in [(0., 179.2), (-100., 100.), (20., 390.)] {
+        let p = rig_placement("CharSelect_You", bottom, top);
+        let y = |z| 270. + (265. - p.loc[2] - z * p.scale[2]) * 270. / 207.;
+        assert!((85.0..120.0).contains(&y(top)));
+        assert!((360.0..400.0).contains(&y(bottom)));
+        assert_eq!(rig_placement("FaceOff_You", bottom, top).loc, [0.; 3]);
     }
 }
 

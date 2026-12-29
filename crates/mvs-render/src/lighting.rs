@@ -418,6 +418,7 @@ pub(crate) fn compile(src: &str, entry: &str, target: &str) -> Result<Vec<u8>> {
 pub struct Lighting {
     vs: ID3D11VertexShader,
     ps: ID3D11PixelShader,
+    stage_ps: Option<ID3D11PixelShader>,
     simple_ps: ID3D11PixelShader,
     constants: Buffer,
     /// The light rows, grown to the largest frame's.
@@ -476,6 +477,7 @@ impl Lighting {
         Ok(Lighting {
             vs: vs.expect("CreateVertexShader"),
             ps: ps.expect("CreatePixelShader"),
+            stage_ps: None,
             simple_ps: simple_ps.expect("CreatePixelShader"),
             constants,
             lights: None,
@@ -503,12 +505,19 @@ impl Lighting {
 
     /// The G-buffer and depth lit into SceneColor by `fr.lights`, with the frame's spot shadows.
     pub fn draw(&mut self, fr: &mut Frame, shadows: Option<&SpotShadows>) -> Result<()> {
-        self.draw_view(fr, shadows, false)
+        self.draw_view(fr, shadows, false, 0)
     }
 
-    pub(crate) fn draw_view(&mut self, fr: &mut Frame, shadows: Option<&SpotShadows>, stage: bool) -> Result<()> {
-        let masks = fr.list.opaque.iter().fold(0u8, |m, it| m | 1 << (it.lighting_channels & 7));
-        self.light_passes(fr.gpu, fr.targets, fr.lights, fr.input.camera, masks, shadows, stage)
+    /// Base-pass draws outside the cooked mesh list can add their own lighting masks.
+    pub(crate) fn draw_view(
+        &mut self,
+        fr: &Frame,
+        shadows: Option<&SpotShadows>,
+        stage: bool,
+        stage_masks: u8,
+    ) -> Result<()> {
+        let masks = fr.list.opaque.iter().fold(stage_masks, |m, it| m | 1 << (it.lighting_channels & 7));
+        self.light_passes(fr.gpu, fr.targets, fr.lights, fr.input.camera, (masks, stage_masks), shadows, stage)
     }
 
     /// Lights `targets` (SceneColor holding the base pass's colour, the G-buffer, the depth and the channel bits in
@@ -523,7 +532,7 @@ impl Lighting {
         masks: u8,
         shadows: Option<&SpotShadows>,
     ) -> Result<()> {
-        self.light_passes(gpu, targets, lights, camera, masks, shadows, false)
+        self.light_passes(gpu, targets, lights, camera, (masks, 0), shadows, false)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -533,10 +542,16 @@ impl Lighting {
         targets: &SceneTargets,
         lights: &LightSet,
         camera: &Camera,
-        masks: u8,
+        (masks, stage_masks): (u8, u8),
         shadows: Option<&SpotShadows>,
         stage: bool,
     ) -> Result<()> {
+        // Only a channel containing creator surfaces needs the additional shading model.
+        if stage_masks != 0 && self.stage_ps.is_none() {
+            let code = compile(SOURCE, "StagePS", "ps_5_0")?;
+            // SAFETY: host DXBC compiled for this device's pixel shader model.
+            unsafe { gpu.dev.CreatePixelShader(&code, None, Some(&mut self.stage_ps)).map_err(dx("stage lighting"))? };
+        }
         let to_clip = translated_world_to_clip(camera);
         let shadow_of = |k: usize| shadows.and_then(|s| s.row_of(k));
         let (rows, passes) = build_passes(lights, masks, camera.origin, &to_clip, &shadow_of);
@@ -643,12 +658,20 @@ impl Lighting {
         }
         let mut previous = None;
         for (p, at) in passes.iter().zip(&tile_at) {
-            let simple = stage && p.simple(&rows);
-            if previous != Some(simple) {
-                let ps = if simple { &self.simple_ps } else { &self.ps };
-                // SAFETY: both shaders belong to this device and read the same pass layout.
+            // A channel shared with creator surfaces needs StagePS even for simple lights.
+            let creator = stage_masks & (1 << p.stencil) != 0;
+            let simple = !creator && stage && p.simple(&rows);
+            if previous != Some((creator, simple)) {
+                let ps = if creator {
+                    self.stage_ps.as_ref().expect("stage lighting")
+                } else if simple {
+                    &self.simple_ps
+                } else {
+                    &self.ps
+                };
+                // SAFETY: all three shaders belong to this device and read the same pass layout.
                 unsafe { gpu.ctx.PSSetShader(ps, None) };
-                previous = Some(simple);
+                previous = Some((creator, simple));
             }
             pass[5] = p.ranges;
             pass[8] = [tiles[0], at[0], at[1], TILE];

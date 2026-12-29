@@ -35,68 +35,251 @@ impl Default for ModList {
 impl ModList {
     /// The list in `path`; a missing or unreadable file is the default list, never an error.
     pub fn load(path: &Path) -> ModList {
-        std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        ModList::read(path).unwrap_or_default()
     }
 
-    /// Writes the list to `path` (its folder made when missing).
+    /// Only a new profile defaults to all cosmetics on. Keep unreadable settings
+    /// separate from damaged JSON so a launcher can safely recover the latter.
+    pub fn read(path: &Path) -> std::io::Result<ModList> {
+        use std::{fs, io};
+        match fs::symlink_metadata(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(e),
+            Ok(meta) if !meta.is_file() => return Err(io::ErrorKind::InvalidInput.into()),
+            Ok(_) => {}
+        }
+        serde_json::from_slice(&fs::read(path)?).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    }
+
+    /// Publish the complete profile in one rename. A failed write must never leave a
+    /// truncated list which the next start would interpret as every cosmetic enabled.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        use std::io::Write;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(path, text)
+        if path.symlink_metadata().is_ok_and(|m| !m.is_file()) {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        let text = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
+        let part = path.with_extension(format!("{}.part", std::process::id()));
+        let mut out = std::fs::File::create_new(&part)?;
+        let result = out.write_all(&text).and_then(|()| out.sync_all());
+        drop(out);
+        result.and_then(|()| std::fs::rename(&part, path)).inspect_err(|_| {
+            let _ = std::fs::remove_file(part);
+        })
     }
 }
 
-/// What `paks_in` finds in a folder: its `*.pak` files by name, and its folders by name and path.
-type Found = (Vec<String>, Vec<(String, PathBuf)>);
+/// Manifest names reserve the folder even if their contents cannot be read or supported.
+pub fn manifest(name: &str) -> Option<&'static str> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    if !ext.eq_ignore_ascii_case("toml") {
+        return None;
+    }
+    ["fighter", "stage", "mutator", "mode"].into_iter().find(|k| stem.eq_ignore_ascii_case(k))
+}
 
-/// The `*.pak` files of `dir` by name (any name; `.sig` and other files are ignored), and the folders in it; None when
-/// it does not read.
-fn paks_in(dir: &Path) -> Option<Found> {
-    let mut paks = Vec::new();
-    let mut folders = Vec::new();
-    for ent in std::fs::read_dir(dir).ok()?.flatten() {
-        let Ok(name) = ent.file_name().into_string() else { continue };
-        let path = ent.path();
-        if path.is_dir() {
-            folders.push((name, path));
-        } else if Path::new(&name).extension().is_some_and(|e| e.eq_ignore_ascii_case("pak")) && path.is_file() {
-            paks.push(name);
+/// Classify a single package, never a library root. Do not follow a manifest link or parse the file.
+/// A second manifest (including a case variant), or an incomplete directory read, leaves no safe owner.
+pub fn manifest_kind(dir: &Path) -> Option<&'static str> {
+    match owner(dir) {
+        Ok(kind) => kind,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => Some("ambiguous"),
+    }
+}
+
+fn owner(dir: &Path) -> std::io::Result<Option<&'static str>> {
+    let mut kind = None;
+    for item in std::fs::read_dir(dir)? {
+        if let Some(owner) = item?.file_name().to_str().and_then(manifest)
+            && kind.replace(owner).is_some()
+        {
+            return Ok(Some("ambiguous"));
         }
     }
-    Some((paks, folders))
+    Ok(kind)
 }
 
-/// Brings `list` in line with the `*.pak` files of `mods_dir` and of the folders in it (a mod unzipped into a folder
-/// of its own, listed as `Folder/Name.pak`; deeper ones are not): a new file is appended, on; an entry whose file is
-/// gone is dropped; the rest keep their order. A folder that does not read (missing, locked) leaves the list as it
-/// is. An entry `waits` names is kept without its file. True when the list changed.
+/// What the launcher and importer can use. Keys stay relative to the original cosmetic root,
+/// even if an old installation has to be read in place. Disputed entries have no usable path.
+#[derive(Default)]
+pub struct Cosmetics {
+    pub files: Vec<(String, PathBuf)>,
+    pub conflicts: Vec<(String, PathBuf, PathBuf)>,
+    pub manifests: Vec<(String, &'static str)>,
+    pub loose: Vec<String>,
+    pub deep: Vec<String>,
+    unreadable: Vec<String>,
+}
+
+fn is_pak(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pak"))
+}
+
+fn legacy_key(key: &str) -> Option<&str> {
+    let (folder, name) = key.split_once('/')?;
+    (folder.eq_ignore_ascii_case("cosmetics") && plain_name(key)).then_some(name)
+}
+
+impl Cosmetics {
+    /// One level of ordinary folders, plus the 0.5 cosmetic library. A loose manifest must
+    /// never claim the library. Links below it and the installer's private folders are skipped.
+    pub fn read(root: &Path, list: &ModList) -> Option<Self> {
+        let mut found = Self::default();
+        let mut legacy = Vec::new();
+        for item in std::fs::read_dir(root).ok()? {
+            let item = item.ok()?;
+            let Ok(name) = item.file_name().into_string() else { continue };
+            if name.starts_with('.') || !plain_name(&name) {
+                continue;
+            }
+            if manifest(&name).is_some() {
+                found.loose.push(name);
+                continue;
+            }
+            let ty = item.file_type().ok()?;
+            let path = item.path();
+            if ty.is_file() && is_pak(&path) {
+                found.files.push((name, path));
+            } else if ty.is_dir() {
+                let old = name.eq_ignore_ascii_case("cosmetics");
+                match owner(&path) {
+                    Ok(Some(kind)) => found.manifests.push((name, kind)),
+                    Ok(None) if old => legacy.push(path),
+                    Ok(None) => found.folder(&path, &name),
+                    Err(_) => found.unreadable.push(if old { String::new() } else { format!("{name}/") }),
+                }
+            }
+        }
+        for path in legacy {
+            // A 0.4 folder named cosmetics may be a real mod. Its explicit saved key distinguishes
+            // it from a 0.5 loose pak. With two copies and only a loose key, neither has priority.
+            let Ok(items) = std::fs::read_dir(&path) else {
+                found.unreadable.push(String::new());
+                continue;
+            };
+            let mut loose = Vec::new();
+            for item in items {
+                let item = item.ok()?;
+                let Ok(name) = item.file_name().into_string() else { continue };
+                if name.starts_with('.') || !plain_name(&name) {
+                    continue;
+                }
+                let ty = item.file_type().ok()?;
+                if ty.is_file() && is_pak(&item.path()) {
+                    loose.push((name, item.path()));
+                } else if ty.is_dir() {
+                    match owner(&item.path()) {
+                        Ok(None) => found.folder(&item.path(), &name),
+                        Ok(Some(_)) => {}
+                        Err(_) => found.unreadable.push(format!("{name}/")),
+                    }
+                }
+            }
+            for (name, file) in loose {
+                let nested = format!("{}/{name}", path.file_name()?.to_str()?);
+                let present = |key: &str| found.files.iter().any(|(k, _)| k.eq_ignore_ascii_case(key));
+                let saved = |key: &str| list.mods.iter().any(|m| m.file.eq_ignore_ascii_case(key));
+                let old_folder = !present(&nested) && saved(&nested) && (present(&name) || !saved(&name));
+                found.files.push((if old_folder { nested } else { name }, file));
+            }
+        }
+        found.files.sort_by_cached_key(|(key, path)| (key.to_ascii_lowercase(), path.clone()));
+        let mut files = Vec::new();
+        for group in found.files.chunk_by(|a, b| a.0.eq_ignore_ascii_case(&b.0)) {
+            let (key, path) = &group[0];
+            if group.len() == 1 {
+                files.push((key.clone(), path.clone()));
+            } else {
+                for (_, other) in &group[1..] {
+                    found.conflicts.push((key.clone(), path.clone(), other.clone()));
+                }
+            }
+        }
+        found.files = files;
+        Some(found)
+    }
+
+    fn folder(&mut self, path: &Path, folder: &str) {
+        let Ok(items) = std::fs::read_dir(path) else {
+            self.unreadable.push(format!("{folder}/"));
+            return;
+        };
+        for item in items {
+            let Ok(item) = item else {
+                self.unreadable.push(format!("{folder}/"));
+                continue;
+            };
+            let Ok(name) = item.file_name().into_string() else { continue };
+            if name.starts_with('.') || !plain_name(&name) {
+                continue;
+            }
+            let path = item.path();
+            let Ok(ty) = item.file_type() else { continue };
+            if ty.is_file() && is_pak(&path) {
+                self.files.push((format!("{folder}/{name}"), path));
+            } else if ty.is_dir()
+                && manifest_kind(&path).is_none()
+                && std::fs::read_dir(&path).is_ok_and(|mut rd| rd.any(|e| e.is_ok_and(|e| is_pak(&e.path()))))
+            {
+                self.deep.push(format!("{folder}/{name}"));
+            }
+        }
+    }
+
+    /// The actual on-disk spelling, even if a saved key used different case.
+    pub fn path(&self, key: &str) -> Option<&Path> {
+        self.files.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, p)| p.as_path())
+    }
+
+    /// Keep saved positions and switches, including a disputed entry's slot. If two old keys
+    /// map to the one remaining file, either disabled switch keeps that file disabled.
+    pub fn reconcile(&self, list: &mut ModList, waits: impl Fn(&str) -> bool) -> bool {
+        let mut keys: Vec<&str> = self.files.iter().map(|(key, _)| key.as_str()).collect();
+        keys.extend(self.conflicts.iter().map(|(key, _, _)| key.as_str()));
+        keys.sort_by_cached_key(|k| k.to_lowercase());
+        let present = |key: &str| keys.iter().any(|k| k.eq_ignore_ascii_case(key));
+        let mut mods: Vec<ModEntry> = Vec::new();
+        for item in &list.mods {
+            let mut entry = item.clone();
+            if !present(&entry.file) {
+                if let Some(name) = legacy_key(&entry.file).filter(|k| present(k)) {
+                    entry.file = name.to_owned();
+                } else if !waits(&entry.file)
+                    && !self
+                        .unreadable
+                        .iter()
+                        .any(|p| entry.file.get(..p.len()).is_some_and(|s| s.eq_ignore_ascii_case(p)))
+                {
+                    continue;
+                }
+            }
+            if let Some(old) = mods.iter_mut().find(|m| m.file.eq_ignore_ascii_case(&entry.file)) {
+                old.on &= entry.on;
+            } else {
+                mods.push(entry);
+            }
+        }
+        for key in keys {
+            if !mods.iter().any(|m| m.file.eq_ignore_ascii_case(key)) {
+                mods.push(ModEntry { file: key.to_owned(), on: true });
+            }
+        }
+        if list.mods == mods {
+            return false;
+        }
+        list.mods = mods;
+        true
+    }
+}
+
+/// Append new paks on, dropping missing files unless they are waiting or their folder
+/// could not be read. Returns true if the saved list changed.
 pub fn scan(mods_dir: &Path, list: &mut ModList, waits: impl Fn(&str) -> bool) -> bool {
-    let Some((mut found, folders)) = paks_in(mods_dir) else { return false };
-    for (folder, path) in folders {
-        // (a folder that does not read keeps its mods listed: its files are not known to be gone)
-        match paks_in(&path) {
-            Some((paks, _)) => found.extend(paks.into_iter().map(|p| format!("{folder}/{p}"))),
-            None => found.extend(
-                list.mods
-                    .iter()
-                    .filter(|m| m.file.split_once('/').is_some_and(|(f, _)| f == folder))
-                    .map(|m| m.file.clone()),
-            ),
-        }
-    }
-    found.sort_by_key(|n| n.to_lowercase());
-    let before = list.mods.len();
-    list.mods.retain(|m| found.iter().any(|f| f.eq_ignore_ascii_case(&m.file)) || waits(&m.file));
-    let mut changed = list.mods.len() != before;
-    for name in found {
-        if !list.mods.iter().any(|m| m.file.eq_ignore_ascii_case(&name)) {
-            list.mods.push(ModEntry { file: name, on: true });
-            changed = true;
-        }
-    }
-    changed
+    Cosmetics::read(mods_dir, list).is_some_and(|found| found.reconcile(list, waits))
 }
 
 /// Whether `file` names a pak the mods folder may hold: a plain file name, or a folder's and a file's joined by one
@@ -119,11 +302,9 @@ pub fn mod_paks(mods_dir: &Path, list: &ModList) -> Vec<PathBuf> {
     if !list.use_mods {
         return Vec::new();
     }
-    list.mods
-        .iter()
-        .filter(|m| m.on && plain_name(&m.file))
-        .map(|m| m.file.split('/').fold(mods_dir.to_path_buf(), |p, part| p.join(part)))
-        .collect()
+    // Recheck ownership here: the list may predate a manifest copied into a cosmetic folder.
+    let Some(found) = Cosmetics::read(mods_dir, list) else { return Vec::new() };
+    list.mods.iter().filter(|m| m.on).filter_map(|m| found.path(&m.file).map(Path::to_owned)).collect()
 }
 
 /// A mod's name as the launcher shows it: the file's name without `.pak`, then without a trailing `_P`
@@ -240,14 +421,21 @@ mod tests {
         let d = tmp("rt");
         let path = d.join("data").join("mods.json");
         assert_eq!(ModList::load(&path), ModList::default());
+        assert_eq!(ModList::read(&path).unwrap(), ModList::default());
         let list = ModList {
             use_mods: false,
             mods: vec![ModEntry { file: "A_P.pak".into(), on: false }, ModEntry { file: "b.pak".into(), on: true }],
         };
         list.save(&path).unwrap();
         assert_eq!(ModList::load(&path), list);
+        let part = path.with_extension(format!("{}.part", std::process::id()));
+        std::fs::write(&part, b"busy").unwrap();
+        assert!(ModList::default().save(&path).is_err());
+        assert_eq!(std::fs::read(&part).unwrap(), b"busy");
+        assert_eq!(ModList::load(&path), list);
         std::fs::write(&path, "{ not json").unwrap();
         assert_eq!(ModList::load(&path), ModList::default());
+        assert_eq!(ModList::read(&path).unwrap_err().kind(), std::io::ErrorKind::InvalidData);
         std::fs::write(&path, r#"{"mods":[{"file":"x.pak"}]}"#).unwrap();
         let l = ModList::load(&path);
         assert!(l.use_mods && l.mods == vec![ModEntry { file: "x.pak".into(), on: true }]);
@@ -329,6 +517,18 @@ mod tests {
         let names: Vec<&str> = list.mods.iter().map(|m| m.file.as_str()).collect();
         assert_eq!(names, ["Luffy_P.pak", "shrek/ShrekV2_P.pak"]);
         assert_eq!(mod_paks(&d, &list)[1], d.join("shrek").join("ShrekV2_P.pak"));
+        // A manifest copied last owns its entire folder, even before the next scan.
+        std::fs::write(d.join("shrek/STAGE.toml"), b"broken").unwrap();
+        assert_eq!(manifest_kind(&d.join("shrek")), Some("stage"));
+        assert_eq!(mod_paks(&d, &list), [d.join("Luffy_P.pak")]);
+        std::fs::write(d.join("shrek/fighter.toml"), b"").unwrap();
+        std::fs::write(d.join("fighter.toml"), b"").unwrap();
+        std::fs::create_dir(d.join(".staging")).unwrap();
+        std::fs::write(d.join(".staging/private.pak"), b"x").unwrap();
+        assert_eq!(manifest_kind(&d.join("shrek")), Some("ambiguous"));
+        assert!(scan(&d, &mut list, |_| false));
+        assert_eq!(list.mods.len(), 1);
+        assert_eq!(mod_paks(&d, &list), [d.join("Luffy_P.pak")]);
         let before = list.clone();
         assert!(!scan(&d.join("gone"), &mut list, |_| false));
         assert_eq!(list, before);

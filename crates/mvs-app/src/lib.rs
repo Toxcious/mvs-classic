@@ -26,6 +26,7 @@ pub mod match_lab;
 pub mod match_sweep;
 pub mod menu_audio;
 pub mod menus;
+pub mod mod_cache;
 pub mod online;
 #[cfg(feature = "custom-fighters")]
 mod packages;
@@ -47,6 +48,7 @@ pub mod rave_tier;
 pub mod replay;
 pub mod results;
 pub mod results_test;
+pub mod rules;
 pub mod rumble;
 pub mod run;
 pub mod script;

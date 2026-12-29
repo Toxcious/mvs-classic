@@ -1,5 +1,5 @@
-//! Matching and lobbies admit an exact gameplay roster. Check again at
-//! match start and pin only the selected visuals in memory for the match.
+//! Lobbies admit the whole roster, queues the shared fighters. Check again
+//! at match start and pin only the selected visuals in memory for the match.
 use super::{
     Plan,
     library::{TurnedOn, turned_on},
@@ -11,7 +11,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-fn hex(play: &[u8; 32]) -> String {
+pub(super) fn hex(play: &[u8; 32]) -> String {
     play.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -70,8 +70,13 @@ impl std::fmt::Debug for Held {
     }
 }
 
-fn load(data: &Path, rows: &[FighterRow], setup: &MatchSetup) -> Loaded {
-    let catalog = Plan(Arc::default(), super::library::online_catalog(data)?);
+fn load(data: &Path, rows: &[FighterRow], setup: &MatchSetup, subset: bool) -> Loaded {
+    let active = if subset {
+        super::library::online_subset(data, rows.iter().map(|r| r.id.clone()).collect())?
+    } else {
+        super::library::online_catalog(data)?
+    };
+    let catalog = Plan(Arc::default(), active);
     let installed = &catalog.1.rows;
     if installed.len() != rows.len() || installed.iter().zip(rows).any(|(r, pin)| r.id != pin.id) {
         return Err("Enabled fighters changed since joining.".into());
@@ -93,9 +98,24 @@ fn load(data: &Path, rows: &[FighterRow], setup: &MatchSetup) -> Loaded {
 }
 
 impl Held {
+    /// The replay resolver already loaded and verified the bytes for every pick.
+    pub(super) fn loaded(plan: Plan) -> Self {
+        Self { load: Arc::new(Mutex::new(Some(Load::Done(Ok(plan))))) }
+    }
+
     /// At match.start, all picks are known. Check the roster in the background,
     /// including when everyone chose a built-in fighter in a modded session.
     pub(crate) fn begin(data: Option<PathBuf>, rows: &[FighterRow], setup: &MatchSetup) -> Option<Held> {
+        Self::start(data, rows, setup, false)
+    }
+
+    /// A queue can pair players with different libraries. The picks must all
+    /// be present in the intersection, still enabled, and match the pinned play.
+    pub(crate) fn begin_subset(data: Option<PathBuf>, rows: &[FighterRow], setup: &MatchSetup) -> Option<Held> {
+        Self::start(data, rows, setup, true)
+    }
+
+    fn start(data: Option<PathBuf>, rows: &[FighterRow], setup: &MatchSetup, subset: bool) -> Option<Held> {
         if rows.is_empty() {
             return None;
         }
@@ -103,7 +123,7 @@ impl Held {
         pins.sort_unstable_by(|a, b| a.id.cmp(&b.id));
         let setup = setup.clone();
         let ticket = mvs_load::spawn(move || match data {
-            Some(d) => load(&d, &pins, &setup),
+            Some(d) => load(&d, &pins, &setup, subset),
             None => Err("There is no data folder.".into()),
         });
         Some(Held { load: Arc::new(Mutex::new(Some(Load::Under(ticket)))) })
@@ -131,7 +151,7 @@ impl Held {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn on(id: &str, page: &str) -> TurnedOn {
@@ -163,9 +183,9 @@ mod tests {
     const BROOK: &str = "mod.example.brook";
 
     /// A data folder with examples installed and turned on.
-    struct Data(PathBuf);
+    pub struct Data(pub PathBuf);
     impl Data {
-        fn new(name: &str, examples: &[&str]) -> Data {
+        pub fn new(name: &str, examples: &[&str]) -> Data {
             let d = Data(std::env::temp_dir().join(format!("mvs-held-{name}-{}", std::process::id())));
             let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lab-fighters");
             for e in examples {
@@ -204,8 +224,33 @@ mod tests {
             }
         }
     }
-    fn setup(a: &str, b: &str) -> MatchSetup {
+    pub fn setup(a: &str, b: &str) -> MatchSetup {
         super::super::tests::key(Plan::default(), a, b).setup
+    }
+
+    #[test]
+    fn matchmaking_admits_only_shared_enabled_gameplay_and_lobbies_still_require_the_roster() {
+        let data = Data::new("intersection", &["eclipse", "brook"]);
+        let pins = data.pins();
+        let mut shared = pins[..1].to_vec();
+        assert_eq!(shared[0].id, BROOK);
+        shared[0].name = "Another display name".into();
+        shared[0].version += 1;
+        let solo = setup(BROOK, "shaggy");
+        let join = |rows: &[FighterRow], setup: &MatchSetup| {
+            Held::begin_subset(Some(data.0.clone()), rows, setup).unwrap().select(setup)
+        };
+        assert!(Held::begin(Some(data.0.clone()), &shared, &solo).unwrap().select(&solo).is_err());
+        assert!(join(&shared, &setup(BROOK, ECLIPSE)).is_err());
+        assert!(join(&[shared[0].clone(), shared[0].clone()], &solo).is_err());
+        std::fs::remove_dir_all(data.0.join("mods/eclipse")).unwrap();
+        let plan = join(&shared, &solo).unwrap();
+        assert_eq!(plan.1.rows.len(), 1);
+        assert_eq!(plan.0[0].id, BROOK);
+        shared[0].play = "00".repeat(32);
+        assert!(join(&shared, &solo).is_err());
+        std::fs::write(data.0.join("fighters.json"), r#"{"on":false,"enabled":["mod.example.brook"]}"#).unwrap();
+        assert!(join(&pins[..1], &solo).is_err());
     }
 
     #[test]
@@ -226,7 +271,7 @@ mod tests {
         assert!(hold(&pins, &base).select(&base).unwrap().0.is_empty());
         assert!(hold(&pins[..1], &pair).select(&pair).is_err());
         assert!(Held::begin(Some(data.0.clone()), &[], &pair).is_none());
-        let file = data.0.join("mods/fighters/eclipse/fighter.toml");
+        let file = data.0.join("mods/eclipse/fighter.toml");
         let text = std::fs::read_to_string(&file).unwrap();
         std::fs::write(&file, format!("jumps = 1\n{text}")).unwrap();
         // This match reuses the loaded bytes. New matches detect changed

@@ -369,13 +369,15 @@ pub fn start_offline(data: &Path) -> Rc<RefCell<OnlineHub>> {
 /// The menus' tables bound to the hub once the menu data is in.
 pub fn bind_tables(hub: &mut OnlineHub, bundle: &Bundle) {
     let Some(menu) = bundle.menu.as_ref() else { return };
+    let has_stage = |map: &str| {
+        menu.maps.get(map).and_then(|m| m.levels.first()).is_some_and(|l| bundle.stage_of_level(l).is_some())
+    };
+    hub.bind_rotation(bundle, menu.maps.keys().filter(|name| has_stage(name)));
     let pool = BotPool::of(&menu.cosmetics);
     if let Some(f) = &mut hub.fake_lobbies {
         f.icons = super::fake_lobbies::icons_of(&menu.cosmetics);
     }
-    hub.tables = Tables::of(menu, pool, &|map| {
-        menu.maps.get(map).and_then(|m| m.levels.first()).is_some_and(|l| bundle.stage_of_level(l).is_some())
-    });
+    hub.tables = Tables::of(menu, pool, &has_stage);
 }
 
 /// What the hub reads of the settings each frame.
@@ -490,6 +492,33 @@ pub fn match_start_of(
     feed: Option<String>,
 ) -> Option<MatchStart> {
     let s = &m.start;
+    // Validate before a one-human lobby start turns into an ordinary local match.
+    let mut agreed_stage = None;
+    let mut custom_rules = None;
+    let playable = match &s.content {
+        Some(c)
+            if c.valid()
+                && c.stage.map == s.map
+                && c.stage.weather == s.weather
+                && m.queue.is_none_or(|mode| hub.borrow().queue_stage_pinned(mode, c)) =>
+        {
+            agreed_stage = c.stage.revision.clone();
+            if !c.rules.is_empty() {
+                custom_rules = crate::rules::catalog().resolve(&c.rules).ok();
+            }
+            agreed_stage.as_ref().is_none_or(|d| mvs_stage::package::find(&s.map).is_some_and(|p| &p.digest == d))
+                && (c.rules.is_empty()
+                    || (custom_rules.is_some() && crate::rules::catalog().supports(&c.rules, &s.map)))
+        }
+        None => !mvs_protocol::agreement::package_map(&s.map),
+        Some(_) => false,
+    };
+    if !playable {
+        let mut h = hub.borrow_mut();
+        h.match_not_loaded();
+        h.notice(OnlineNotice::Host(mvs_ui::menu::custom_text::MATCH_CONTENT_CHANGED.to_owned()));
+        return None;
+    }
     let mut setup = match setup_of_wire(&s.setup) {
         Ok(v) => v,
         Err(e) => {
@@ -523,6 +552,10 @@ pub fn match_start_of(
     #[allow(clippy::cast_possible_wrap)]
     let seed = s.seed as i32;
     let mut start = MatchStart::new(setup, kind, seed);
+    start.agreed_stage = agreed_stage;
+    if let Some(rules) = custom_rules {
+        start.custom_rules = rules;
+    }
     // (a watcher's `me` is the player count: no fighter of the match, the spectator team)
     start.me = if s.watcher.is_some() { start.setup.players.len() } else { s.slot as usize };
     start.usernames.clone_from(&s.usernames);

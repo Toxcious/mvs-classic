@@ -13,6 +13,7 @@ use std::{
 
 #[derive(Debug)]
 pub(super) struct Header {
+    pub(super) base: Option<String>,
     pub(super) creator: String,
     pub(super) page: String,
     pub(super) roster: super::RosterDetails,
@@ -137,7 +138,12 @@ fn manifest(path: &Path, bytes: Vec<u8>) -> Result<(Manifest, Vec<u8>, Definitio
         return Err(at("at most 256 distinct menu pictures including portrait".into()));
     }
     let definition = Definition::new(&m.id, m.profile).map_err(at)?;
-    let definition = if m.simulation.is_some() {
+    let definition = if let Some(variant) = &m.variant {
+        if !mvs_protocol::roster::CHARACTERS.contains(&variant.base.as_str()) {
+            return Err(at(format!("variant.base must name an imported roster fighter, got {}", variant.base)));
+        }
+        definition.with_variant(variant.clone()).map_err(at)?
+    } else if m.simulation.is_some() {
         definition
     } else {
         definition.with_state(std::mem::take(&mut m.state), std::mem::take(&mut m.guards)).map_err(at)?
@@ -192,6 +198,7 @@ impl Header {
     pub(super) fn read(file: PathBuf) -> Result<Self, String> {
         let (m, bytes, _) = manifest(&file, author::header(&file)?)?;
         Ok(Self {
+            base: m.variant.map(|v| v.base),
             creator: m.creator,
             page: m.page,
             roster: m.roster,
@@ -261,6 +268,16 @@ impl Header {
         }
         fields.insert("perks".into(), serde_json::json!(m.perks.iter().map(|p| &p.id).collect::<Vec<_>>()));
         let mut play = Sha256::new();
+        if m.variant.is_some() {
+            // The manifest includes the resolved roster key and every override.
+            // Peers must also agree on the import format and variant rules.
+            play.update(b"mvs-fighter:variant:1\0");
+            play.update(mvs_pak::setup::build_id().map_err(|why| at(why.to_string()))?);
+            play.update([0]);
+            let kind = mvs_import::kinds::kind(mvs_data::KIND).ok_or("missing gamedata importer")?;
+            play.update(kind.version().to_le_bytes());
+            play.update(mvs_sim::NUMERICS_VERSION.to_le_bytes());
+        }
         play.update(gameplay.to_string());
         let source = rig::bake_paths(path, source, m.profile.half_height)?;
         play.update((source.len() as u64).to_le_bytes());
@@ -322,6 +339,21 @@ impl Header {
 
     pub(super) fn load_slots(&self, describe_moves: bool, slots: Vec<Option<String>>) -> Result<Entry, String> {
         self.load_models(describe_moves, slots, false)
+    }
+
+    /// Bind each slot to its costume. Unrelated slots use the first pick of
+    /// this fighter so they never cause another model to load.
+    pub(super) fn slots(&self, setup: &MatchSetup) -> Option<Vec<Option<String>>> {
+        let first = setup.players.iter().find(|p| p.character.as_ref() == Some(&self.id))?;
+        let slots: Vec<_> = setup
+            .players
+            .iter()
+            .map(|p| {
+                let p = if p.character.as_ref() == Some(&self.id) { p } else { first };
+                p.skin.as_ref().filter(|s| self.costumes.iter().any(|c| &c.id == *s)).cloned()
+            })
+            .collect();
+        Some(if slots.iter().all(Option::is_none) { Vec::new() } else { slots })
     }
 
     fn load_models(
@@ -499,34 +531,18 @@ impl Catalog {
     /// The fighters in `root` and their pictures. With `on`, only those the player turned on: the others are neither
     /// listed, nor their pictures decoded, nor their faults told.
     pub(super) fn scan(root: &Path, on: Option<&BTreeSet<String>>) -> Result<Self, String> {
-        let mut result = Self::headers(root, on)?;
+        let mut result = Self::headers(root, on, on.is_some())?;
         result.read_pictures(512 << 20)?;
         Ok(result)
     }
 
-    pub(super) fn headers(root: &Path, on: Option<&BTreeSet<String>>) -> Result<Self, String> {
-        let mut files = Vec::new();
-        let single = root.join("fighter.toml");
-        if single.try_exists().map_err(|e| e.to_string())? {
-            files.push(single);
-        } else {
-            for file in fs::read_dir(root).map_err(|e| format!("{}: {e}", root.display()))? {
-                let file = file.map_err(|e| e.to_string())?;
-                let path = file.path();
-                if file.file_type().is_ok_and(|t| t.is_dir()) && fs::symlink_metadata(path.join("fighter.toml")).is_ok()
-                {
-                    files.push(path.join("fighter.toml"));
-                } else if path.extension().is_some_and(|s| s == "json") {
-                    files.push(path);
-                }
-                if files.len() > 512 {
-                    return Err("at most 512 packages".into());
-                }
-            }
-        }
-        files.sort();
+    pub(super) fn headers(root: &Path, on: Option<&BTreeSet<String>>, installed: bool) -> Result<Self, String> {
+        let files = super::library::manifests(root, installed)?;
         let wanted = |id: &str| on.is_none_or(|on| on.contains(id));
         let mut result = Self::default();
+        if installed && on.is_none() && fs::symlink_metadata(root.join("fighter.toml")).is_ok() {
+            result.warnings.push(format!("Move {} into its own folder.", root.join("fighter.toml").display()));
+        }
         let mut pending = BTreeMap::new();
         let mut duplicates = BTreeSet::new();
         for file in files {
@@ -539,7 +555,10 @@ impl Catalog {
                 }
                 continue;
             }
-            match Header::read(file.clone()) {
+            let mixed = file.parent().is_some_and(|p| mvs_pak::mods::manifest_kind(p) != Some("fighter"));
+            let header =
+                if mixed { Err("Keep each mod in its own folder.".to_owned()) } else { Header::read(file.clone()) };
+            match header {
                 Err(e) => {
                     // (the launcher names a fighter's folder by its id)
                     let folder = file.parent().and_then(Path::file_name).and_then(|n| n.to_str());
@@ -547,6 +566,9 @@ impl Catalog {
                         .filter(|id| wanted(id))
                         .or_else(|| folder.filter(|id| wanted(id)).map(str::to_owned));
                     if let Some(id) = id {
+                        if mixed {
+                            duplicates.insert(id.clone());
+                        }
                         result.rejected.insert(id, result.warnings.len());
                         result.warnings.push(format!("{}: {e}", file.display()).chars().take(1024).collect());
                     }
@@ -575,7 +597,7 @@ impl Catalog {
 
     #[cfg(test)]
     pub(super) fn scan_with_picture_budget(root: &Path, remaining: usize) -> Result<Self, String> {
-        let mut catalog = Self::headers(root, None)?;
+        let mut catalog = Self::headers(root, None, false)?;
         catalog.read_pictures(remaining)?;
         Ok(catalog)
     }
@@ -633,6 +655,36 @@ impl Catalog {
     }
 }
 
+/// Live and recorded matches enforce the same limits as each fighter loads.
+pub(super) struct Selection {
+    active: Vec<Arc<Entry>>,
+    tracks: usize,
+    presentations: usize,
+}
+
+impl Selection {
+    pub(super) fn new() -> Self {
+        Self { active: Vec::new(), tracks: mvs_sim::package::MAX_TRACK_BYTES, presentations: 512usize << 20 }
+    }
+
+    pub(super) fn push(&mut self, entry: Arc<Entry>) -> Result<(), String> {
+        self.tracks =
+            self.tracks.checked_sub(entry.definition.track_bytes()).ok_or("selected fighter tracks exceed 128 MiB")?;
+        if let Some(p) = &entry.presentation {
+            self.presentations =
+                self.presentations.checked_sub(p.owned_bytes).ok_or("selected fighter presentations exceed 512 MiB")?;
+        }
+        self.active.push(entry);
+        Ok(())
+    }
+
+    pub(super) fn finish(self, catalog: Arc<Catalog>, setup: &MatchSetup) -> Result<Plan, String> {
+        let selected = Plan(self.active.into(), catalog);
+        selected.validate(setup)?;
+        Ok(selected)
+    }
+}
+
 impl Plan {
     pub(crate) fn portraits(&self) -> Arc<BTreeMap<String, Arc<mvs_ui::element::LabAtlas>>> {
         if !self.active() {
@@ -655,26 +707,9 @@ impl Plan {
     }
 
     pub(crate) fn select(&self, setup: &MatchSetup) -> Result<Self, String> {
-        let mut active = Vec::new();
-        let mut remaining = mvs_sim::package::MAX_TRACK_BYTES;
-        let mut presentation_bytes = 512usize << 20;
+        let mut active = Selection::new();
         for row in &self.1.rows {
-            if setup.players.iter().any(|p| p.character.as_deref() == Some(&row.id)) {
-                let first = setup.players.iter().find(|p| p.character.as_ref() == Some(&row.id)).expect("selected");
-                let slots: Vec<_> = setup
-                    .players
-                    .iter()
-                    .map(|p| {
-                        let p = if p.character.as_ref() == Some(&row.id) { p } else { first };
-                        p.skin
-                            .as_ref()
-                            .filter(|s| {
-                                p.character.as_ref() == Some(&row.id) && row.costumes.iter().any(|c| &c.id == *s)
-                            })
-                            .cloned()
-                    })
-                    .collect();
-                let slots = if slots.iter().all(Option::is_none) { Vec::new() } else { slots };
+            if let Some(slots) = row.slots(setup) {
                 // A full presentation pins all costumes together. Only short rigs
                 // load distinct sibling files for a change in the selected slots.
                 let entry =
@@ -682,20 +717,10 @@ impl Plan {
                         Some(e) => Arc::clone(e),
                         None => Arc::new(row.load_slots(inspector::enabled(), slots)?),
                     };
-                remaining = remaining
-                    .checked_sub(entry.definition.track_bytes())
-                    .ok_or("selected fighter tracks exceed 128 MiB")?;
-                if let Some(p) = &entry.presentation {
-                    presentation_bytes = presentation_bytes
-                        .checked_sub(p.owned_bytes)
-                        .ok_or("selected fighter presentations exceed 512 MiB")?;
-                }
-                active.push(entry);
+                active.push(entry)?;
             }
         }
-        let selected = Self(active.into(), self.1.clone());
-        selected.validate(setup)?;
-        Ok(selected)
+        active.finish(self.1.clone(), setup)
     }
 }
 

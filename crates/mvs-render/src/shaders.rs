@@ -62,14 +62,15 @@ fn weather_source(kind: WeatherKind) -> String {
     crate::weather::form(kind, false).expect("a written look").source()
 }
 
-pub(crate) const MOONBRIDGE: (&str, &str) = ("river.hlsl", include_str!("look/moonbridge.hlsl"));
+pub(crate) const EMITTERS: &str = include_str!("renderer/program/particles.hlsl");
+pub(crate) const SCENE: (&str, &str) = ("scene.hlsl", include_str!("look/scene.hlsl"));
 
-pub(crate) fn moonbridge_file() -> crate::look::LookFile {
-    serde_json::from_str(include_str!("look/moonbridge.json")).expect("Moonbridge look")
+pub(crate) fn scene_file() -> crate::look::LookFile {
+    serde_json::from_str(include_str!("look/scene.json")).expect("stage effect templates")
 }
 
-fn moonbridge_source() -> String {
-    crate::look::source(&moonbridge_file(), Some(MOONBRIDGE))
+fn scene_source() -> String {
+    crate::look::source(&scene_file(), Some(SCENE))
 }
 
 /// Every shader this crate compiles, one entry per `compile` call site.
@@ -77,6 +78,10 @@ pub(crate) fn shaders() -> Vec<Shader> {
     use post::pass::SCREEN_POSITION_VS;
     use post::skip::{COPY, DILATE, MARK, REDUCE};
     vec![
+        shader!(pbr, SOURCE, "MainVS", "vs_5_0", crate::renderer::pbr::SOURCE),
+        shader!(pbr, SOURCE, "MainPS", "ps_5_0", crate::renderer::pbr::SOURCE),
+        shader!(stage, EMITTERS, "MainVS", "vs_5_0", EMITTERS),
+        shader!(stage, EMITTERS, "MainPS", "ps_5_0", EMITTERS),
         shader!(particles, SURFACE, "MeshVS", "vs_5_0", crate::particles::SURFACE),
         shader!(particles, SURFACE, "StripVS", "vs_5_0", crate::particles::SURFACE),
         shader!(particles, SURFACE, "SpriteVS", "vs_5_0", crate::particles::SURFACE),
@@ -101,6 +106,7 @@ pub(crate) fn shaders() -> Vec<Shader> {
         shader!(particles, SURFACE, "SpikePS", "ps_5_0", crate::particles::SURFACE),
         shader!(lighting, SOURCE, "MainVS", "vs_5_0", lighting::SOURCE),
         shader!(lighting, SOURCE, "MainPS", "ps_5_0", lighting::SOURCE),
+        shader!(lighting, SOURCE, "StagePS", "ps_5_0", lighting::SOURCE),
         shader!(lighting, SIMPLE, "MainPS", "ps_5_0", lighting::SIMPLE),
         shader!(capture, SOURCE, "MainVS", "vs_5_0", capture::SOURCE),
         shader!(capture, SOURCE, "MainPS", "ps_5_0", capture::SOURCE),
@@ -172,15 +178,11 @@ pub(crate) fn shaders() -> Vec<Shader> {
         shader!(decor, SOURCE, "LookShape5", "ps_5_0", decor::look_source()),
         shader!(decor, SOURCE, "LookShape6", "ps_5_0", decor::look_source()),
         shader!(decor, SOURCE, "LookShape7", "ps_5_0", decor::look_source()),
-        shader!(moonbridge, SOURCE, "ShapeVS", "vs_5_0", moonbridge_source()),
-        shader!(moonbridge, SOURCE, "ScreenVS", "vs_5_0", moonbridge_source()),
-        shader!(moonbridge, SOURCE, "LookShape0", "ps_5_0", moonbridge_source()),
-        shader!(moonbridge, SOURCE, "LookShape1", "ps_5_0", moonbridge_source()),
-        shader!(moonbridge, SOURCE, "LookShape2", "ps_5_0", moonbridge_source()),
-        shader!(moonbridge, SOURCE, "LookShape3", "ps_5_0", moonbridge_source()),
-        shader!(moonbridge, SOURCE, "LookShape4", "ps_5_0", moonbridge_source()),
-        shader!(moonbridge, SOURCE, "LookShape5", "ps_5_0", moonbridge_source()),
-        shader!(moonbridge, SOURCE, "Dusk", "ps_5_0", moonbridge_source()),
+        shader!(scene, SOURCE, "ShapeVS", "vs_5_0", scene_source()),
+        shader!(scene, SOURCE, "ScreenVS", "vs_5_0", scene_source()),
+        shader!(scene, SOURCE, "LookShape0", "ps_5_0", scene_source()),
+        shader!(scene, SOURCE, "LookShape1", "ps_5_0", scene_source()),
+        shader!(scene, SOURCE, "Dusk", "ps_5_0", scene_source()),
         shader!(stage_look, SOURCE, "ShapeVS", "vs_5_0", stage_look::look_source()),
         shader!(stage_look, SOURCE, "ScreenVS", "vs_5_0", stage_look::look_source()),
         shader!(stage_look, SOURCE, "LookShape0", "ps_5_0", stage_look::look_source()),
@@ -248,7 +250,7 @@ mod look_tests {
             (crate::flood::look_file(FloodStyle::Tropical), crate::flood::look_source(FloodStyle::Tropical)),
             (crate::flood::look_file(FloodStyle::Storm), crate::flood::look_source(FloodStyle::Storm)),
             (crate::flood::look_file(FloodStyle::Ice), crate::flood::look_source(FloodStyle::Ice)),
-            (super::moonbridge_file(), super::moonbridge_source()),
+            (super::scene_file(), super::scene_source()),
             (crate::stage_look::look_file(), crate::stage_look::look_source()),
             (crate::decor::look_file(), crate::decor::look_source()),
             (crate::winter::look_file(), crate::winter::look_source()),

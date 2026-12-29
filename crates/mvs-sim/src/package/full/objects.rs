@@ -722,7 +722,7 @@ mod tests {
             let actor = actors[role].clone();
             actors.insert(item.clone(), actor);
 
-            let def = Definition(Arc::new(d), None, None, None);
+            let def = Definition(Arc::new(d), None, None, None, None);
             let preview = def.clone().into_preview_data().unwrap();
             let mut bound = (**def.data()).clone();
             scope(&mut bound).unwrap();

@@ -55,7 +55,7 @@ const STUN: Real = 1.0 / 30.0;
 fn fighter(w: &World, f: FighterId, t: Real, out: &mut Vec<Real>) {
     let x = w.fighter(f);
     let b = &x.body;
-    let g = &w.stage.ground;
+    let g = crate::ai::support::nearest(w, f);
     let (left, right, top) = (math::narrow(g.left), math::narrow(g.right), math::narrow(g.top));
     let centre = math::narrow((g.left + g.right) / 2.0);
     let bl = &w.stage.blast;

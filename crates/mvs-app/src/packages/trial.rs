@@ -38,6 +38,7 @@ fn run(store: &Path, root: &Path, path: &Path, trace: Option<&Path>, perk: Optio
         catalog.insert(loaded.id.clone(), loaded.revision());
         if loaded.id == suite.fighter {
             if let Some(id) = perk
+                && row.base.is_none()
                 && !row.perks.iter().any(|p| p.id == id)
             {
                 return Err(format!("unknown perk {id} for {}", loaded.id));
@@ -77,16 +78,27 @@ fn run(store: &Path, root: &Path, path: &Path, trace: Option<&Path>, perk: Optio
     if let Some(out) = trace.as_mut() {
         out.flush().map_err(|e| e.to_string())?;
     }
-    let missing: Vec<_> = entry.debug_moves.iter().flat_map(|m| m.keys()).filter(|k| !reached.contains(*k)).collect();
+    let mut missing: BTreeSet<&str> =
+        entry.debug_moves.iter().flat_map(|m| m.keys()).map(String::as_str).filter(|k| !reached.contains(*k)).collect();
+    let mut direct_hits = None;
+    if let Some(variant) = entry.definition.variant() {
+        missing.extend(variant.changed_montages().filter(|name| !reached.contains(*name)));
+        let data = mvs_data::char_data(&store.base(), &variant.base).map_err(|why| why.to_string())?;
+        direct_hits = Some(json!(mvs_sim::package::Variant::hit_counts(&data)));
+    }
     let ok = cases.iter().all(|c| c["ok"] == true) && (!suite.require_all_moves || missing.is_empty());
 
-    Ok(json!({
+    let mut report = json!({
         "schema":1, "ok":ok, "fighter":entry.id,"revision":revision,"catalog":catalog,
         "perk":perk,"stage":mvs_sim_trace::TRACE_STAGE,"seed":7,"checkpoint_ticks":CHECKPOINT,
         "require_all_moves":suite.require_all_moves,"reached":reached,"unreached":missing,
         "track_bytes":entry.definition.track_bytes(),"rig":entry.rig.as_ref().map(super::rig::Rig::summary),
         "cases":cases
-    }))
+    });
+    if let Some(counts) = direct_hits {
+        report["variant_hit_counts"] = counts;
+    }
+    Ok(report)
 }
 
 #[derive(Default)]
@@ -176,6 +188,7 @@ pub(super) fn key(plan: Plan, a: &str, b: &str) -> PrepKey {
         setup,
         seed: 7,
         stage: mvs_sim_trace::TRACE_STAGE.into(),
+        stage_pin: None,
         me: 0,
         online: false,
         prefs: Default::default(),

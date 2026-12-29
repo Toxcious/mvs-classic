@@ -92,10 +92,6 @@ fn treatment(stage_key: &str) -> Option<Treatment> {
         }
         // Under a roof: the Batcave, the mansion and the throne room show the flakes past their back walls.
         "batcave" | "scoobydoo" | "m008" => INDOOR,
-        // (the port's own) Moonbridge: its look paints its night sky over Sky Arena's far scenery past the plane its
-        // `Dusk` pass takes (`look/moonbridge.hlsl`), so all of it is sky, not the open sky above it alone (a pale
-        // band across the stage select's top otherwise); its castle and hills keep more of their own.
-        "moonbridge" => Treatment { sky: [9000.0, 3000.0, 0.35], night: 1.0, painted_past: -15100.0, ..OUTDOOR },
         // The training rooms: a closed grid box with nothing past its walls, so no flake would show and the grade
         // alone does not read as snow.
         "trainingroomsmall" | "trainingroomlarge" => return None,
@@ -184,6 +180,14 @@ pub(super) fn rows(at: &WeatherAt, stage_key: &str, row: &StageWeather) -> [[f32
     }
     rows[7][2] = TimeOfDay::code(at.time);
     rows
+}
+
+pub(super) fn profile(rows: &mut [[f32; 4]; 8], at: &WeatherAt, p: mvs_stage::scene::Weather) {
+    rows[4][0] = p.sky[0];
+    rows[4][1] = p.sky[1];
+    rows[4][3] = p.sky[2] * at.time.map_or(1., |t| TIME_OVERCAST[t as usize]);
+    rows[5][0] = if matches!(at.time, Some(TimeOfDay::Night | TimeOfDay::Rave)) { 1. } else { p.night };
+    rows[5][1] = p.painted_past;
 }
 
 #[cfg(test)]

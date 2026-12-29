@@ -1,8 +1,10 @@
 //! The online queue's rules, shared by the host core and the game's queue. The build's
 //! queue is the backend's: every rule here is the port's own unless a line names the build.
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::agreement::{MAX_STAGES, StageRef, external_revision};
 use crate::fighters::is_fighter_key;
 use crate::loadout::in_object;
 use crate::online::{PARTY_MAX, QueueMode, QueuePlayer};
@@ -20,6 +22,93 @@ pub struct QueueFound {
 }
 
 pub const QUEUE_MODES: [QueueMode; 4] = [QueueMode::OneVOne, QueueMode::TwoVTwo, QueueMode::Ffa, QueueMode::Chaos];
+
+/// One enabled external stage and the queues whose layouts it supports, in QUEUE_MODES order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueueStage {
+    pub map: String,
+    pub revision: String,
+    pub modes: Vec<QueueMode>,
+}
+
+impl QueueStage {
+    pub fn valid(&self) -> bool {
+        external_revision(&self.map, &self.revision)
+            && !self.modes.is_empty()
+            && self.modes.windows(2).all(|p| p[0] < p[1])
+    }
+}
+
+/// Validate a whole advertisement before keeping it. Duplicates could otherwise offer different versions of
+/// the same map to different opponents.
+pub fn valid_stages(rows: &[QueueStage]) -> bool {
+    rows.len() <= MAX_STAGES && rows.iter().all(QueueStage::valid) && rows.windows(2).all(|p| p[0].map < p[1].map)
+}
+
+pub fn stage_admission(value: Option<&Value>) -> Option<Vec<QueueStage>> {
+    let Some(value) = value else { return Some(Vec::new()) };
+    let list = value.as_array()?;
+    if list.len() > MAX_STAGES || !list.iter().all(Value::is_object) {
+        return None;
+    }
+    let rows = Vec::<QueueStage>::deserialize(value).ok()?;
+    valid_stages(&rows).then_some(rows)
+}
+
+pub(crate) fn read_stages<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Vec<QueueStage>, D::Error> {
+    let value = Value::deserialize(de)?;
+    stage_admission(Some(&value)).ok_or_else(|| serde::de::Error::custom("invalid queue stages"))
+}
+
+pub(crate) fn no_stock(stock: &[u16; 4]) -> bool {
+    *stock == [0; 4]
+}
+
+/// The found set appends only the shared stages for the chosen mode. Queue maps use their default weather.
+pub fn valid_pool(pool: &[StageRef]) -> bool {
+    pool.len() <= MAX_STAGES
+        && pool.windows(2).all(|p| p[0].map < p[1].map)
+        && pool.iter().all(|row| {
+            row.name.is_empty()
+                && row.weather.is_default()
+                && row.revision.as_deref().is_some_and(|hash| external_revision(&row.map, hash))
+        })
+}
+
+/// The game's existing draw for queue maps and bot loadouts.
+pub fn seeded_random(seed: u32) -> impl FnMut() -> f64 {
+    let mut a = seed;
+    move || {
+        a = a.wrapping_add(0x6d2b_79f5);
+        let mut t = a;
+        t = (t ^ (t >> 15)).wrapping_mul(t | 1);
+        t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61));
+        f64::from(t ^ (t >> 14)) / 4_294_967_296.0
+    }
+}
+
+/// The first game uses pick modulo the pool length. Rematches shuffle the remaining entries without replacement.
+/// The host only knows the count of stock maps, so draw indices rather than game data.
+pub fn map_index(size: usize, pick: u32, game: u32) -> Option<usize> {
+    if size == 0 || size > usize::from(u16::MAX) + MAX_STAGES {
+        return None;
+    }
+    let first = pick as usize % size;
+    let at = game.saturating_sub(1) as usize % size;
+    if at == 0 {
+        return Some(first);
+    }
+    let mut left: Vec<_> = (0..size).collect();
+    left.remove(first);
+    let mut draw = seeded_random(pick);
+    for i in (1..left.len()).rev() {
+        // A draw below 1 over a bounded pool.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+        let j = (draw() * (i + 1) as f64) as usize;
+        left.swap(i, j);
+    }
+    Some(left[at - 1])
+}
 
 /// The modes of `asks` (an array of wire names), each once, in the queue's order; what is not a mode's name is left
 /// out.
@@ -280,6 +369,31 @@ pub fn clean_fighter_perks(v: &Value, pick: Option<&str>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_stages_are_unique_external_revisions_in_canonical_order() {
+        let one = QueueStage { map: "map_stage_one".into(), revision: "a".repeat(64), modes: QUEUE_MODES.to_vec() };
+        let two = QueueStage { map: "map_stage_two".into(), ..one.clone() };
+        assert!(valid_stages(&[one.clone(), two.clone()]));
+        assert!(!valid_stages(&[two, one.clone()]));
+        assert!(!valid_stages(&[one.clone(), one.clone()]));
+        assert!(!QueueStage { map: "map_custom_moonbridge".into(), ..one.clone() }.valid());
+        assert!(!QueueStage { revision: "A".repeat(64), ..one.clone() }.valid());
+        assert!(!QueueStage { modes: vec![], ..one.clone() }.valid());
+        assert!(!QueueStage { modes: vec![QueueMode::Chaos, QueueMode::Ffa], ..one.clone() }.valid());
+        assert!(!QueueStage { modes: vec![QueueMode::Ffa; 2], ..one }.valid());
+    }
+
+    #[test]
+    fn queue_map_keeps_the_first_pick_and_does_not_repeat_before_wrap() {
+        assert_eq!(map_index(0, 0, 1), None);
+        assert_eq!(map_index(usize::MAX, 0, 1), None);
+        let mut draws: Vec<_> = (1..=7).map(|n| map_index(7, 45, n).unwrap()).collect();
+        assert_eq!(draws[0], 3);
+        assert_eq!(map_index(7, 45, 8), Some(3));
+        draws.sort_unstable();
+        assert_eq!(draws, [0, 1, 2, 3, 4, 5, 6]);
+    }
 
     #[test]
     fn only_a_picks_own_signature_in_slot_zero_is_qualified() {

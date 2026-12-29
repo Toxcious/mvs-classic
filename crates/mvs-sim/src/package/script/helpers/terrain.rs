@@ -70,7 +70,7 @@ fn obstructed(w: &World, own: Option<PlatformRef>, hit: impl Fn(Ground) -> bool)
 fn clear(w: &mut World, own: Option<PlatformRef>, wall: Option<Ground>, dx: f32, dy: f32) -> bool {
     // A restored snapshot may not have rebuilt the polygon cache yet.
     // Use the same preparation as platforms_of_frame, before reading it.
-    if w.scratch.solids.is_none() && w.stage_run.as_ref().is_some_and(|run| !run.solids.is_empty()) {
+    if fighter::traces::solids::cached(w).is_none() && w.stage_run.as_ref().is_some_and(|run| !run.solids.is_empty()) {
         fighter::traces::stage_solids(w);
     }
     // The full swept rectangle prevents tunnelling through a thin wall.

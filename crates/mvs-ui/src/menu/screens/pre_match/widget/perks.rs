@@ -348,7 +348,9 @@ impl PreMatch {
         cx.visit::<PMModeLabel, _>(ml, |m, cx| m.exit(cx));
         Manager::dismiss_all_modals(cx);
         // Save Chosen Characters PM@113061
-        if let Some(slug) = self.me().character.as_ref().map(|c| c.slug.clone()) {
+        if !self.used_backup
+            && let Some(slug) = self.me().character.as_ref().map(|c| c.slug.clone())
+        {
             set_last_chosen(cx.prefs, slug);
         }
         // the loadouts' Exit (a card never used has nothing to fly out)

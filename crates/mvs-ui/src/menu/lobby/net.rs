@@ -10,6 +10,8 @@
 //! the program's online client owns the pre-match; the lobby only says a start began
 //! (`LobbyEvent::MatchStarting`, `started_match`).
 
+mod rotation;
+
 use indexmap::IndexMap;
 use mvs_net::service::api::{ClosedWhy, SessionTarget};
 use mvs_protocol::chat::{CHAT_LIMIT, ChatGate, clean_chat};
@@ -37,6 +39,7 @@ const RECEIVE_SENDERS: usize = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChatKind {
     Lobby,
+    Compatibility,
     Joined,
     Left,
     Spectating,
@@ -109,6 +112,7 @@ pub struct NetLobby {
     /// The id of the last lobby.state (the lobby's).
     pub id: String,
     rules: LobbyRules,
+    rotation: rotation::Rotation,
     signed_in_as: String,
     join_code: Option<String>,
     /// A lobby joined by a code, kept after the open takes `join_code`.
@@ -150,6 +154,7 @@ impl NetLobby {
         NetLobby {
             id: String::new(),
             rules: LobbyRules::new(),
+            rotation: rotation::Rotation::default(),
             signed_in_as: signed_in_as.to_string(),
             by_code: join.is_some(),
             join_code: join,
@@ -239,7 +244,9 @@ impl NetLobby {
 
     /// Every human has to be ready (the leader: back from the last match; the others: their READY button).
     pub fn can_start_match(&self) -> bool {
-        self.rules.can_start_match() && self.rules.players().iter().all(|p| p.is_bot || self.is_ready(&p.account_id))
+        self.rules.can_start_match()
+            && self.rules.players().iter().all(|p| p.is_bot || self.is_ready(&p.account_id))
+            && self.content_blocker().is_none()
     }
 
     /// The commands for the program since the last take.
@@ -308,6 +315,7 @@ impl NetLobby {
             return;
         }
         self.session = Some(Taken::of(view));
+        self.rotation = rotation::Rotation::default();
         // the greeting of the open: lobby.join with the code, or lobby.enter (each carries the compatibility id)
         let m = match self.opening_join.take() {
             Some(lobby) => ClientMessage::LobbyJoin { lobby, compat: self.compat.clone(), fighters: Vec::new() },
@@ -329,6 +337,8 @@ impl NetLobby {
 
     fn message(&mut self, m: &ServerMessage, now: f64) {
         match m {
+            ServerMessage::LobbyAgreement(a) => self.proposed(a),
+            ServerMessage::LobbyChecked { id, reply } => self.checked(id, reply),
             ServerMessage::LobbyState { id, ev, data, who } => self.state(id, ev, data, who.as_ref(), now),
             ServerMessage::LobbyKicked => {
                 self.close();
@@ -354,7 +364,10 @@ impl NetLobby {
                 self.close();
                 self.emit(LobbyEvent::Error(LobbyNote::InvitedOnlyRefused));
             }
-            ServerMessage::LobbyStartFailed => self.emit(LobbyEvent::StartMatchFailed),
+            ServerMessage::LobbyStartFailed => {
+                self.cancel_proposal();
+                self.emit(LobbyEvent::StartMatchFailed);
+            }
             ServerMessage::Chat { from, to, text } => {
                 if *to != ChatTo::Lobby {
                     return;
@@ -387,6 +400,7 @@ impl NetLobby {
         let was_leader = self.rules.leader_id.clone();
         self.id = id.to_string();
         self.rules.load(data);
+        self.expect_proposal(ev == "started", data.proposal);
         self.note_members(now);
         let r = &self.rules;
         let e = match ev {
@@ -408,6 +422,7 @@ impl NetLobby {
             self.emit(e);
         }
         if ev != "started" && self.rules.leader_id != was_leader {
+            self.cancel_proposal();
             self.emit(LobbyEvent::NewLeader(self.rules.leader_id.clone()));
         }
     }
@@ -613,11 +628,11 @@ impl NetLobby {
         self.send(ClientMessage::LobbySetAllowHazards { on });
     }
     pub fn set_maps(&mut self, maps: &[String]) {
-        self.send(ClientMessage::LobbySetMaps { maps: maps.to_vec(), weathers: None });
+        self.propose(maps, None, self.selected_rules().to_vec());
     }
     /// (the port's own) The maps with the leader's weather pick of each.
     pub fn set_maps_with(&mut self, maps: &[String], weathers: &[mvs_protocol::weather::Weather]) {
-        self.send(ClientMessage::LobbySetMaps { maps: maps.to_vec(), weathers: Some(weathers.to_vec()) });
+        self.propose(maps, Some(weathers), self.selected_rules().to_vec());
     }
     /// (the port's own) The leader's name of the game ('' clears it).
     pub fn set_name(&mut self, name: &str) {
@@ -724,6 +739,8 @@ pub fn lobby_error_text(why: LobbyErrorWhy, name: Option<&str>) -> String {
 /// The words of a note the lobby shows as an error (OnCustomGameError's text).
 pub fn note_text(n: &LobbyNote) -> String {
     match n {
+        LobbyNote::StageLimit => custom_text::STAGE_LIMIT.into(),
+        LobbyNote::InvalidContent => custom_text::MATCH_CONTENT_CHANGED.into(),
         LobbyNote::Fighters(_) => custom_text::FIGHTER_JOIN_ERROR.to_string(),
         LobbyNote::FighterFiles(why) => custom_text::fighter_problem(why),
         LobbyNote::InvitedOnlyRefused => custom_text::INVITED_ONLY_REFUSED.to_string(),
@@ -791,6 +808,107 @@ mod tests {
             icon: String::new(),
             sits_out: false,
         }
+    }
+
+    #[test]
+    fn keeping_shared_stages_uses_this_generations_players_and_preserves_the_rules() {
+        use mvs_protocol::agreement::{Agreement, Check, MAX_STAGES, Reply, RuleRef};
+        use mvs_protocol::weather::{SkyPick, TimePick, Weather};
+        let mut n = lobby();
+        n.rules.leader_id = "me".into();
+        n.rules.teams = vec![vec![human("me")], vec![human("guest")]];
+        n.rules.spectators = vec![human("watcher")];
+        n.rules.ready = vec!["me".into(), "guest".into()];
+        let bridge = mvs_stage::package::included();
+        let maps = vec![bridge.map.clone(), "map_base".to_string()];
+        let weather = Weather::new(TimePick::Day, SkyPick::Snow);
+        n.set_maps_with(&maps, &[Weather::DEFAULT, weather]);
+        let ClientMessage::LobbyPropose(proposal) = sent(&mut n).pop().unwrap() else { panic!() };
+        assert_eq!(proposal.stages[0].revision.as_ref(), Some(&bridge.digest));
+        n.rules.set_maps_with(&maps, &[Weather::DEFAULT, weather]);
+        let mut a = Agreement {
+            generation: 1,
+            proposal,
+            players: n.rules.ready.clone(),
+            teams: vec![0, 1],
+            shape: n.rules.match_shape(),
+        };
+        n.proposed(&a);
+        let rule = RuleRef { id: "meteor".into(), revision: "a".repeat(64), settings: vec![2] };
+        a.proposal.rules.push(rule.clone());
+        n.proposed(&a);
+        let mut reply =
+            Reply { generation: 1, stages: vec![Check::Available; 2], rules: vec![Check::Available], mode: false };
+        assert!(!n.can_start_match(), "Ready does not approve any files");
+        n.checked("me", &reply);
+        n.checked("guest", &reply);
+        assert!(n.can_start_match(), "the watcher has not replied");
+        a.generation = 2;
+        n.proposed(&a);
+        n.checked("me", &reply);
+        assert!(n.shared_stages().is_none());
+        assert!(!n.can_start_match(), "stale reply");
+        reply.generation = 2;
+        n.checked("me", &reply);
+        reply.stages[0] = Check::Different("b".repeat(64));
+        n.checked("guest", &reply);
+        assert!(!n.can_start_match());
+        assert!(n.content_blocker().unwrap().contains("GUEST"));
+        let shared = n.shared_stages().unwrap();
+        assert_eq!(shared, vec![(maps[1].clone(), weather)]);
+        n.set_maps_with(&[shared[0].0.clone()], &[shared[0].1]);
+        let ClientMessage::LobbyPropose(p) = sent(&mut n).pop().unwrap() else { panic!() };
+        assert_eq!(p.stages, [a.proposal.stages[1].clone()]);
+        assert_eq!(p.rules, [rule]);
+        n.set_maps(&vec!["map_x".into(); MAX_STAGES + 1]);
+        assert!(sent(&mut n).is_empty());
+        assert!(n.take_events().contains(&LobbyEvent::Error(LobbyNote::StageLimit)));
+    }
+
+    #[test]
+    fn a_promoted_spectator_keeps_the_weather_of_missing_or_different_stages() {
+        use mvs_protocol::agreement::{Agreement, Proposal, StageRef};
+        use mvs_protocol::weather::{SkyPick, TimePick, Weather};
+        let mut n = lobby();
+        n.rules.teams = vec![vec![human("a")], vec![human("b")]];
+        n.rules.spectators = vec![human("me")];
+        n.rules.leader_id = "me".into();
+        let bridge = mvs_stage::package::included();
+        let maps = vec![bridge.map.clone(), "map_stage_missing".into(), "map_base".into()];
+        let kept = Weather::new(TimePick::Night, SkyPick::Clear);
+        let rain = Weather::new(TimePick::Day, SkyPick::Rain);
+        n.rules.set_maps_with(&maps, &[kept; 3]);
+        let stages = maps
+            .iter()
+            .map(|map| StageRef {
+                map: map.clone(),
+                weather: kept,
+                revision: (map != "map_base").then(|| "b".repeat(64)),
+                ..Default::default()
+            })
+            .collect();
+        let mut a = Agreement {
+            generation: 1,
+            proposal: Proposal { stages, rules: vec![] },
+            players: vec!["a".into(), "b".into()],
+            teams: vec![0, 1],
+            shape: n.rules.match_shape(),
+        };
+        n.proposed(&a);
+        assert_eq!(n.fixed_weather(&maps[0]), Some(kept));
+        assert_eq!(n.fixed_weather(&maps[1]), Some(kept));
+        assert_eq!(n.fixed_weather(&maps[2]), None);
+        n.set_maps_with(&maps, &[rain; 3]);
+        let ClientMessage::LobbyPropose(p) = sent(&mut n).pop().unwrap() else { panic!() };
+        assert_eq!(&p.stages[..2], &a.proposal.stages[..2]);
+        assert_eq!(p.stages[2].weather, rain);
+        a.generation += 1;
+        a.proposal.stages[0].revision = Some(bridge.digest.clone());
+        n.proposed(&a);
+        assert_eq!(n.fixed_weather(&maps[0]), None);
+        n.set_maps_with(&maps, &[rain; 3]);
+        let ClientMessage::LobbyPropose(p) = sent(&mut n).pop().unwrap() else { panic!() };
+        assert_eq!(p.stages[0].weather, rain);
     }
 
     /// The notes the log gained when the lobby holds `players` and `spectators` at `t`.

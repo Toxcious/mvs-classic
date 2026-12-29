@@ -539,6 +539,9 @@ pub struct FighterPerks {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RosterEntry {
+    /// An installed variant's preview model. Its selection still uses its own ID.
+    #[serde(skip)]
+    pub variant_base: Option<String>,
     #[serde(default)]
     pub slug: String,
     #[serde(default)]
@@ -890,6 +893,38 @@ fn entry_path(pack: &mvs_store::Pack, entry: &str) -> Result<String> {
         .ok_or_else(|| Error::Format { what: format!("ui {entry}"), why: "the ui kind has no such entry".into() })
 }
 
+/// Keep the built-in layout order, independent of how many folders are in the library.
+/// A disabled included stage is still in the historical inventory for replay playback.
+pub fn selectable_layouts() -> Vec<mvs_stage::Layout> {
+    let enabled = mvs_stage::package::active();
+    mvs_stage::shipped()
+        .into_iter()
+        .filter(|l| l.variant.is_some() || enabled.iter().any(|p| p.included() && p.layout.key == l.key))
+        .chain(enabled.iter().filter(|p| !p.included()).map(|p| p.layout.clone()))
+        .collect()
+}
+
+/// Check the first four starts too. A missing fourth start can break an uneven team
+/// even if both players of a duel can spawn.
+pub fn small_starts(stage: &mvs_data::StageData) -> bool {
+    use mvs_sim::world::starts::{MIN_START_GAP, StartKind, grounded, match_starts};
+    mvs_sim::setup::START_TAGS.iter().enumerate().all(|(i, tag)| {
+        let slots: &[usize] = if i == 0 { &[0, 1] } else { &[0, 1, 2, 3] };
+        [StartKind::Spawn, StartKind::Respawn].into_iter().all(|kind| {
+            match_starts(stage, kind, tag, slots).is_some_and(|points| {
+                points.iter().enumerate().all(|(n, &p)| {
+                    grounded(stage, p)
+                        && points[..n].iter().all(|q| {
+                            let dx = f64::from(p.x) - f64::from(q.x);
+                            let dy = f64::from(p.y) - f64::from(q.y);
+                            dx * dx + dy * dy >= MIN_START_GAP * MIN_START_GAP
+                        })
+                })
+            })
+        })
+    })
+}
+
 impl Bundle {
     /// The ui kind's entry `entry` (`hud`, `menu`): the bundle and its textures' paths.
     pub fn load(store: &mvs_store::Store, entry: &str) -> Result<Bundle> {
@@ -900,19 +935,43 @@ impl Bundle {
             b.stages = mvs_data::stage_levels(store)
                 .map_err(|e| Error::Format { what: "gamedata stages".into(), why: e.to_string() })?;
             b.big_stages = big_stages(store, &b.stages)?;
-            let layouts = mvs_stage::shipped();
-            b.add_custom_maps(&layouts);
-            for layout in &layouts {
+            let original = store.base();
+            for layout in &selectable_layouts() {
+                let package = mvs_stage::package::lookup(&layout.key).filter(|p| !p.included());
+                let player = package.is_some();
+                if let Some(p) = package
+                    && let Err(e) = crate::menu::weather::check_layout(layout)
+                        .and_then(|_| mvs_render::scenery::layout::check_scene(store, p).map_err(|e| e.to_string()))
+                {
+                    eprintln!("menu: skipping stage {}: {e}", layout.key);
+                    continue;
+                }
                 let base: std::sync::Arc<mvs_data::StageEntry> =
-                    mvs_data::shared(store, &mvs_data::path::stage(&layout.base))
-                        .map_err(|e| Error::Format { what: layout.key.clone(), why: e.to_string() })?;
+                    match mvs_data::shared(&original, &mvs_data::path::stage(&layout.base)) {
+                        Ok(base) => base,
+                        Err(e) if player => {
+                            eprintln!("menu: skipping stage {}: {e}", layout.key);
+                            continue;
+                        }
+                        Err(e) => return Err(Error::Format { what: layout.key.clone(), why: e.to_string() }),
+                    };
                 // Hand-placed collision needs no scenery. Only read mesh bounds for piece-tied boxes.
                 let stage = mvs_stage::compose_stage(&base.data, &[], layout, &|_| None)
                     .map(|c| c.data)
-                    .or_else(|_| mvs_render::scenery::layout::composed_stage_data(store, &base.data, layout));
-                if let Ok(stage) = stage {
-                    record_big_styles(&mut b.big_stages, &layout.stage_name(), &stage);
+                    .or_else(|_| mvs_render::scenery::layout::composed_stage_data(&original, &base.data, layout));
+                match stage {
+                    Ok(stage) if player && !small_starts(&stage) => {
+                        eprintln!("menu: skipping stage {}: unsafe starts or respawns", layout.key);
+                        continue;
+                    }
+                    Ok(stage) => record_big_styles(&mut b.big_stages, &layout.stage_name(), &stage),
+                    Err(e) if player => {
+                        eprintln!("menu: skipping stage {}: {e}", layout.key);
+                        continue;
+                    }
+                    Err(_) => {}
                 }
+                b.add_custom_maps(std::slice::from_ref(layout));
             }
             if let Ok(pack) = store.kind("texture") {
                 for path in pack.paths() {
@@ -938,11 +997,8 @@ impl Bundle {
         Ok(b)
     }
 
-    /// (the port's own) A map per layout (`map_custom_<key>`) after the build's: on the custom lobby's list (the
-    /// base map's custom rotations), Local Play's and the Lab's, its level `Custom_<key>` opening the base stage. It
-    /// takes the base map's players and property (the first map of the Lab's list on the base stage), its name from
-    /// `custom_text`, and a picture of its own (`mvs_render::map_pictures`, square as the build's), which draws the
-    /// base map's picture until the game has made it. A layout whose base no map of the list opens is left out.
+    /// Player packages join custom rotations and the Local Play list, also read by the Lab.
+    /// Only shipped layouts join the solo list. Each borrows its base picture until its own is ready.
     pub fn add_custom_maps(&mut self, layouts: &[mvs_stage::Layout]) {
         for l in layouts {
             let Some(menu) = &self.menu else { return };
@@ -950,6 +1006,8 @@ impl Bundle {
             let base = menu.offline_maps.iter().filter_map(|n| menu.maps.get(n)).find(|d| opens(d));
             let Some(base) = base.cloned() else { continue };
             let (name, level) = (mvs_stage::map_name(&l.key), l.stage_name());
+            let package = mvs_stage::package::lookup(&l.key);
+            let player = package.is_some_and(|p| !p.included());
             let picture = mvs_render::map_pictures::name(&name);
             let base_info = self.textures.get(&base.texture).cloned().unwrap_or_default();
             let side = mvs_render::map_pictures::SIZE;
@@ -957,12 +1015,21 @@ impl Bundle {
             let data = MapData {
                 display_name: match l.variant {
                     Some(v) => crate::menu::custom_text::variant_map_name(&base.display_name, v),
-                    None => crate::menu::custom_text::custom_map_name(&l.key).to_string(),
+                    None => package.map_or_else(
+                        || crate::menu::custom_text::custom_map_name(&l.key).to_owned(),
+                        |p| p.name.clone(),
+                    ),
                 },
                 experimental: false,
                 level: level.clone(),
                 levels: vec![level.clone()],
-                rotations: base.rotations.iter().filter(|r| r.starts_with("Custom")).cloned().collect(),
+                rotations: if player {
+                    vec!["CustomSolos".into(), "CustomDuos".into(), "CustomFreeForAll".into()]
+                } else {
+                    base.rotations.iter().filter(|r| r.starts_with("Custom")).cloned().collect()
+                },
+                min: if player { 2.0 } else { base.min },
+                max: if player { 4.0 } else { base.max },
                 slug: name.clone(),
                 custom: true,
                 variant: l.variant,
@@ -975,7 +1042,9 @@ impl Bundle {
             self.stages.push((level, l.base.clone()));
             let Some(menu) = &mut self.menu else { return };
             menu.maps.insert(name.clone(), data);
-            menu.offline_maps.push(name.clone());
+            if !player {
+                menu.offline_maps.push(name.clone());
+            }
             menu.offline_maps_local.push(name);
         }
     }
@@ -1052,6 +1121,13 @@ impl Bundle {
     /// Deviation: five to eight players can choose any playable layout, including the Lab's and solo variants.
     /// Keep the build's rotations for smaller matches.
     pub fn match_map_fits(&self, map: &str, style: mvs_sim::setup::TeamStyle, big: bool) -> bool {
+        // A Versus lobby can start three or four teams, which use Free For All's starts.
+        if big
+            && map.starts_with(mvs_stage::package::MAP_PREFIX)
+            && !self.map_holds_big(map, mvs_sim::setup::TeamStyle::FreeForAll)
+        {
+            return false;
+        }
         if big { self.map_holds_big(map, style) } else { self.map_fits(map, style) }
     }
 

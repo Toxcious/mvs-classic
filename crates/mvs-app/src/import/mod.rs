@@ -11,6 +11,7 @@
 //! the paks) goes in the run's request as `paks`. No run starts while the game's program runs (its store's packs are
 //! open; the run switches them). `state` says whether setup holds and what is stale.
 
+pub mod cosmetics;
 pub mod job;
 pub mod serve;
 pub mod steam;
@@ -53,6 +54,9 @@ pub struct ImportRequest {
     /// state op's `mods_stale` against them.
     #[serde(default)]
     pub mods: Vec<PathBuf>,
+    /// Player profile whose switches and package ownership must still match at apply time.
+    #[serde(default)]
+    pub mod_data: Option<PathBuf>,
     /// (the port's own) A store given to the launcher (`--store`): the mods op builds its layer there instead of the
     /// data root's.
     #[serde(default)]

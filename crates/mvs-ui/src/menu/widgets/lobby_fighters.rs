@@ -86,14 +86,10 @@ impl FightersView {
     fn pool(pool: &FighterPool) -> Self {
         let (rows, hint) = match pool {
             FighterPool::Checking => (Vec::new(), String::new()),
-            FighterPool::Invalid(why) => {
-                (Vec::new(), format!("{} {}", text::fighter_problem(why), text::RESTORE_ORIGINAL))
+            FighterPool::Invalid(why) => (Vec::new(), text::fighter_problem(why)),
+            FighterPool::Ready(list) => {
+                (list.iter().map(|r| (r.clone(), Action::Ready)).collect(), text::SHARED_SEARCH.into())
             }
-            FighterPool::Ready(list) if list.is_empty() => (Vec::new(), text::ORIGINAL_SEARCH.into()),
-            FighterPool::Ready(list) => (
-                list.iter().map(|r| (r.clone(), Action::Ready)).collect(),
-                format!("{} {}", text::CUSTOM_SEARCH, text::RESTORE_ORIGINAL),
-            ),
         };
         Self { rows, pool_info: Some((pool_label(pool), hint)) }
     }

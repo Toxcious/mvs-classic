@@ -51,8 +51,9 @@ point and the file name, the path must match the original. A ZIP of PNGs or a re
 
 ## Test it
 
-1. Exit the game. Open **Mods** in the launcher. Drop your pak onto the window and enable it under
-   **Cosmetic mods**. Leave the top switch on. Temporarily turn off other mods for that portrait.
+1. Exit the game. Open **Mods** in the launcher. Drop your pak onto the window. On the
+   **Cosmetics** tab, turn on **Use cosmetic mods** and check your pak. Temporarily
+   turn off other mods for that portrait.
 2. Press **Play**. Look at the same fighter, skin and screen. Check the edges of the picture on
    both light and dark backgrounds.
 3. Exit, turn off just your pak, then press **Play** again. Compare with your original screenshot.

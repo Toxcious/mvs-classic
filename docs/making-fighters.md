@@ -6,6 +6,7 @@ A custom fighter starts as a folder with one text file. You can make your first 
 text editor. This guide takes you from an empty folder to a ZIP a friend can install.
 
 - **New to this?** Make [Palm](#quick-start), test a hit and [share the ZIP](#packaging-and-sharing).
+- **Starting from a roster fighter?** See [fighter variants](fighter-variants.md).
 - **Starting from an example?** Copy [Spark](../examples/lab-fighters/spark) for a scripted meter or
   [Rivet](../examples/lab-fighters/rivet) for a model and animations. Change the ID before installing your copy.
 - **Working with animation data?** For sampled poses, ordered attacks, independent objects and event tracks,
@@ -50,8 +51,8 @@ cancels = [{ window = "recovery", target = "Palm" }]
 
 2. Replace `yourname` in the `id` with your own name. Start with a lowercase letter, then use lowercase letters and digits.
 3. Open the launcher's **Mods** page, and drop the `palm` folder onto the launcher. The
-   launcher checks the package and reports errors.
-4. Turn **Custom fighters** on.
+   launcher checks the package and installs a copy in `data/mods/<id>`.
+4. On the **Fighters** tab, turn on **Use custom fighters** and check Palm.
 5. Start the game and open the Lab. Pause and choose Palm as your fighter.
 
 You should see a plain robot body, because this fighter has no model yet. It can walk, jump and dodge. Stand next to the
@@ -349,10 +350,16 @@ The names in `names!` must match the lists in `[script]`, in the same order. Aft
 
 ## Testing
 
-- **Change and reload.** The launcher copied your fighter to `data/mods/fighters/<id>` in the game's folder. Edit the files
-  there, then press F9 in the Lab with the menus closed. A good change starts a fresh match. With a bad one the game
-  keeps the last working version and says why. Copy your edits back to your own folder, or work in the installed one and
-  keep a backup: adding the fighter again or removing it replaces that folder.
+- **Change and reload.** Keep your own folder outside `data/mods`. To test it directly in the offline Lab,
+  open PowerShell in the game's folder and run these lines with the path to your copy of Palm.
+
+  ```powershell
+  $env:MVS_LAB_FIGHTERS = 'C:\path\to\palm'
+  & '.\MVSC Launcher.exe'
+  ```
+
+  Edit your copy and press F9 in the Lab with the menus closed. A good change starts a fresh match.
+  With a bad one the game keeps the last working version and says why. Other modes use installed fighters.
 - **Read the errors.** An error names the file, the line and the reason, such as
   `moves/main.toml:12: unknown window strike`. A mistake in the numbers may name the move and the field in place of the
   line. With `unknown field` or `missing field`, the line may not be the one in your file: search for the field's name.
@@ -485,8 +492,11 @@ palm.zip
       stone.toml
 ```
 
-- One fighter per ZIP, with `fighter.toml` at the top or inside one folder.
+- Give each fighter its own folder. For one fighter, `fighter.toml` can also go at the top of the ZIP.
+- For a collection, put the folders side by side, each with its own ID. Keep any separate cosmetic
+  beside the fighter folders. A `.pak` inside a fighter stays with that fighter.
 - Use letters, digits, `.`, `_`, `-` and spaces in file names.
+- Avoid names starting with a dot. Leave out the launcher's `.mvs-installed` file.
 - Leave out what the game does not need, such as `fighter.rs`, `api.rs` and your 3D project.
 - Try it: drop the ZIP onto the launcher and play it once.
 
@@ -497,21 +507,34 @@ Use an HTTPS address of up to 200 bytes without spaces.
 page = "https://example.com/palm"
 ```
 
-Players download the ZIP there, drop it onto the launcher and turn **Custom fighters** on. The Mods page shows them the name, the
-version, the creator and the link.
+Players drop the ZIP onto the launcher and turn on **Use custom fighters**. A single new fighter
+comes checked. If a ZIP contains several mods, choose the fighters you want on the **Fighters**
+tab. Updates keep existing choices.
 
-For an update, raise `version` by one and keep the `id`. The launcher asks the player to replace the old one. A new `id`
-is a different fighter.
+### Updates and backups
+
+For an update, raise `version` by one and keep the `id`. The launcher asks before replacing its copy.
+A new `id` is a different fighter. To take a fighter out of the library, choose **Remove** and then
+**Move to backup**.
+
+The previous copy of a replaced or removed fighter stays in
+`data/mods/.fighter-install/recovered-<number>/<id>/`. To restore it, move the current copy out
+of the library first, move the saved `<id>` folder directly into `data/mods` and check its switch.
+
+You can also install manually at `data/mods/<folder>/fighter.toml`. Manage manual copies, older
+installs without a launcher receipt and locally edited copies in your file manager. Move the old
+folder somewhere safe before dropping an update onto the launcher.
 
 ## Playing online
 
-Quick play and custom lobbies use the players' enabled fighters automatically. You can enable
-up to 64 fighters for online play. Everyone needs the same set, including fighters nobody picks.
-Only enabled fighters matter. Cosmetics installed as `.pak` mods can differ. Modded matches stay out of career stats.
+You can enable up to 64 custom fighters for online play. In [Quick play](mods.md#quick-play),
+choose an original fighter as backup each time you search with your custom fighter.
+You'll play your custom fighter if everyone in the match has it enabled with the same
+ID and gameplay digest. Otherwise you'll play your backup and go straight to perks.
 
-If your friend cannot join, compare your enabled lists on the launcher's **Mods** page. Disable extras or
-install missing packages from their creators, then restart the game. No fighter files pass between players.
-See the [player instructions](mods.md#playing-online).
+To try a new build with a friend, use a custom lobby. Compare your enabled lists on the
+launcher's **Fighters** tab. Both of you need the same enabled fighters, even the ones
+you won't pick. Share the ZIP yourself. The game never transfers mods between players.
 
 For each ID the game compares `play_digest` in the [check report](#check-a-package).
 Check this value when you release an update. Two packages with the same version number can play differently.
@@ -522,6 +545,12 @@ indentation leaves the digest alone. [Key order and number spelling still matter
 
 Use `revision` to identify a local build in a trial and `visual_digest` to investigate differences in appearance.
 For online play, a fighter matches when its ID and gameplay digest match.
+
+[Replays](mods.md#career-replays-and-highlights) use the exact local revision of each
+custom fighter that played. If Quick play used your backup, the replay won't need your
+first choice. The game keeps a copy of each required revision so you can test an update
+without losing earlier recordings. Share the original ZIP with anyone who needs to watch
+a recording made with that build.
 
 ## Full reference
 

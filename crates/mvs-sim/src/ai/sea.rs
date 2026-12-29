@@ -27,6 +27,9 @@ const STROKE_OVER: Real = 40.0;
 /// and every solid that is on (a pond's broken ice is not) whose top is over the water or under it by `WADE` at
 /// most.
 fn tops(w: &World, level: Real) -> Vec<(Real, Real, Real)> {
+    if super::support::external(w) {
+        return super::support::tops(w).into_iter().filter(|&(_, _, top)| top > level - WADE).collect();
+    }
     let s = &w.data.stage;
     let side = |c: &[f64], h: &[f64]| (narrow(-(c[1] + h[1])), narrow(-(c[1] - h[1])), narrow(c[2] + h[2]));
     let on = |k: usize| w.stage_run.as_ref().and_then(|r| r.solids.get(k)).is_none_or(|x| x.enabled);

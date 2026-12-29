@@ -517,6 +517,16 @@ pub(crate) fn top_under(w: &World, x: Real, y: Real) -> Option<Real> {
     take(narrow(g.left), narrow(g.right), narrow(g.top));
     if let Some(run) = w.stage_run.as_ref() {
         for b in &run.boxes {
+            let s = &run.solids[b.solid as usize];
+            if s.rotation.angle.is_some() && s.enabled && b.flags & crate::world::stage::SOLID_FLOOR != 0 {
+                crate::fighter::traces::with_poly(w, b.solid, |p| {
+                    let (_, h) = mvs_collision::solids::poly_floor(&p.poly, s.m.dx, s.m.dy, x, 0.);
+                    if h.is_finite() {
+                        take(x, x, narrow(h));
+                    }
+                });
+                continue;
+            }
             if b.dead || b.ignores(run) || b.flags & crate::world::stage::SOLID_FLOOR == 0 {
                 continue;
             }

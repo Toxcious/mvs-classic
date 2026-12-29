@@ -1,9 +1,9 @@
 //! Locally compiled code is immutable. A bounded scratch pool is scoped to
 //! that particular revision and drops with it. No world owns a VM.
 use crate::{
-    Budget, Commands, Fault, Phase, Program,
+    Budget, Commands, Fault, Interface, Phase, Program, WorldCommand, WorldProgram, WorldView,
     host::{self, Host},
-    profile,
+    profile, world,
 };
 use std::{
     fmt,
@@ -17,7 +17,14 @@ const CACHE: usize = 16;
 /// The native stack a callback may use, counted from the call, so a thread's own size does not move the limit. The
 /// thread must have this much left: far less than the smallest a caller has (a main thread's 1 MiB).
 const STACK: usize = 128 * 1024;
-type Pool = Vec<(ThreadId, u32, Instance)>;
+type Pool<T> = Vec<(ThreadId, u32, Instance<T>)>;
+
+struct Runtime<T> {
+    code: InstancePre<Host>,
+    image: Vec<u8>,
+    globals: Vec<String>,
+    pool: Mutex<Pool<T>>,
+}
 
 struct Script {
     reads_borrow: bool,
@@ -26,17 +33,12 @@ struct Script {
     reads_marks: bool,
     reads_bodies: bool,
     callbacks: Callbacks,
-    code: InstancePre<Host>,
-    image: Vec<u8>,
-    globals: Vec<String>,
-    pool: Mutex<Pool>,
+    runtime: Runtime<Fighter>,
 }
 
-impl Script {
-    /// A panic elsewhere cannot leave a half-reset VM here: one that runs is out of the pool.
-    fn pool(&self) -> MutexGuard<'_, Pool> {
-        self.pool.lock().unwrap_or_else(PoisonError::into_inner)
-    }
+struct WorldScript {
+    interface: Interface,
+    runtime: Runtime<Tick>,
 }
 
 struct Callbacks {
@@ -54,7 +56,13 @@ impl fmt::Debug for Script {
     }
 }
 
-pub fn compile(bytes: &[u8]) -> Result<Arc<dyn Program>, String> {
+impl fmt::Debug for WorldScript {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.interface.namespace())
+    }
+}
+
+fn baseline() -> Result<Config, String> {
     let mut config = Config::new();
     // Naming the target disables host CPU tuning. Use a single baseline on each release platform.
     if cfg!(all(windows, target_env = "msvc", target_arch = "x86_64")) {
@@ -62,11 +70,15 @@ pub fn compile(bytes: &[u8]) -> Result<Arc<dyn Program>, String> {
     } else if cfg!(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64")) {
         config.target("x86_64-unknown-linux-gnu").map_err(|e| format!("{e:#}"))?;
     }
-    compile_with(bytes, config)
+    Ok(config)
 }
 
-pub(crate) fn compile_with(bytes: &[u8], mut config: Config) -> Result<Arc<dyn Program>, String> {
-    let globals = profile::check(bytes)?;
+fn load(
+    bytes: &[u8],
+    mut config: Config,
+    interface: Option<Interface>,
+) -> Result<(InstancePre<Host>, Vec<String>), String> {
+    let globals = profile::check(bytes, interface)?;
     let bad = |e: wasmtime::Error| format!("{e:#}");
     config
         .consume_fuel(true)
@@ -81,19 +93,31 @@ pub(crate) fn compile_with(bytes: &[u8], mut config: Config) -> Result<Arc<dyn P
     let engine = Engine::new(&config).map_err(bad)?;
     let module = Module::new(&engine, bytes).map_err(bad)?;
     let mut linker = Linker::new(&engine);
-    host::imports(&mut linker).map_err(bad)?;
+    match interface {
+        Some(role) => world::imports(&mut linker, role),
+        None => host::imports(&mut linker),
+    }
+    .map_err(bad)?;
     let code = linker.instantiate_pre(&module).map_err(bad)?;
-    let vm = Instance::new(&code, &globals)?;
+    Ok((code, globals))
+}
+
+pub fn compile(bytes: &[u8]) -> Result<Arc<dyn Program>, String> {
+    compile_with(bytes, baseline()?)
+}
+
+pub(crate) fn compile_with(bytes: &[u8], config: Config) -> Result<Arc<dyn Program>, String> {
+    let (code, globals) = load(bytes, config, None)?;
+    let vm = Instance::<Fighter>::new(&code, &globals)?;
     let callbacks = Callbacks {
-        contact: vm.contact.is_some(),
-        taken: vm.taken.is_some(),
-        outcome: vm.outcome.is_some(),
-        signal: vm.signal.is_some(),
-        team: vm.team.is_some(),
-        actor: vm.actor.is_some(),
+        contact: vm.exports.contact.is_some(),
+        taken: vm.exports.taken.is_some(),
+        outcome: vm.exports.outcome.is_some(),
+        signal: vm.exports.signal.is_some(),
+        team: vm.exports.team.is_some(),
+        actor: vm.exports.actor.is_some(),
     };
-    let image = vm.memory.data(&vm.store).to_vec();
-    let pool = Mutex::new(vec![(thread::current().id(), 0, vm)]);
+    let module = code.module();
     let reads_marks = module.imports().any(|i| i.name() == "mark");
     let reads_bodies = module.imports().any(|i| i.name() == "body");
     let reads_borrow = module.imports().any(|i| matches!(i.name(), "donor" | "borrow_move"));
@@ -106,11 +130,14 @@ pub(crate) fn compile_with(bytes: &[u8], mut config: Config) -> Result<Arc<dyn P
         reads_bodies,
         reads_marks,
         callbacks,
-        code,
-        image,
-        globals,
-        pool,
+        runtime: Runtime::new(code, globals, vm),
     }))
+}
+
+pub fn compile_world(bytes: &[u8], interface: Interface) -> Result<Arc<dyn WorldProgram>, String> {
+    let (code, globals) = load(bytes, baseline()?, Some(interface))?;
+    let vm = Instance::<Tick>::new(&code, &globals)?;
+    Ok(Arc::new(WorldScript { interface, runtime: Runtime::new(code, globals, vm) }))
 }
 
 impl Program for Script {
@@ -175,12 +202,61 @@ impl Program for Script {
         context: (Option<crate::Event>, crate::View),
     ) -> Result<Commands, Fault> {
         let (event, view) = context;
-        if words.len() > 1024 {
-            return Err(Fault::Invalid("word count"));
-        }
         if matches!(phase, Phase::HitGiven{damage}|Phase::HitTaken{damage}|Phase::Contact{damage,..} if !damage.is_finite())
         {
             return Err(Fault::Invalid("damage"));
+        }
+        self.runtime.run(owner, words, budget, slots, |fighter, store| {
+            let h = store.data_mut();
+            h.event = event;
+            h.view = view;
+            h.commands = Commands::default();
+            h.phase = Some(phase);
+            fighter.call(store, phase)?;
+            Ok(store.data().commands)
+        })
+    }
+}
+
+impl WorldProgram for WorldScript {
+    fn interface(&self) -> Interface {
+        self.interface
+    }
+
+    fn tick(&self, view: &WorldView, words: &mut [i32], budget: &mut Budget) -> Result<Vec<WorldCommand>, Fault> {
+        view.check()?;
+        self.runtime.run(0, words, budget, &mut [], |tick, store| {
+            let h = store.data_mut();
+            h.world.clone_from(view);
+            h.batch.clear();
+            tick.0.call(&mut *store, ())?;
+            Ok(std::mem::take(&mut store.data_mut().batch))
+        })
+    }
+}
+
+impl<T: Exports> Runtime<T> {
+    fn new(code: InstancePre<Host>, globals: Vec<String>, vm: Instance<T>) -> Self {
+        let image = vm.memory.data(&vm.store).to_vec();
+        let pool = Mutex::new(vec![(thread::current().id(), 0, vm)]);
+        Self { code, image, globals, pool }
+    }
+
+    /// A panic elsewhere cannot leave a half-reset VM here. A running VM is out of the pool.
+    fn pool(&self) -> MutexGuard<'_, Pool<T>> {
+        self.pool.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn run<R>(
+        &self,
+        owner: u32,
+        words: &mut [i32],
+        budget: &mut Budget,
+        slots: &mut [crate::Helper],
+        dispatch: impl FnOnce(&T, &mut Store<Host>) -> wasmtime::Result<R>,
+    ) -> Result<R, Fault> {
+        if words.len() > 1024 {
+            return Err(Fault::Invalid("word count"));
         }
         let Some(fuel) = budget.fuel.checked_sub(DISPATCH) else {
             budget.fuel = 0;
@@ -194,12 +270,10 @@ impl Program for Script {
         };
         let mut vm = match cached {
             Some(vm) => vm,
-            None => Instance::new(&self.code, &self.globals).map_err(|_| Fault::Unavailable)?,
+            None => Instance::<T>::new(&self.code, &self.globals).map_err(|_| Fault::Unavailable)?,
         };
         // Any internal failure drops this instance. Never cache a partial reset.
-        vm.store.data_mut().event = event;
-        vm.store.data_mut().view = view;
-        let result = vm.invoke(phase, slots, words, budget, &self.image).map_err(|_| Fault::Unavailable)?;
+        let result = vm.invoke(slots, words, budget, &self.image, dispatch).map_err(|_| Fault::Unavailable)?;
         let mut pool = self.pool();
         if pool.len() >= CACHE {
             pool.remove(0);
@@ -209,10 +283,18 @@ impl Program for Script {
     }
 }
 
-struct Instance {
-    store: Store<Host>,
-    memory: Memory,
-    globals: Vec<(Global, Val)>,
+trait Exports: Sized {
+    fn bind(vm: &wasmtime::Instance, store: &mut Store<Host>) -> Result<Self, String>;
+}
+
+struct Tick(TypedFunc<(), ()>);
+impl Exports for Tick {
+    fn bind(vm: &wasmtime::Instance, store: &mut Store<Host>) -> Result<Self, String> {
+        Ok(Self(vm.get_typed_func(store, "tick").map_err(|e| format!("tick: {e:#}"))?))
+    }
+}
+
+struct Fighter {
     control: TypedFunc<(), ()>,
     hit: TypedFunc<f32, ()>,
     contact: Option<TypedFunc<(i32, i32, f32), ()>>,
@@ -222,7 +304,75 @@ struct Instance {
     signal: Option<TypedFunc<(i32, i32), ()>>,
     outcome: Option<TypedFunc<(i32, i32), ()>>,
 }
-impl Instance {
+impl Exports for Fighter {
+    fn bind(vm: &wasmtime::Instance, store: &mut Store<Host>) -> Result<Self, String> {
+        let control = vm.get_typed_func(&mut *store, "before_control").map_err(|e| format!("before_control: {e:#}"))?;
+        let hit = vm.get_typed_func(&mut *store, "hit_given").map_err(|e| format!("hit_given: {e:#}"))?;
+        let contact = vm
+            .get_func(&mut *store, "contact")
+            .map(|func| func.typed(&*store))
+            .transpose()
+            .map_err(|e| format!("contact: {e}"))?;
+        let taken = vm
+            .get_func(&mut *store, "hit_taken")
+            .map(|func| func.typed(&*store))
+            .transpose()
+            .map_err(|e| format!("hit_taken: {e}"))?;
+        let outcome = vm
+            .get_func(&mut *store, "outcome")
+            .map(|func| func.typed(&*store))
+            .transpose()
+            .map_err(|e| format!("outcome: {e}"))?;
+        let signal = vm
+            .get_func(&mut *store, "on_signal")
+            .map(|func| func.typed::<(i32, i32), ()>(&*store))
+            .transpose()
+            .map_err(|e| format!("on_signal: {e}"))?;
+        let team = vm
+            .get_func(&mut *store, "team_outcome")
+            .map(|func| func.typed(&*store))
+            .transpose()
+            .map_err(|e| format!("team_outcome: {e}"))?;
+        let actor = vm
+            .get_func(&mut *store, "on_actor")
+            .map(|func| func.typed(&*store))
+            .transpose()
+            .map_err(|e| format!("on_actor: {e}"))?;
+        Ok(Self { actor, team, signal, control, hit, contact, taken, outcome })
+    }
+}
+
+impl Fighter {
+    fn call(&self, store: &mut Store<Host>, phase: Phase) -> wasmtime::Result<()> {
+        match phase {
+            Phase::Actor { kind, role, slot, generation } => {
+                self.actor.as_ref().map_or(Ok(()), |f| f.call(store, (kind, role, slot, generation)))
+            }
+            Phase::TeamOutcome { defending, result, tick } => {
+                self.team.as_ref().map_or(Ok(()), |f| f.call(store, (i32::from(defending), result, tick.cast_signed())))
+            }
+            Phase::Signal { kind, id } => self.signal.as_ref().map_or(Ok(()), |f| f.call(store, (kind, id))),
+            Phase::BeforeControl { .. } => self.control.call(store, ()),
+            Phase::HitGiven { damage } => self.hit.call(store, damage),
+            Phase::HitTaken { damage } => self.taken.as_ref().map_or(Ok(()), |f| f.call(store, damage)),
+            Phase::Contact { defending, projectile, damage } => {
+                self.contact.as_ref().map_or(Ok(()), |f| f.call(store, (defending.into(), projectile.into(), damage)))
+            }
+            Phase::Outcome { defending, result } => {
+                self.outcome.as_ref().map_or(Ok(()), |f| f.call(store, (defending.into(), result)))
+            }
+        }
+    }
+}
+
+struct Instance<T> {
+    store: Store<Host>,
+    memory: Memory,
+    globals: Vec<(Global, Val)>,
+    exports: T,
+}
+
+impl<T: Exports> Instance<T> {
     fn new(code: &InstancePre<Host>, globals: &[String]) -> Result<Self, String> {
         let mut store = Store::new(code.module().engine(), Host::default());
         // Instantiation is distinct from callback work. No start function.
@@ -236,79 +386,27 @@ impl Instance {
                 Ok::<_, String>((g, g.get(&mut store)))
             })
             .collect::<Result<_, _>>()?;
-        let control = vm.get_typed_func(&mut store, "before_control").map_err(|e| format!("before_control: {e:#}"))?;
-        let hit = vm.get_typed_func(&mut store, "hit_given").map_err(|e| format!("hit_given: {e:#}"))?;
-        let contact = vm
-            .get_func(&mut store, "contact")
-            .map(|func| func.typed(&store))
-            .transpose()
-            .map_err(|e| format!("contact: {e}"))?;
-        let taken = vm
-            .get_func(&mut store, "hit_taken")
-            .map(|func| func.typed(&store))
-            .transpose()
-            .map_err(|e| format!("hit_taken: {e}"))?;
-        let outcome = vm
-            .get_func(&mut store, "outcome")
-            .map(|func| func.typed(&store))
-            .transpose()
-            .map_err(|e| format!("outcome: {e}"))?;
-        let signal = vm
-            .get_func(&mut store, "on_signal")
-            .map(|func| func.typed::<(i32, i32), ()>(&store))
-            .transpose()
-            .map_err(|e| format!("on_signal: {e}"))?;
-        let team = vm
-            .get_func(&mut store, "team_outcome")
-            .map(|func| func.typed(&store))
-            .transpose()
-            .map_err(|e| format!("team_outcome: {e}"))?;
-        let actor = vm
-            .get_func(&mut store, "on_actor")
-            .map(|func| func.typed(&store))
-            .transpose()
-            .map_err(|e| format!("on_actor: {e}"))?;
-        Ok(Self { actor, team, signal, store, memory, globals, control, hit, contact, taken, outcome })
+        let exports = T::bind(&vm, &mut store)?;
+        Ok(Self { store, memory, globals, exports })
     }
 
-    fn invoke(
+    fn invoke<R>(
         &mut self,
-        phase: Phase,
         slots: &mut [crate::Helper],
         words: &mut [i32],
         budget: &mut Budget,
         image: &[u8],
-    ) -> wasmtime::Result<Result<Commands, Fault>> {
+        dispatch: impl FnOnce(&T, &mut Store<Host>) -> wasmtime::Result<R>,
+    ) -> wasmtime::Result<Result<R, Fault>> {
         let h = self.store.data_mut();
         h.slots.clear();
         h.slots.extend_from_slice(slots);
         h.words.clear();
         h.words.extend_from_slice(words);
-        h.commands = Commands::default();
-        h.phase = Some(phase);
         h.fault = None;
         h.budget = *budget;
         self.store.set_fuel(u64::from(budget.fuel))?;
-        let outcome = match phase {
-            Phase::Actor { kind, role, slot, generation } => {
-                self.actor.as_ref().map_or(Ok(()), |f| f.call(&mut self.store, (kind, role, slot, generation)))
-            }
-            Phase::TeamOutcome { defending, result, tick } => self
-                .team
-                .as_ref()
-                .map_or(Ok(()), |f| f.call(&mut self.store, (i32::from(defending), result, tick.cast_signed()))),
-            Phase::Signal { kind, id } => self.signal.as_ref().map_or(Ok(()), |f| f.call(&mut self.store, (kind, id))),
-            Phase::BeforeControl { .. } => self.control.call(&mut self.store, ()),
-            Phase::HitGiven { damage } => self.hit.call(&mut self.store, damage),
-            Phase::HitTaken { damage } => self.taken.as_ref().map_or(Ok(()), |f| f.call(&mut self.store, damage)),
-            Phase::Contact { defending, projectile, damage } => self
-                .contact
-                .as_ref()
-                .map_or(Ok(()), |f| f.call(&mut self.store, (defending.into(), projectile.into(), damage))),
-            Phase::Outcome { defending, result } => {
-                self.outcome.as_ref().map_or(Ok(()), |f| f.call(&mut self.store, (defending.into(), result)))
-            }
-        };
+        let outcome = dispatch(&self.exports, &mut self.store);
         self.memory.data_mut(&mut self.store).copy_from_slice(image);
         for (global, value) in &self.globals {
             global.set(&mut self.store, *value)?;
@@ -317,10 +415,10 @@ impl Instance {
         *budget = h.budget;
         budget.fuel = self.store.get_fuel()? as u32;
         Ok(match outcome {
-            Ok(()) => {
+            Ok(result) => {
                 words.copy_from_slice(&h.words);
                 slots.copy_from_slice(&h.slots);
-                Ok(h.commands)
+                Ok(result)
             }
             Err(e) => Err(match (h.fault, e.downcast_ref::<Trap>()) {
                 (Some(fault), _) => fault,

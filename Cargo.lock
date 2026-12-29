@@ -1023,6 +1023,7 @@ dependencies = [
  "mvs-protocol",
  "mvs-release",
  "mvs-render",
+ "mvs-script",
  "mvs-settings",
  "mvs-sim",
  "mvs-sim-trace",
@@ -1378,6 +1379,7 @@ dependencies = [
  "mvs-mutators",
  "mvs-script",
  "mvs-sim-derive",
+ "mvs-stage",
  "mvs-store",
  "serde",
  "serde_json",
@@ -1421,10 +1423,17 @@ version = "0.0.0"
 dependencies = [
  "mvs-data",
  "mvs-math",
+ "mvs-pak",
+ "mvs-script",
  "mvs-sim",
+ "png",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror",
+ "toml",
+ "wat",
+ "zstd",
 ]
 
 [[package]]

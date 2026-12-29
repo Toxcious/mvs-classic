@@ -36,6 +36,7 @@ fn stage_data(cx: &Cx<'_>, key: &str, mf: &StageManifest) -> Result<StageData, K
         return fail(format!("stage data {key}: no PostProcessVolume or no SkyLight"));
     };
     Ok(StageData {
+        replay_package: None,
         name: sim.name,
         units: sim.units,
         meshes: rd.meshes,

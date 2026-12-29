@@ -34,9 +34,10 @@ Two games, one relay, all on `127.0.0.1`. Make the scratch folders first (`.scra
    cargo run --release -p mvs-relay-server -- --host 127.0.0.1 --port 7790 --config .scratch/relay/mvs-relay.json
    ```
    Its start line gives the version, the wire and protocol numbers and the relay id:
-   `mvs-relay <version> (wire 7, game protocol 44), relay id r<32 hex>, port 7790 (TCP and UDP)`.
-   Rebuild and restart it after any change to `PROTOCOL` or the relay wire: a relay left running from before has the
-   old numbers, and a game with newer ones will not use it.
+   `mvs-relay <version> (wire 7, game protocol 45), relay id r<32 hex>, port 7790 (TCP and UDP)`.
+   Rebuild and restart the relay after changing the game protocol or relay wire. The game skips queues and
+   custom lobbies hosted by a relay running an older game protocol. A server used solely to
+   referee matches for another host may keep running 0.5.0 while match format 2 is unchanged.
 2. Write an online config, say `.scratch/relay/online.json`, with the id the relay printed:
    ```
    { "relay": "127.0.0.1:7790", "relayId": "r<the id>", "eos": false, "lan": null, "direct": false }
@@ -58,8 +59,16 @@ Two games, one relay, all on `127.0.0.1`. Make the scratch folders first (`.scra
    ```
 6. Play from the two windows. Stop the relay with Ctrl+C.
 
-`--online-open` also takes `queue:<mode>[,...]` to search the relay's queue. The relay's default limit of four
+To test matchmaking, use `--online-open queue:1v1` for both games. The relay's default limit of four
 connections per address is enough for two games.
+
+Protocol 45 matches players with the same base game even if their enabled mods differ. Each player sends
+fighter and stage IDs and revisions. The relay keeps only fighters with matching gameplay and stages with
+matching revisions that every player can use in that mode. A player missing their chosen fighter uses
+their original backup. Only a missing choice without a backup requires new picks. The shared selection
+lasts through rematches. The next search takes a fresh list. The relay
+never needs the mod files. Custom lobbies still require matching fighter rosters and check proposed stages
+and rules separately.
 
 Flags that make the link bad, for testing rollback and recovery (all on `mvs`, see its header in
 `crates/mvs-app/src/bin/mvs.rs`): `--online-lag <ms>` delays this side's match packets; `--net-delay <ms>`,

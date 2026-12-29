@@ -26,13 +26,14 @@ use mvs_pak::mods::{ModEntry, ModList, ModReport};
 use mvs_render::Assets;
 use mvs_render::gpu::{Gpu, TexDesc, TexKind, TexViews};
 use mvs_render::image::write_png;
+use mvs_settings::ModTab;
 use mvs_store::Store;
 use mvs_ui::launcher::draw::Pointer;
 use mvs_ui::launcher::mods::{Applied, ModFile, ModsView, on_count, rows};
 use mvs_ui::launcher::notes::{self, NoteAge, PatchNote};
 use mvs_ui::launcher::{
-    Build, CrashNotice, HomeState, LauncherUi, LogLine, Model, Note, OnlineSettingsView, Phase, PhaseState, Ping,
-    Screen, ServerRow, Shortcuts, Source, Tone, words as w,
+    Build, CrashNotice, HomeState, LauncherUi, LibraryRow, LogLine, Model, Note, OnlineSettingsView, Phase, PhaseState,
+    Ping, Screen, ServerRow, Shortcuts, Source, Tone, words as w,
 };
 use mvs_ui::menu::online::{OfflineWhy, OnlineLine};
 
@@ -618,6 +619,11 @@ fn main() -> Result<(), String> {
     let mut failed_view = mods_view(&facts, false);
     failed_view.applied = Applied::Failed("the mod layer is not built yet".into());
     let mod_shots: Vec<(&str, ModsView, bool)> = vec![
+        #[cfg(feature = "custom-fighters")]
+        ("mods-fighters", mods_view(&facts, false), true),
+        ("mods-stages", mods_view(&facts, false), true),
+        ("mods-rules", mods_view(&facts, false), true),
+        ("mods-stage-error", empty.clone(), true),
         ("mods-empty", empty, true),
         ("mods-list", mods_view(&facts, false), true),
         ("mods-clash", mods_view(&facts, true), true),
@@ -641,8 +647,90 @@ fn main() -> Result<(), String> {
         }
         ui.frame(&gpu, &target, &m, pointer, &[], &[], 0.0).map_err(|e| e.to_string())?;
         ui.open(false, None, false, false);
-        #[cfg(feature = "custom-fighters")]
-        ui.set_cosmetic_tab(true);
+        // The four pages of the same installed library should show the same counts.
+        if matches!(name, "mods-fighters" | "mods-stages" | "mods-rules" | "mods-list" | "mods-stage-error") {
+            #[cfg(feature = "custom-fighters")]
+            {
+                m.fighters.folder = facts.folder.clone();
+                m.fighters.on = true;
+                for (id, name, on) in [("mod.example.rivet", "Rivet", true), ("mod.example.feint", "Feint", false)] {
+                    m.fighters.rows.push(mvs_ui::launcher::FighterRow {
+                        managed: on,
+                        portrait: None,
+                        id: id.into(),
+                        name: name.into(),
+                        creator: String::new(),
+                        page: String::new(),
+                        version: 1,
+                        on,
+                    });
+                }
+            }
+            m.stages.on = true;
+            m.stages.rows = vec![
+                LibraryRow {
+                    name: "Moonbridge".into(),
+                    id: "moonbridge".into(),
+                    detail: w::library::detail("stage", "1.0.0", "MVS Classic"),
+                    on: true,
+                    included: true,
+                    ..Default::default()
+                },
+                LibraryRow {
+                    name: "Landing".into(),
+                    id: "landing".into(),
+                    detail: w::library::detail("stage", "1.0.0", ""),
+                    managed: true,
+                    ..Default::default()
+                },
+                LibraryRow {
+                    name: "Switchyard".into(),
+                    id: "switchyard".into(),
+                    detail: format!("{}  ·  {}", w::library::detail("stage", "1.0.0", ""), w::library::SCRIPT),
+                    managed: true,
+                    on: true,
+                    ..Default::default()
+                },
+            ];
+
+            m.rules.on = true;
+            m.rules.rows = vec![
+                LibraryRow {
+                    name: "Meteor Shower".into(),
+                    id: "meteor".into(),
+                    detail: w::library::detail("mutator", "1.0.0", ""),
+                    on: true,
+                    managed: true,
+                    ..Default::default()
+                },
+                LibraryRow {
+                    name: "Hold the Line".into(),
+                    id: "hold".into(),
+                    detail: w::library::detail("mode", "1.0.0", ""),
+                    ..Default::default()
+                },
+            ];
+
+            if name == "mods-stage-error" {
+                m.stages.rows.insert(
+                    1,
+                    LibraryRow {
+                        name: "Harbour".into(),
+                        id: "harbour".into(),
+                        detail: w::library::detail("stage", "1.0.0", ""),
+                        problem: "layout.json is missing.".into(),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        ui.set_mod_tab(match name {
+            #[cfg(feature = "custom-fighters")]
+            "mods-fighters" => ModTab::Fighters,
+            "mods-stages" | "mods-stage-error" => ModTab::Stages,
+            "mods-rules" => ModTab::Rules,
+            _ => ModTab::Cosmetics,
+        });
         ui.open_mods(open);
         // Start the workspace transition before capturing the settled page.
         ui.frame(&gpu, &target, &m, pointer, &[], &[], 0.0).map_err(|e| e.to_string())?;

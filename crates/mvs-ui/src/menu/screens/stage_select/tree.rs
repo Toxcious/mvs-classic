@@ -119,6 +119,56 @@ pub struct CardParts {
     pub tex_size: [f64; 2],
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct Search {
+    pub input: WidgetId,
+    pub hint: WidgetId,
+    pub toggle: WidgetId,
+    pub label: WidgetId,
+    pub count: WidgetId,
+}
+
+/// Keep the usual header intact. The library controls sit just under it and
+/// appear only for a list which includes downloaded stages.
+pub(super) fn search(cx: &mut Cx<'_>, root: WidgetId, glyphs: &mut Vec<Glyph>) -> Search {
+    let row = panel(cx, "HorizontalBox", "StageLibrary");
+    on_canvas(cx, row, [0.0, 0.0], [0.0, 0.5], [2.8 * EM, 5.2 * EM]);
+    cx.view.tree_mut().widget_mut(row).paint_order = 3;
+    let spot = panel(cx, "SizeBox", "StageSearchSize");
+    {
+        let w = cx.view.tree_mut().widget_mut(spot);
+        w.w_override = 14.5 * EM;
+        w.h_override = 1.8 * EM;
+        w.v_align = VAlign::Center;
+    }
+    let field = panel(cx, "Overlay", "StageSearch");
+    let input = MenuView::create(cx, "UI_TextInput");
+    {
+        let w = cx.view.tree_mut().widget_mut(input);
+        w.h_align = HAlign::Fill;
+        w.v_align = VAlign::Fill;
+    }
+    let t = cx.view.tree_mut();
+    t.set_prop(input, "CharacterLimit", serde_json::Value::from(48));
+    t.set_prop(input, "bReleaseFocusOnEnterCommit", serde_json::Value::Bool(true));
+    let tb = t.find_in(input, "TextBox");
+    t.widget_mut(tb).brush_color = col(NIGHT);
+    if let Some(text) = t.widget(tb).children.first().copied() {
+        t.widget_mut(text).color = col(WHITE);
+    }
+    add(cx, field, input);
+    let hint = text(cx, "StageHint", words::STAGE_SEARCH, FACE, 0.88 * EM, 0.04, col(CYAN));
+    cx.view.tree_mut().widget_mut(hint).pad.l = 0.5 * EM;
+    add(cx, field, hint);
+    add(cx, spot, field);
+    add(cx, row, spot);
+    let (toggle, label) = button(cx, row, ("X", "Gamepad_FaceButton_Left"), words::STAGE_DOWNLOADS, false, glyphs);
+    let count = text(cx, "PickedCount", "", FACE, 0.86 * EM, 0.05, col(CYAN));
+    add(cx, row, count);
+    add(cx, root, row);
+    Search { input, hint, toggle, label, count }
+}
+
 /// Every widget the screen moves.
 #[derive(Clone, Debug)]
 pub struct Ui {
@@ -624,7 +674,13 @@ pub fn build(
         x.pad = Margin { l: -0.04 * EM, t: 0.0, r: 0.0, b: -0.2 * EM };
         x.line_height = 0.95;
     }
-    add(cx, info, name);
+    // A package can use a longer title than any name in the build. Keep the
+    // complete name readable within the 4:3 safe area, even on a narrow view.
+    let title = panel(cx, "SizeBox", "StageNameWidth");
+    cx.view.tree_mut().widget_mut(title).max_w = 52.0 * EM;
+    let fit = crate::menu::list_look::fit(cx, name);
+    add(cx, title, fit);
+    add(cx, info, title);
     // the Random card's line and a place's layout tiles share one slot, the tiles' row holding its height while
     // hidden, so the name above stays put from card to card
     let below = panel(cx, "Overlay", "StageBelow");

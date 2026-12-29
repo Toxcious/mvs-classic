@@ -14,6 +14,9 @@
 
 use std::any::Any;
 
+mod rules;
+pub use rules::{RuleChoice, RuleLibrary};
+
 use mvs_protocol::lobby_rules::{
     BETA_DODGES, DODGE_COUNT_CHOICES, DODGE_RECHARGE_CHOICES, DodgeOptions, LobbyOptions, MutatorSet, OptionKey,
     OptionValue, TEAM_COUNTS, WHEEL_SECONDS_CHOICES, WHEEL_WARN_CHOICES, WheelOptions,
@@ -487,6 +490,7 @@ const H_CLOSE: u32 = 2;
 const H_SCROLL: u32 = 3;
 /// The pad's first focus (the manager's navigation_start).
 const H_NAV: u32 = 4;
+const H_RULE: u32 = 5;
 /// Row `i`'s drop menu click is `H_ROW + i`.
 const H_ROW: u32 = 16;
 
@@ -510,6 +514,7 @@ pub struct CustomGameSettings {
     scroll: Option<WidgetId>,
     /// (the port's own) the leader's change of an option, for the lobby screen.
     pub on_option: Event<OptionRequest>,
+    pub(super) rules: rules::RuleMenu,
 }
 
 /// (the port's own) A drop menu made like the drop menu `like` (its class, its props and its slot's layout), named
@@ -564,6 +569,7 @@ impl CustomGameSettings {
             menus: Vec::new(),
             scroll: None,
             on_option: Event::default(),
+            rules: rules::RuleMenu::default(),
         })
     }
 
@@ -614,10 +620,11 @@ impl CustomGameSettings {
             parent = list;
             at = None;
         }
+        self.rules.build(cx, like, parent, &ctx);
         let headers = self.page.headers.clone();
         for (i, r) in self.page.rows.clone().into_iter().enumerate() {
             if let Some(&(_, h)) = headers.iter().find(|(at_row, _)| *at_row == i) {
-                Self::add_header(cx, parent, h, i == 0, &mut at);
+                Self::add_header(cx, parent, h, i == 0 && self.rules.menu.is_none(), &mut at);
             }
             let items: Vec<Value> = r
                 .values
@@ -649,8 +656,13 @@ impl CustomGameSettings {
         }
         if let Some(sb) = self.scroll {
             // (a row the pad's focus reaches is scrolled into view)
-            let list: Vec<WidgetId> =
-                self.menus.iter().map(|m| cx.view.tree().find_in(m.menu, "mainInteractor")).collect();
+            let list: Vec<WidgetId> = self
+                .rules
+                .menu
+                .into_iter()
+                .chain(self.menus.iter().map(|m| m.menu))
+                .map(|w| cx.view.tree().find_in(w, "mainInteractor"))
+                .collect();
             batch_set_scroll_box(cx, &list, sb);
         }
     }
@@ -701,6 +713,7 @@ impl CustomGameSettings {
             self.view = view;
         }
         let Some(v) = self.view else { return };
+        self.rules.refresh(cx, v.leader);
         for m in &self.menus {
             let shown = m.when.is_none_or(|f| f(&v.options)) && (m.key != OptionKey::Rotation || v.online);
             wd(cx, m.menu).vis = if shown { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
@@ -749,6 +762,9 @@ impl CustomGameSettings {
         self.base.context = ctx.to_string();
         let list = Self::interactors(cx);
         batch_set_context(cx, &list, ctx);
+        if let Some(w) = self.rules.menu {
+            cx.visit_dyn(w, |_, cx| DropMenu::update_context(cx, ctx, Some(0)));
+        }
         for m in &self.menus {
             cx.visit_dyn(m.menu, |_, cx| DropMenu::update_context(cx, ctx, Some(0)));
         }
@@ -840,6 +856,9 @@ impl Controller for CustomGameSettings {
 
     fn navigation_start(&mut self, cx: &mut Cx<'_>, _id: u32) -> Option<WidgetId> {
         let v = self.view?;
+        if let Some(w) = self.rules.menu {
+            return Some(cx.view.tree().find_in(w, "mainInteractor"));
+        }
         let first = self.menus.iter().find(|m| m.when.is_none_or(|f| f(&v.options)))?;
         Some(cx.view.tree().find_in(first.menu, "mainInteractor"))
     }
@@ -847,6 +866,15 @@ impl Controller for CustomGameSettings {
     fn handle(&mut self, cx: &mut Cx<'_>, id: u32, arg: &dyn Any) {
         match id {
             H_DONE | H_CLOSE => self.request_dismiss(cx, "", false),
+            H_RULE => {
+                if self.view.is_some_and(|v| v.leader)
+                    && let Some((i, _)) = arg.downcast_ref::<(i32, String)>()
+                    && let Ok(index) = usize::try_from(*i)
+                    && let Some(next) = self.rules.pick(cx, index)
+                {
+                    cx.emit(self, |c| &c.rules.changed, &next);
+                }
+            }
             H_SCROLL => {
                 let Some((p, _, amount)) = arg.downcast_ref::<(i32, i32, f64)>() else { return };
                 if cx.view.manager.get_current_context(*p) != self.base.context {

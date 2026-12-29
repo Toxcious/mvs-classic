@@ -173,6 +173,7 @@ pub struct ReportBase {
     pub seed: u32,
     pub map: String,
     pub stage: String,
+    pub content: Option<mvs_protocol::agreement::MatchContent>,
     /// This player's slot.
     pub me: usize,
 }
@@ -185,7 +186,14 @@ impl ReportBase {
         for (i, p) in setup.players.iter_mut().enumerate() {
             p.perks = Some(mvs_sim::setup::perk_list(s.perks.get(i).map_or(&[][..], Vec::as_slice)));
         }
-        ReportBase { setup, seed: s.seed, map: s.map.clone(), stage: String::new(), me: s.slot as usize }
+        ReportBase {
+            setup,
+            seed: s.seed,
+            map: s.map.clone(),
+            stage: String::new(),
+            content: s.content.clone(),
+            me: s.slot as usize,
+        }
     }
 
     /// The World the match runs: its stage, and each fighter the port does not draw (glue's ported_setup, the
@@ -214,6 +222,7 @@ pub fn desync_report_of(
         seed: base.seed,
         map: base.map.clone(),
         stage: base.stage.clone(),
+        content: base.content.clone(),
         me: base.me,
         tick: d.tick,
         slot: d.slot,
@@ -625,9 +634,8 @@ impl NetMatch {
         let adv = session.advance(w, bots, input, now);
         // A local runtime failure survives a rollback even if the failed tick was speculative.
         // Leave before sending packets or a result from a line that another PC may never reproduce.
-        #[cfg(feature = "custom-fighters")]
         if w.script_failed() {
-            let why = mvs_ui::menu::custom_text::FIGHTER_FAILED;
+            let why = mvs_ui::menu::custom_text::MOD_SCRIPT_FAILED;
             self.hub.borrow_mut().notice(OnlineNotice::Host(why.to_owned()));
             self.stop_quiet(why.to_owned());
             return OnlineTick { waited: true, ..Default::default() };
@@ -875,6 +883,7 @@ mod tests {
         h.poll(1.0);
         let start = NetMatchStart {
             start: PreMatchStarted {
+                content: None,
                 seed: 1,
                 setup: MatchSetupWire::default(),
                 slot: 0,
@@ -1133,6 +1142,7 @@ mod tests {
         let ruled = peers[1].2.borrow().clone();
         assert!(ruled.iter().all(|l| l.len() >= d.tick as usize), "every tick up to the desync recorded");
         let started = PreMatchStarted {
+            content: None,
             seed: 5,
             setup: MatchSetupWire::default(),
             slot: 1,

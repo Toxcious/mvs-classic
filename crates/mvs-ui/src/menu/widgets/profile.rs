@@ -17,6 +17,7 @@
 
 use std::any::Any;
 
+use mvs_protocol::fighters::is_fighter_key;
 use mvs_protocol::profile::{HistoryMode, MatchRecordPlayer, ProfileWire};
 use mvs_view::skins::team_index_palette;
 use serde_json::json;
@@ -33,6 +34,7 @@ use super::nav::{GlobalNav, GlobalSlideOut, PROFILE_CLASS, find_global_nav};
 use super::section_bar::SectionBar;
 use crate::bundle::{Rgba, RosterEntry};
 use crate::menu::controller::{Controller, Cx, Handler};
+use crate::menu::list_look::{BODY_FACE, add, fit, label, plain};
 use crate::menu::manager::{Manager, Modal};
 use crate::menu::own_profile::{OWN_ID, load_own_profile, my_profile_icon, watch_profile_icon};
 use crate::menu::profile_rules::{
@@ -169,14 +171,30 @@ pub(crate) fn character_of(view: &MenuView, key: &str) -> Option<RosterEntry> {
     if key.is_empty() {
         return None;
     }
-    let slug = view.fighters().get(key).map_or(key, |f| f.slug.as_str());
-    // (a custom fighter this game has shows as itself; one it does not have has no entry)
     let roster = view.local_roster();
+    // A variant can use its base for previews. A career record always names the
+    // selection, even after the player has turned it off or removed the package.
+    if is_fighter_key(key) {
+        return roster.iter().find(|r| r.fighter.as_deref() == Some(key)).cloned();
+    }
+    let slug = view.fighters().get(key).map_or(key, |f| f.slug.as_str());
     roster
         .iter()
         .find(|r| r.slug == slug)
         .or_else(|| roster.iter().find(|r| r.fighter.as_deref() == Some(key)))
         .cloned()
+}
+
+fn fighter_name<'a>(key: &'a str, row: Option<&'a RosterEntry>) -> &'a str {
+    row.map(|r| r.display_name.as_str()).filter(|n| !n.is_empty()).unwrap_or(key)
+}
+
+/// A separate line on a history card or the second half of a player's name row.
+/// A long saved ID shrinks inside the space left by the existing labels.
+fn fighter_caption(cx: &mut Cx<'_>, name: &str) -> WidgetId {
+    let text = label(cx, "CareerFighter", BODY_FACE, 18., CREAM);
+    wd(cx, text).text = name.to_owned();
+    fit(cx, text)
 }
 
 /// SetBrushFromSoftMaterial(CharacterSelectPortraitMaterial); none: the null material.
@@ -185,11 +203,20 @@ fn set_portrait(cx: &mut Cx<'_>, name: &str, c: Option<&RosterEntry>) {
     let x = wd(cx, w);
     x.tex = c.map(|c| c.portrait.clone()).filter(|p| !p.is_empty());
     x.mid = None;
+    if x.tex.is_none() {
+        x.vis = Vis::Hidden;
+    }
 }
 
-/// The map's MapData DisplayName: the record names it by its MapData asset.
+/// The current title, or the exact saved stage ID when its folder is no longer active.
 fn map_name(view: &MenuView, name: &str) -> String {
-    view.map(name).map(|m| m.data.display_name).unwrap_or_default()
+    if let Some(m) = view.map(name) {
+        return m.data.display_name;
+    }
+    if let Some(id) = name.strip_prefix(mvs_stage::package::MAP_PREFIX) {
+        return id.to_owned();
+    }
+    name.strip_prefix(mvs_stage::MAP_PREFIX).map(crate::menu::custom_text::custom_map_name).unwrap_or(name).to_owned()
 }
 
 // ---------- UI_ProfileStat (one value with its title) ----------
@@ -206,6 +233,26 @@ impl ProfileStat {
     /// Set Value @31.
     pub fn set_value(&mut self, cx: &mut Cx<'_>, v: &str) {
         set_text(cx, "labelValue", v);
+    }
+
+    /// The original title and value share an overlay. Give a long custom name
+    /// the remaining width, with the original title and margins intact.
+    fn fit_character(cx: &mut Cx<'_>) {
+        let title = find(cx, "labelTitle");
+        let value = find(cx, "labelValue");
+        let parent = find(cx, "containerMatchCount");
+        if cx.view.tree().widget(value).parent != Some(parent) {
+            return;
+        }
+        let row = plain(cx, "HorizontalBox", "CareerCharacter");
+        add(cx, parent, row);
+        add(cx, row, title);
+        let fitted = fit(cx, value);
+        wd(cx, value).h_align = HAlign::Right;
+        wd(cx, value).pad = Margin::default();
+        wd(cx, fitted).fill = 1.;
+        wd(cx, fitted).pad = Margin { l: 8., r: 10., ..Default::default() };
+        add(cx, row, fitted);
     }
 }
 
@@ -253,14 +300,15 @@ impl ProfileStats {
 
     /// Update Appearance @337.
     fn update_appearance(&mut self, cx: &mut Cx<'_>, p: &ProfileValues) {
-        // @543: GlobalCharacterData's DisplayName of the slug, "N/A" when the map has none
-        let character =
-            character_of(cx.view, &p.most_played_character_slug).map_or_else(|| "N/A".to_string(), |c| c.display_name);
+        // @543: keep the recorded ID when a package has left the roster.
+        let key = &p.most_played_character_slug;
+        let row = character_of(cx.view, key);
+        let character = if row.is_some() || is_fighter_key(key) { fighter_name(key, row.as_ref()) } else { "N/A" };
         let rank = |r: i64| if r > 0 { int_text(r as f64) } else { "N/A".to_string() };
         let values = [
             ("UI_ProfileStat_Matches", int_text(p.lifetime_matches_played as f64)),
             ("UI_ProfileStat_Ringouts", int_text(p.lifetime_ringouts as f64)),
-            ("UI_ProfileStat_Character", character),
+            ("UI_ProfileStat_Character", character.to_owned()),
             ("UI_ProfileStat_NormalRankTeams", rank(p.teams_rank)),
             ("UI_ProfileStat_NormalRank1v1", rank(p.solo_rank)),
             ("UI_ProfileStat_NormalWinRateTeams", win_rate_text(p.teams_win_rate)),
@@ -268,7 +316,12 @@ impl ProfileStats {
         ];
         for (n, v) in values {
             let w = find(cx, n);
-            cx.visit::<ProfileStat, _>(w, |s, cx| s.set_value(cx, &v));
+            cx.visit::<ProfileStat, _>(w, |s, cx| {
+                if n == "UI_ProfileStat_Character" && is_fighter_key(key) {
+                    ProfileStat::fit_character(cx);
+                }
+                s.set_value(cx, &v);
+            });
         }
     }
 
@@ -326,6 +379,7 @@ impl MatchHistoryEntry {
     pub fn populate_data(&mut self, cx: &mut Cx<'_>, e: HistoryEntry) {
         let r = e.record.clone();
         self.was_spectator = e.player_stats.team == SPECTATOR_TEAM;
+        let mut caption = Vec::new();
         if self.was_spectator {
             // @555-1726: the winning team's players found in GlobalCharacterData, the first on CharacterPortrait
             // (@1940), the others on SpectatedAllyPortait, shown (@1403, @1470)
@@ -334,7 +388,11 @@ impl MatchHistoryEntry {
                 if p.team != r.winning_team {
                     continue;
                 }
-                let Some(c) = character_of(cx.view, &p.character) else { continue };
+                let c = character_of(cx.view, &p.character);
+                if is_fighter_key(&p.character) {
+                    caption.push(fighter_name(&p.character, c.as_ref()).to_owned());
+                }
+                let Some(c) = c else { continue };
                 if first {
                     set_portrait(cx, "CharacterPortrait", Some(&c));
                 } else {
@@ -343,9 +401,18 @@ impl MatchHistoryEntry {
                 }
                 first = false;
             }
-        } else if let Some(c) = character_of(cx.view, &e.player_stats.character) {
-            // @2288 / @347: the owner's character; one the map lacks leaves the brush (a PrintString only, @458)
-            set_portrait(cx, "CharacterPortrait", Some(&c));
+            if first && !caption.is_empty() {
+                set_portrait(cx, "CharacterPortrait", None);
+            }
+        } else {
+            let key = &e.player_stats.character;
+            let c = character_of(cx.view, key);
+            if is_fighter_key(key) {
+                caption.push(fighter_name(key, c.as_ref()).to_owned());
+            }
+            if c.is_some() || !caption.is_empty() {
+                set_portrait(cx, "CharacterPortrait", c.as_ref());
+            }
         }
         // @2484: GetMapAndModeText (the mode by GameMode @411 / @348 / @278, the map's DisplayName @709) and
         // GetVictoryDefeatText (played @253 / @189 / @127, spectated @43)
@@ -353,6 +420,22 @@ impl MatchHistoryEntry {
         set_text(cx, "GameModeText", &mode);
         let map = map_name(cx.view, &r.map);
         set_text(cx, "MapText", &map);
+        if !caption.is_empty() || r.map.starts_with(mvs_stage::package::MAP_PREFIX) {
+            // Reserve the result's full width and fit package titles beside it.
+            let words = find(cx, "VerticalBox_0");
+            let outcome = find(cx, "VerticalBox_1");
+            wd(cx, outcome).fill = 0.;
+            wd(cx, words).fill = 1.;
+            wd(cx, words).h_align = HAlign::Fill;
+            wd(cx, words).pad.r = 12.;
+            let title = find(cx, "MapText");
+            let fitted = fit(cx, title);
+            add(cx, words, fitted);
+            if !caption.is_empty() {
+                let fighter = fighter_caption(cx, &caption.join(" · "));
+                add(cx, words, fighter);
+            }
+        }
         let result = if self.was_spectator {
             cx.view.game_text(texts::ENTRY_SPECTATED_RESULT).to_string()
         } else {
@@ -460,6 +543,16 @@ impl MatchBreakdownPlayer {
         // @284
         let c = character_of(cx.view, &p.character);
         set_portrait(cx, "CharacterPortrait", c.as_ref());
+        if is_fighter_key(&p.character) {
+            let row = find(cx, "HorizontalBox_2");
+            let username = find(cx, "ScaleBox_0");
+            wd(cx, row).h_align = HAlign::Fill;
+            wd(cx, username).fill = 1.;
+            let fighter = fighter_caption(cx, fighter_name(&p.character, c.as_ref()));
+            wd(cx, fighter).fill = 1.;
+            wd(cx, fighter).pad.l = 10.;
+            add(cx, row, fighter);
+        }
         // @572: UI_UserPlatformIndicator's UpdateForTargetPlatform: not ported (the tree's indicator stays); @626
         let ffa = e.record.mode == HistoryMode::FREE_FOR_ALL;
         set_vis(cx, "FFAHorizontalBox", if ffa { Vis::SelfHitTestInvisible } else { Vis::Collapsed });
@@ -470,7 +563,7 @@ impl MatchBreakdownPlayer {
         set_text(cx, "FFAScoreNumber", &int_text(f64::from(p.score)));
         // @1139: the entry's own player palette 2 (Me), else team 0 / 1 / 2 / 3 -> palette 0 / 1 / 3 / 4
         let team = find(cx, "TeamColor");
-        if p.name == e.player_stats.name {
+        if self.is_me {
             let c = palette_entry(cx, 2);
             cx.visit::<Quadrilateral, _>(team, |q, cx| q.update_color(cx, c));
         } else if (0..=3).contains(&p.team) {

@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::agreement::{Agreement, MatchContent, Proposal, Reply};
 use crate::fighters::{FighterRow, LobbyFighter};
 use crate::loadout::NetLoadout;
 use crate::lobby_rules::{LobbyData, LobbyPlayer, LobbyStyle};
@@ -117,6 +118,10 @@ pub enum ClientMessage {
     LobbySetNumRingoutsForWin { n: u32 },
     #[serde(rename = "lobby.setAllowHazards")]
     LobbySetAllowHazards { on: bool },
+    #[serde(rename = "lobby.propose")]
+    LobbyPropose(Proposal),
+    #[serde(rename = "lobby.check")]
+    LobbyCheck(Reply),
     #[serde(rename = "lobby.setMaps")]
     /// (the port's own) `weathers`: the leader's weather pick of each map, by its index in `maps`
     /// (`LobbyRules::set_maps_with`). A map with no entry (`weathers` absent, or shorter than `maps`) keeps the pick
@@ -165,8 +170,15 @@ pub enum ClientMessage {
         compat: String,
         #[serde(default, deserialize_with = "crate::fighters::read_rows", skip_serializing_if = "Vec::is_empty")]
         fighters: Vec<FighterRow>,
+        #[serde(default, deserialize_with = "crate::queue_rules::read_stages", skip_serializing_if = "Vec::is_empty")]
+        stages: Vec<crate::queue_rules::QueueStage>,
+        /// Counts of the base pools, in QUEUE_MODES order. Omitted without external stages.
+        #[serde(default, skip_serializing_if = "crate::queue_rules::no_stock")]
+        stock: [u16; 4],
         #[serde(default, skip_serializing_if = "Option::is_none")]
         loadout: Option<NetLoadout>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backup: Option<Box<crate::online::QueueBackup>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         draw: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -414,7 +426,7 @@ pub enum LobbyErrorWhy {
 pub enum QueueWhy {
     /// A queue.join without a usable compatibility id.
     Compat,
-    /// The enabled fighters are invalid or differ from the party's.
+    /// The enabled fighters are invalid or differ from this player's pending search.
     Fighters,
     /// The party's join is not one (its list, or a mode it cannot play).
     Party,
@@ -443,6 +455,8 @@ pub enum PmEndWhy {
 pub struct PmAll {
     pub picks: Vec<Option<PmPick>>,
     pub map: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<MatchContent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map_pick: Option<u32>,
     pub cosmetics: Vec<Option<PlayerCosmetics>>,
@@ -480,6 +494,10 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         who: Option<LobbyPlayer>,
     },
+    #[serde(rename = "lobby.agreement")]
+    LobbyAgreement(Agreement),
+    #[serde(rename = "lobby.checked")]
+    LobbyChecked { id: String, reply: Reply },
     #[serde(rename = "lobby.kicked")]
     LobbyKicked,
     /// The lobby did not let this player in; the connection closes after it.
@@ -573,10 +591,6 @@ pub enum ServerMessage {
         record: MatchRecord,
         game: u32,
         totals: bool,
-        /// Pinned when the match was made. A reconnect may have different fighters enabled.
-        /// Modded results never enter the career, including history, trackers and toast.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        modded: bool,
         trackers: Option<TrackerCounts>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         left: Option<bool>,
@@ -890,6 +904,7 @@ mod tests {
             slot: 0,
             usernames: vec!["  A\u{202e}B  ".into(), "C\u{7}\tD".into()],
             map: String::new(),
+            content: None,
             map_pick: None,
             local: None,
             match_id: None,

@@ -20,7 +20,15 @@ pub const FADE_IN: f64 = 1.5;
 /// match). An online lobby's match takes its start message's pick (the host's).
 pub fn pick_of(kind: &MatchKind, settings: &WeatherSettings, stage_key: &str) -> Weather {
     match kind {
-        MatchKind::Lab { .. } | MatchKind::LocalPlay | MatchKind::Custom { .. } => settings.of(stage_key),
+        MatchKind::Lab { .. } | MatchKind::LocalPlay | MatchKind::Custom { .. } => {
+            // A replacement may keep the same map ID but change its scenery. Use only the
+            // preferences the picker still shows for the new base, without changing the save.
+            if mvs_stage::is_custom_map(stage_key) {
+                mvs_ui::menu::weather::kept(settings, stage_key)
+            } else {
+                settings.of(stage_key)
+            }
+        }
         MatchKind::Waves { .. }
         | MatchKind::Gauntlet
         | MatchKind::Default

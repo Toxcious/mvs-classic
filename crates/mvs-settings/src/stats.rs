@@ -27,6 +27,7 @@ use flate2::write::ZlibEncoder;
 use mvs_protocol::names::NAME_LIMIT;
 use mvs_protocol::profile::{
     HistoryMode, MatchRecord, MatchRecordPlayer, PROFILE_MATCHES, ProfileTotals, TRACKER_TOTALS, TrackerCounts,
+    is_character,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -212,9 +213,6 @@ const PATTERN: [u8; 32] = [
 ];
 const SALT: [u8; 16] = [0x18, 0xc8, 0x84, 0x86, 0x6a, 0x83, 0x89, 0xd9, 0x27, 0xc6, 0xdf, 0x33, 0x18, 0x9f, 0x1e, 0xb0];
 
-/// The keys the file's per-character counts may name: the roster's.
-const ROSTER: &[&str] = &mvs_protocol::roster::CHARACTERS;
-
 // (the port's own caps on a slot's reported numbers: far past any match the rules let run)
 const DAMAGE_MAX: f64 = 1_000_000.0;
 const COUNT_MAX: f64 = 999.0;
@@ -332,7 +330,8 @@ fn read_player(v: &Value) -> Option<MatchRecordPlayer> {
     let name = text(o.get("name")?, NAME_LIMIT)?;
     let team = int(o.get("team")?, PLAYERS_MAX as f64)?;
     let slot = int(o.get("slot")?, (PLAYERS_MAX - 1) as f64)?;
-    let character = o.get("character")?.as_str().filter(|c| ROSTER.contains(c))?;
+    // Keep the pick's stable ID even after the player removes a fighter or variant.
+    let character = o.get("character")?.as_str().filter(|c| is_character(c))?;
     let damage = capped(o.get("damage")?, DAMAGE_MAX)?;
     let ringouts = capped(o.get("ringouts")?, COUNT_MAX)?;
     let deaths = capped(o.get("deaths")?, COUNT_MAX)?;
@@ -399,7 +398,7 @@ fn read_counts(v: &Value) -> Option<TrackerCounts> {
     let mut characters = BTreeMap::new();
     for (k, c) in characters_in {
         let nums: Option<Vec<f64>> = match c.as_array() {
-            Some(a) if ROSTER.contains(&k.as_str()) && a.len() == 4 => a.iter().map(|n| capped(n, SUM_MAX)).collect(),
+            Some(a) if is_character(k) && a.len() == 4 => a.iter().map(|n| capped(n, SUM_MAX)).collect(),
             _ => None,
         };
         if let Some(n) = nums {
@@ -427,7 +426,7 @@ fn read_totals(v: &Value) -> Option<ProfileTotals> {
     let mut characters = BTreeMap::new();
     for (k, c) in characters_in {
         let nums: Option<Vec<f64>> = match c.as_array() {
-            Some(a) if ROSTER.contains(&k.as_str()) && a.len() == 2 => a.iter().map(|n| capped(n, SUM_MAX)).collect(),
+            Some(a) if is_character(k) && a.len() == 2 => a.iter().map(|n| capped(n, SUM_MAX)).collect(),
             _ => None,
         };
         if let Some(n) = nums {
@@ -867,8 +866,17 @@ impl StatsFile {
             self.unsaved = true;
             return;
         }
-        let bytes = encode_stats(data);
         let r = (|| {
+            // Lifetime character tables can outgrow any one installed roster.
+            // Never replace a good save with one that read_stats would reject.
+            let json = serde_json::to_vec(data).map_err(io::Error::other)?;
+            if json.len() > FILE_MAX {
+                return Err(io::Error::other("stats exceed the uncompressed file limit"));
+            }
+            let bytes = encode_json(&json);
+            if bytes.len() > FILE_MAX {
+                return Err(io::Error::other("stats exceed the compressed file limit"));
+            }
             if file.exists() {
                 fs::copy(file, Self::bak(file))?;
             }
@@ -1072,8 +1080,8 @@ fn gain_max(k: &str) -> f64 {
     }
 }
 
-/// A match's tracker gain as a core sends it: None when it is not one (a name the trackers do not have, a character
-/// not of the roster, more than a match's characters); its numbers capped at one match's
+/// A match's tracker gain as a core sends it: None when it is not one (a name the trackers do not have, an invalid
+/// fighter ID, more than a match's characters); its numbers capped at one match's
 /// (read strictly).
 fn read_gain(v: &Value) -> Option<TrackerCounts> {
     use mvs_protocol::record::{COUNT_MAX as COUNTS, DAMAGE_MAX as DAMAGE};
@@ -1092,7 +1100,7 @@ fn read_gain(v: &Value) -> Option<TrackerCounts> {
     }
     let mut characters = BTreeMap::new();
     for (k, c) in characters_in {
-        let a = c.as_array().filter(|a| ROSTER.contains(&k.as_str()) && a.len() == 4)?;
+        let a = c.as_array().filter(|a| is_character(k) && a.len() == 4)?;
         let mut nums = [0.0; 4];
         for (i, n) in a.iter().enumerate() {
             nums[i] = capped(n, char_max[i])?;
@@ -1197,7 +1205,7 @@ mod tests {
             "game": 1,
             "totals": true,
             "trackers": { "totals": { "TotalWins": 1, "TotalRingouts": 3, "HighestDamageDealt": 120 },
-                "characters": { "shaggy": [1, 120, 120, 3] } },
+                "characters": { (r.players[0].character.as_str()): [1, 120, 120, 3] } },
         })
     }
 
@@ -1221,6 +1229,69 @@ mod tests {
         // the same record twice
         assert!(!a.add(&msg(&record("m1", "me")), "me"));
         assert_eq!(a.profile("me").totals.matches, 2);
+    }
+
+    #[test]
+    fn custom_picks_keep_independent_history_and_counts_after_removal() {
+        let dir = Dir::new();
+        let mut file = StatsFile::open(&dir.0);
+        let fighter = "mod.test.fighter";
+        let variant = "mod.test.fighter.alternate";
+        for (i, pick) in ["shaggy", fighter, variant, fighter].into_iter().enumerate() {
+            let mut r = record(&format!("game{i}"), "me");
+            r.players[0].character = pick.into();
+            r.players[1].character = variant.into();
+            r.map = "map_stage_test".into();
+            let message = msg(&r);
+            assert!(file.add(&message, "me"));
+            assert!(!file.add(&message, "me"));
+        }
+        drop(file);
+        // The data folder contains just the stats file and its backup, with no installed roster.
+        let p = StatsFile::open(&dir.0).profile("new-link");
+        assert_eq!(p.matches.len(), 4);
+        assert_eq!(p.matches[0].players[0].character, fighter);
+        assert_eq!(p.matches[0].players[0].id, "new-link");
+        assert_eq!(p.matches[0].players[1].character, variant);
+        assert_eq!(p.matches[0].map, "map_stage_test");
+        assert_eq!(p.totals.matches, 4);
+        assert_eq!(p.totals.characters["shaggy"], [1, 1]);
+        assert_eq!(p.totals.characters[fighter], [2, 2]);
+        assert_eq!(p.totals.characters[variant], [1, 1]);
+        assert_eq!(p.trackers.characters[fighter], [2., 120., 240., 6.]);
+        assert_eq!(p.trackers.characters[variant], [1., 120., 120., 3.]);
+        assert_eq!(p.trackers.totals["TotalWins"], 4.);
+        assert_eq!(p.toasts, TOASTS_START + 4);
+    }
+
+    #[test]
+    fn oversized_character_tables_leave_the_last_readable_save_in_place() {
+        let dir = Dir::new();
+        let mut file = StatsFile::open(&dir.0);
+        push(&mut file, record("m1", "me"), "me");
+        let saved = fs::read(dir.file()).unwrap();
+        // Make a highly compressible payload that exceeds the reader's limit after inflation.
+        file.data.as_mut().unwrap().totals.characters.insert("x".repeat(FILE_MAX), [1, 1]);
+        file.try_save();
+        assert!(file.unsaved);
+        assert_eq!(fs::read(dir.file()).unwrap(), saved);
+        assert_eq!(StatsFile::open(&dir.0).profile("me").totals.matches, 1);
+    }
+
+    #[test]
+    fn malformed_custom_keys_cannot_create_career_entries() {
+        let mut file = StatsFile::memory();
+        for key in ["mod.test", "mod..fighter", "mod.Test.fighter", "mod.test.fighter#alias"] {
+            let mut player = record("invalid", "me");
+            player.players[1].character = key.into();
+            assert!(!file.add(&msg(&player), "me"));
+            let mut gain = msg(&record("bad-gain", "me"));
+            gain["trackers"]["characters"] = serde_json::json!({ (key): [1, 120, 120, 3] });
+            assert!(!file.add(&gain, "me"));
+        }
+        assert!(file.data().records.is_empty());
+        assert!(file.data().totals.characters.is_empty());
+        assert!(file.data().trackers.characters.is_empty());
     }
 
     #[test]
@@ -1552,12 +1623,18 @@ mod tests {
         let dir = Dir::new();
         let mut a = StatsFile::open(&dir.0);
         for i in 0..RECORDS_KEPT + 5 {
-            push(&mut a, record(&format!("p{i}"), "old-id"), "old-id");
+            let mut r = record(&format!("p{i}"), "old-id");
+            r.players[0].character = format!("mod.test.pick{i}");
+            push(&mut a, r, "old-id");
         }
         let d = StatsFile::decode(&fs::read(dir.file()).unwrap()).unwrap();
         assert_eq!(d.records.len(), RECORDS_KEPT);
         assert_eq!(d.records[0].record.id, format!("p{}", RECORDS_KEPT + 4));
         assert_eq!(d.records[RECORDS_KEPT - 1].record.id, "p5");
+        // Lifetime totals outlive the history window and the enabled roster.
+        assert_eq!(d.totals.characters.len(), RECORDS_KEPT + 5);
+        assert_eq!(d.totals.characters["mod.test.pick0"], [1, 1]);
+        assert_eq!(d.trackers.characters["mod.test.pick0"], [1., 120., 120., 3.]);
         let p = StatsFile::open(&dir.0).profile("new-id");
         assert_eq!(p.matches.len(), PROFILE_MATCHES);
         let own = p.matches[0].players.iter().find(|q| q.slot == 0).unwrap();

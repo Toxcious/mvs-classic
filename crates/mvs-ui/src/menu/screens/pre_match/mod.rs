@@ -251,9 +251,9 @@ impl PreMatchScreen {
         screen.view.release_pictures(PICTURES);
         let picks = match exit {
             Some(setup::Exit::StartMatch(p)) if level != "New_MainMenu" => p,
-            // Wait in the Lab (BPI_TransitionToTraining): the queue's screen goes with the level, the search runs on
-            // (the program keeps the queue and returns to this screen from the Lab)
-            None if level == "TrainingContainer" => {
+            // Wait in the Lab or choose again after a match was found. The program keeps the online
+            // session and opens the destination without committing the queue's provisional pick.
+            None if matches!(level, "TrainingContainer" | "PreMatch") => {
                 return PreMatchEnd::Match { level: level.to_string(), picks: Vec::new() };
             }
             Some(setup::Exit::Kick(text)) => {

@@ -9,7 +9,7 @@ use mvs_render::Renderer;
 use mvs_render::fx::Fx;
 use mvs_render::fx::surfaces::{level_surfaces, stage_surfaces};
 use mvs_render::gpu::Texture;
-use mvs_render::scenery::level_emitters;
+use mvs_render::scenery::level_emitters_with;
 use mvs_render::stage::{StageJob, StagePrep, stage_key};
 use mvs_render::warm::{WarmJob, WarmLists, WarmMade};
 use mvs_render::weather::{Precip, PreviewCam, TimeOfDay, WeatherAt, WeatherKind};
@@ -191,6 +191,11 @@ pub struct MapStage {
 /// The stage `map` opens on as the menus of `view` know it (a name that is no map of theirs: a stage key, as
 /// `--backdrop`'s); None: the map has none.
 pub fn map_stage(view: &mvs_ui::menu::MenuView, map: &str) -> Option<MapStage> {
+    if mvs_stage::is_custom_map(map)
+        && let Some(package) = mvs_stage::package::find(map)
+    {
+        return Some(MapStage { stage: package.layout.base.clone(), layout: Some(Arc::new(package.layout.clone())) });
+    }
     match view.map(map) {
         Some(info) => {
             let layout = mvs_stage::layout_of_map(map).map(Arc::new);
@@ -202,6 +207,7 @@ pub fn map_stage(view: &mvs_ui::menu::MenuView, map: &str) -> Option<MapStage> {
 
 /// A stage's load on the loader.
 struct Loaded {
+    preview: Option<mvs_stage::camera::Preview>,
     prep: StagePrep,
     fx: Fx,
     lists: WarmLists,
@@ -221,6 +227,8 @@ struct Job {
 
 /// The stage drawn: its level's effects, its camera, its clocks.
 struct Shown {
+    preview: Option<mvs_stage::camera::Preview>,
+    last_camera: Option<Camera>,
     key: String,
     fx: Fx,
     rig: CameraRig,
@@ -428,10 +436,7 @@ impl BackdropHost {
         let prep = stage.run()?;
         // (the stage's statics warmed on the loader too: its first draw makes fewer material passes)
         let warm = warm.with_statics(prep.static_warm(store));
-        let mut emitters = level_emitters(store, &ms.stage)?;
-        if let Some(l) = &ms.layout {
-            emitters.retain(|e| !l.hide.contains(&e.name));
-        }
+        let emitters = level_emitters_with(store, &ms.stage, ms.layout.as_deref())?;
         let mut fx = Fx::new(store, seed)?;
         fx.begin_level(&emitters, level_surfaces(store, &ms.stage)?)?;
         let key = stage_key(&ms.stage);
@@ -440,7 +445,8 @@ impl BackdropHost {
         let map_own = ms.layout.as_ref().map_or_else(mvs_protocol::weather::Weather::default, |l| {
             mvs_ui::menu::weather::map_own(l.time.as_deref(), l.sky.as_deref())
         });
-        Ok(Loaded { prep, fx, lists, made, custom: ms.layout.is_some(), map_own })
+        let preview = ms.layout.as_ref().and_then(|l| mvs_stage::package::lookup(&l.key)).and_then(|p| p.camera);
+        Ok(Loaded { preview, prep, fx, lists, made, custom: ms.layout.is_some(), map_own })
     }
 
     /// A load taken into the stage slot: the last backdrop's scenery ended, the stage set, its scenery begun, the
@@ -449,7 +455,7 @@ impl BackdropHost {
         let loaded = since.elapsed();
         let t0 = std::time::Instant::now();
         self.end(r);
-        let Loaded { prep, mut fx, lists, made, custom, map_own } = l;
+        let Loaded { preview, prep, mut fx, lists, made, custom, map_own } = l;
         r.set_stage_prepared(prep)?;
         let (key, data) = r.shown_stage().ok_or_else(|| crate::Error::Match("no stage set".into()))?;
         let key = key.to_owned();
@@ -480,7 +486,21 @@ impl BackdropHost {
                 false
             }
         });
-        self.shown = Some(Shown { key, fx, rig, aspect, cam, fit, time: 0.0, acc: 0.0, sea, map_own, first: true });
+        self.shown = Some(Shown {
+            preview,
+            last_camera: None,
+            key,
+            fx,
+            rig,
+            aspect,
+            cam,
+            fit,
+            time: 0.0,
+            acc: 0.0,
+            sea,
+            map_own,
+            first: true,
+        });
         self.weather = WeatherShown { failed: std::mem::take(&mut self.weather.failed), ..WeatherShown::default() };
         Ok(())
     }
@@ -573,6 +593,12 @@ impl BackdropHost {
         self.draw_with(r, out, aspect, Some(zoom))
     }
 
+    /// Camera of the last successful draw of the installed stage, for the creator overlays.
+    pub fn camera(&self) -> Option<&Camera> {
+        self.switch.drawn()?;
+        self.shown.as_ref()?.last_camera.as_ref()
+    }
+
     fn draw_with(
         &mut self,
         r: &mut Renderer,
@@ -587,11 +613,10 @@ impl BackdropHost {
             s.fit = Fit::of(&mut s.rig, data, &s.cam);
             s.aspect = aspect;
         }
-        let moonbridge = self.switch.drawn() == Some("map_custom_moonbridge");
-        let (camera, center) = match still {
-            _ if moonbridge => moonbridge_camera(aspect, s.time, still.is_some()),
-            None => drift_camera(&mut s.rig, &s.cam, &s.fit, s.time),
-            Some(zoom) => {
+        let (camera, center) = match (s.preview, still) {
+            (Some(p), _) => stage_camera(p.pose(aspect, s.time, still.is_some()), aspect),
+            (None, None) => drift_camera(&mut s.rig, &s.cam, &s.fit, s.time),
+            (None, Some(zoom)) => {
                 // (no drift: the view only kept inside the blast box, nearer than `zoom` where it has to be)
                 #[allow(clippy::cast_possible_truncation)]
                 let cam = PreviewCam { zoom: zoom as f32, drift: [0.0; 2], ..s.cam };
@@ -621,7 +646,7 @@ impl BackdropHost {
         let input =
             FrameInput { tick: 0, alpha: alpha as f32, time, camera: &camera, fighters: &[], actors: &[], events: &[] };
         let t0 = std::time::Instant::now();
-        let times = if moonbridge || still.is_some() {
+        let times = if s.preview.map_or(still.is_some(), |p| !p.border) {
             // The menu has no ringouts. The match border otherwise cuts through
             // a wide stage's square picture and the sides of panoramic previews.
             let border = r.blast_border.take();
@@ -631,6 +656,7 @@ impl BackdropHost {
         } else {
             r.draw(&input, Some(&mut s.fx.player), Some(out))?
         };
+        s.last_camera = Some(camera);
         // (what the first draw still makes on the frame thread: the stage's warm-up is the load's)
         if std::mem::take(&mut s.first) {
             eprintln!(
@@ -753,25 +779,10 @@ impl Fit {
     }
 }
 
-/// Moonbridge's name sits over the left bank. Keep the jewel above the
-/// carousel and leave the right skyline clear. The square picture is also
-/// used in narrow tiles, so frame the moon and the keep closer together.
-fn moonbridge_camera(aspect: f64, time: f64, picture: bool) -> (Camera, [f64; 3]) {
+fn stage_camera(pose: mvs_stage::camera::Pose, aspect: f64) -> (Camera, [f64; 3]) {
     use mvs_view::camera::{FAR, NEAR, perspective, rotation_axes, view_of_axes};
 
-    let (x, y, z, fov) = if picture {
-        (7970.0, 0.0, 467.0, 28.0)
-    } else {
-        let phase = time * std::f64::consts::TAU;
-        // Fit both ledges on a narrow panel. On a panoramic display keep
-        // the unfinished outer ends of the wooded ridge outside the frame.
-        let narrow = ((16.0 / 9.0 - aspect) * 2.25).clamp(0.0, 1.0);
-        let wide = ((aspect - 2.45) / 1.1).clamp(0.0, 1.0);
-        let x = 8140.0 + 2250.0 * narrow - 1960.0 * wide + 145.0 * (phase / 24.0).sin();
-        let y = (485.0 + 560.0 * narrow + 75.0 * (phase / 32.0).sin()) * (1.0 - narrow) * (1.0 - wide);
-        let z = 310.0 - 520.0 * narrow - 42.0 * wide + 24.0 * (phase / 19.0).sin();
-        (x, y, z, 26.5 + 1.5 * narrow - 0.65 * wide)
-    };
+    let mvs_stage::camera::Pose { origin: [x, y, z], fov } = pose;
     let camera = Camera {
         origin: [x, y, z],
         translated_world_to_view: view_of_axes(rotation_axes([0.0, 180.0, 0.0])),
@@ -833,11 +844,13 @@ mod tests {
 
     #[test]
     fn moonbridge_picture_is_still_and_the_menu_keeps_both_ledges() {
-        let picture = moonbridge_camera(1.0, 0.0, true).0;
-        assert_eq!(picture.origin, moonbridge_camera(1.0, 9.0, true).0.origin);
+        let lens = mvs_stage::package::included().camera.unwrap();
+        let picture = stage_camera(lens.pose(1.0, 0.0, true), 1.0).0;
+        assert_eq!(picture.origin, [7970., 0., 467.]);
+        assert_eq!(picture.origin, lens.pose(1.0, 9.0, true).origin);
         for aspect in [4.0 / 3.0, 1.6, 16.0 / 9.0, 64.0 / 27.0, 32.0 / 9.0] {
             for second in 0..96 {
-                let (camera, center) = moonbridge_camera(aspect, f64::from(second), false);
+                let (camera, center) = stage_camera(lens.pose(aspect, f64::from(second), false), aspect);
                 let depth = camera.origin[0] - 425.0;
                 let half_width = depth / camera.view_to_clip[0][0];
                 assert!(half_width > 2500.0 + center[1].abs());

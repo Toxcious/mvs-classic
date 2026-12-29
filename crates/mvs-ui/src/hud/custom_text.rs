@@ -19,6 +19,19 @@ pub fn pool_win_condition(lives: i32) -> String {
     format!("Each team has {lives} {}, last team standing wins", if lives == 1 { "life" } else { "lives" })
 }
 
+pub fn rule_target(name: &str, target: i32) -> String {
+    format!("{name} · First to {target} {}", if target == 1 { "point" } else { "points" })
+}
+
+pub fn rule_stopped(name: &str) -> String {
+    format!("{name} stopped after a script error")
+}
+
+pub fn stage_script_stopped(stage: Option<&str>) -> String {
+    let warning = "Stage script stopped. Stage hazards are off.";
+    stage.map_or_else(|| warning.to_string(), |name| format!("{name} · {warning}"))
+}
+
 /// (More teams) The word between two teams' counts on the countdown card, where its VS_Text has none.
 pub const VS: &str = "VS";
 

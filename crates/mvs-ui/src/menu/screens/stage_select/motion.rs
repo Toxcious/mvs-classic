@@ -86,6 +86,7 @@ impl Tween {
 /// The screen's eased state.
 #[derive(Clone, Debug)]
 pub struct Motion {
+    pub(super) window: super::window::Window,
     scroll: Tween,
     /// The strip moved by the right stick from where the focus puts it (Slate units; 0 when a key moves the focus).
     pan: f64,
@@ -113,6 +114,7 @@ const BANNER_OUT: f64 = 0.5;
 impl Motion {
     pub fn new() -> Motion {
         Motion {
+            window: Default::default(),
             scroll: Tween::new(0.0, 0.45, OUT),
             pan: 0.0,
             live: Tween::new(0.0, 0.25, SOFT),
@@ -152,7 +154,7 @@ impl Motion {
     }
 
     /// Every widget placed for this frame.
-    pub fn place(&mut self, cx: &mut Cx<'_>, ui: &Ui, board: &Board, now: f64) {
+    pub fn place(&mut self, cx: &mut Cx<'_>, ui: &mut Ui, board: &Board, now: f64) {
         let [w, h] = cx.view.viewport_size();
         self.place_backdrop(cx, ui, [w, h], now);
         self.place_strip(cx, ui, board, [w, h], now);
@@ -206,10 +208,10 @@ impl Motion {
         }
     }
 
-    fn place_strip(&mut self, cx: &mut Cx<'_>, ui: &Ui, board: &Board, [w, h]: [f64; 2], now: f64) {
+    fn place_strip(&mut self, cx: &mut Cx<'_>, ui: &mut Ui, board: &Board, [w, h]: [f64; 2], now: f64) {
         let room = w - 2.0 * STRIP_SIDE;
         // Allow one more slot for Training Room. Keep narrow screens scrollable.
-        let count = ui.cards.len() as f64;
+        let count = board.cards() as f64;
         let cw = ((room + GAP) / count - GAP).clamp(6.1 * EM, CARD[0]);
         let chh = cw * CARD[1] / CARD[0];
         let total = count * (cw + GAP) - GAP;
@@ -223,14 +225,19 @@ impl Motion {
             self.pan = to - base;
             to
         };
-        if self.started {
+        // Filtering or wrapping a long library can move hundreds of maps.
+        // Jump there instead of requesting thumbnails for every intervening strip.
+        if self.started && (self.scroll.at(now) - want).abs() <= 2.0 * room {
             self.scroll.go(want, now);
         } else {
             self.scroll.set(want);
         }
         let start = STRIP_SIDE - self.scroll.at(now);
         let y = h - STRIP_BOTTOM - chh;
-        for (k, parts) in ui.cards.iter().enumerate() {
+        let first = ((-start / (cw + GAP)).max(0.0) as usize).saturating_sub(2);
+        self.window.bind(cx, ui, board, first);
+        for (slot, parts) in ui.cards.iter().enumerate() {
+            let Some(k) = self.window.card(slot) else { continue };
             let x = start + k as f64 * (cw + GAP);
             let focused = board.focus == k;
             let open = k == 0 || board.places.get(k - 1).is_some_and(|p| p.open());
@@ -250,6 +257,9 @@ impl Motion {
             c.opacity = if open { 1.0 } else { 0.45 };
             let p = t.widget_mut(parts.picture);
             if parts.face.is_none() {
+                // Keep off-screen neighbours navigable without drawing full-size
+                // custom pictures outside the viewport.
+                p.vis = if x + cw > 0.0 && x < w { Vis::HitTestInvisible } else { Vis::Hidden };
                 let [tw, th] = parts.tex_size;
                 let (fw, fh) = (cw + 2.0, chh + 2.0);
                 let fit = if tw > 0.0 && th > 0.0 { (fw / tw).max(fh / th) } else { 1.0 };

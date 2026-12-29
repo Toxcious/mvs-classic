@@ -214,14 +214,33 @@ struct Tape {
     reached: Reached,
 }
 
-fn record(w: &mut World, ticks: usize) -> Tape {
+/// A local fighter may have only a ground neutral. Let the pair land,
+/// walk the first player into reach and release the stick before pressing.
+/// The other player stands still so different walk speeds cannot cross them.
+fn local_opening(w: &World, tick: usize) -> Vec<InputState> {
+    let gap = w.fighter(w.players[1]).body.x - w.fighter(w.players[0]).body.x;
+    let mut inputs = vec![InputState::default(); 2];
+    if (40..=175).contains(&tick) && gap.abs() > 140.0 {
+        inputs[0].x = mvs_sim::math::sign(gap);
+    }
+    inputs[0].attack = tick == 190;
+    inputs
+}
+
+fn record(w: &mut World, ticks: usize, local: bool) -> Tape {
     let mut pilots: Vec<_> = (1..=w.players.len() as u32)
         .map(|i| Pilot { dice: Dice(977 * i), left: 0, now: InputState::default() })
         .collect();
     let mut tape = Tape { inputs: Vec::new(), hashes: vec![hash_of(w)], reached: Reached::default() };
     let r = &mut tape.reached;
-    for tick in 0..ticks {
-        let inputs: Vec<_> = pilots.iter_mut().enumerate().map(|(i, p)| p.input(w, i, tick)).collect();
+    // Keep every random tick, the original dice streams and the walk-off schedule.
+    let opening = if local { 225 } else { 0 };
+    for frame in 0..opening + ticks {
+        let inputs = if frame < opening {
+            local_opening(w, frame + 1)
+        } else {
+            pilots.iter_mut().enumerate().map(|(i, p)| p.input(w, i, frame - opening)).collect()
+        };
         let samples: Vec<_> = w.players.iter().map(|&f| script::history::len(w, f)).collect();
         w.step(&inputs);
         w.events.clear();
@@ -299,10 +318,14 @@ fn roll_back(mut w: World, tape: &Tape, (burst, ahead): (usize, usize)) {
 /// The second peer loads its own data and lists the packages in another order. Its rollbacks run on other threads,
 /// which start without a script instance.
 fn check(name: &str, m: &Match, ticks: usize) -> Reached {
+    check_tape(name, m, ticks, false)
+}
+
+fn check_tape(name: &str, m: &Match, ticks: usize, local: bool) -> Reached {
     let mut direct = m.world(&m.defs);
     let mut peer = m.world(&m.defs.iter().rev().cloned().collect::<Vec<_>>());
     peer.events.clear();
-    let tape = record(&mut direct, ticks);
+    let tape = record(&mut direct, ticks, local);
     assert_eq!(hash_of(&peer), tape.hashes[0], "{name}: the peers start apart");
     std::thread::scope(|s| {
         for depth in DEPTHS {
@@ -310,7 +333,7 @@ fn check(name: &str, m: &Match, ticks: usize) -> Reached {
             s.spawn(move || roll_back(w, tape, depth));
         }
     });
-    eprintln!("{name}: {ticks} ticks, {:?}", tape.reached);
+    eprintln!("{name}: {} ticks, {:?}", tape.inputs.len(), tape.reached);
     assert!(!direct.script_failed() && !peer.script_failed(), "{name}: runtime failure");
     assert!(!tape.reached.disabled, "{name}: a script was disabled");
     assert!(tape.reached.kos > 0 && tape.reached.damage > 0., "{name}: no knockout or hit");
@@ -372,12 +395,12 @@ fn local_package() {
     let (id, def, perks) = read(Path::new(&folder));
     let me = MatchPlayer { perks, ..player(&id) };
     for (name, other) in [("local mirror", me.clone()), ("local against a beta fighter", player("shaggy"))] {
-        check(name, &Match::new(vec![me.clone(), other], vec![def.clone()], KoZoomRule::Off), 6000);
+        check_tape(name, &Match::new(vec![me.clone(), other], vec![def.clone()], KoZoomRule::Off), 6000, true);
     }
     if let Some(other) = std::env::var_os("MVS_ROLLBACK_OTHER").filter(|p| !p.is_empty()) {
         let (key, second, perks) = read(Path::new(&other));
         let foe = MatchPlayer { perks, ..player(&key) };
-        check("two local fighters", &Match::new(vec![me, foe], vec![def, second], KoZoomRule::Off), 6000);
+        check_tape("two local fighters", &Match::new(vec![me, foe], vec![def, second], KoZoomRule::Off), 6000, true);
     }
 }
 
@@ -441,7 +464,7 @@ fn rollback_cost() {
     for (name, m) in [("beta", &beta), ("local", &local)] {
         let mut w = m.world(&m.defs);
         let start = w.clone();
-        let tape = record(&mut w, 3000);
+        let tape = record(&mut w, 3000, false);
         w.clone_from(&start);
         let mut ring = SnapshotRing::new(2, &w);
         let (mut frames, mut steps, mut starts, mut saves) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());

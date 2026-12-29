@@ -274,7 +274,7 @@ impl Shell {
             )));
         }
         // (one store for every part: its packs and its cache shared)
-        let store = Store::open(dir)?;
+        let store = crate::import::cosmetics::open(dir, &self.data)?;
         crate::crash::context::set_store(&store);
         let assets = Assets::open(store.clone(), gpu)?;
         let audio = if self.want_audio {
@@ -319,8 +319,12 @@ impl Shell {
             None
         };
         if let Some(u) = &ui {
-            self.map_pictures =
-                crate::map_pictures::MapPictures::start(renderer.assets(), &u.menu, Some(&renderer.gpu().adapter));
+            self.map_pictures = crate::map_pictures::MapPictures::start(
+                renderer.assets(),
+                &u.menu,
+                Some(&renderer.gpu().adapter),
+                &self.data,
+            );
         }
         self.renderer = Some(renderer);
         self.audio = audio;
@@ -473,6 +477,8 @@ pub enum MatchKind {
 #[derive(Debug)]
 pub struct MatchStart {
     pub setup: MatchSetup,
+    /// Only the rules agreed for this custom game or named by this recording.
+    pub custom_rules: mvs_sim::world::custom_rules::ActiveRules,
     pub kind: MatchKind,
     /// The World's seed (a replay's: its trace's).
     pub seed: i32,
@@ -480,6 +486,8 @@ pub struct MatchStart {
     pub stage: String,
     /// The match's MapData (None: a dev room on `stage`).
     pub map: Option<String>,
+    /// The package digest agreed by this lobby or pinned by this recording.
+    pub(crate) agreed_stage: Option<String>,
     /// The local player.
     pub me: usize,
     /// Each player's name ('' where none is given).
@@ -491,7 +499,7 @@ pub struct MatchStart {
     pub prepared: Option<Box<crate::prepare::Prepared>>,
     /// A new Lab's menu built on the loading screen (`crate::lab_host::LabAhead`).
     pub lab_ahead: Option<Box<crate::lab_host::LabAhead>>,
-    /// (the port's own, dev) A custom stage's layout over `stage`, its base: `--stage-layout`.
+    /// A developer preview (`--stage-layout`) or the archived stage for this playback.
     pub layout: Option<Arc<mvs_stage::Layout>>,
     /// (the port's own) The weather picked for the match's stage (`crate::weather::pick_of`): a picture only, never
     /// in `setup` (the sim, the prepared parts' key and the trace headers never see it).
@@ -499,7 +507,7 @@ pub struct MatchStart {
     /// (the port's own) The highlights shown before the results (a lobby's KO cam and play of the match options): a
     /// picture only, never in `setup`. Default: none.
     pub highlights: mvs_protocol::online::Highlights,
-    /// The enabled custom fighters pinned for an online queue or lobby, including a match with only beta picks.
+    /// The fighters pinned for an online match or restored from a recording.
     #[cfg(feature = "custom-fighters")]
     pub(crate) fighters: Option<crate::packages::online::Held>,
 }
@@ -509,10 +517,12 @@ impl MatchStart {
     pub fn new(setup: MatchSetup, kind: MatchKind, seed: i32) -> MatchStart {
         MatchStart {
             setup,
+            custom_rules: Default::default(),
             kind,
             seed,
             stage: mvs_sim_trace::TRACE_STAGE.to_owned(),
             map: None,
+            agreed_stage: None,
             me: 0,
             usernames: Vec::new(),
             humans: None,
@@ -542,8 +552,10 @@ impl MatchStart {
             _ => return None,
         };
         let mut next = Self::new(self.setup.clone(), kind, self.seed);
+        next.custom_rules.clone_from(&self.custom_rules);
         next.stage.clone_from(&self.stage);
         next.map.clone_from(&self.map);
+        next.agreed_stage.clone_from(&self.agreed_stage);
         next.layout.clone_from(&self.layout);
         next.me = self.me;
         next.usernames.clone_from(&self.usernames);
@@ -600,6 +612,8 @@ pub enum Go {
     PreMatch(Box<mvs_ui::menu::screens::pre_match::setup::PreMatchStart>),
     /// The loading screen, then the match.
     Load(Box<MatchStart>),
+    /// Resolve a saved match and its exact packages behind the loading screen.
+    Watch(PathBuf),
     /// The match at once (no loading screen).
     Match(Box<MatchStart>),
     /// The results screen over the podium after a match.
@@ -983,18 +997,21 @@ fn enter(shell: &mut Shell, go: Go) -> Result<Option<State>> {
         Go::Title => State::Title(Box::new(MenuHost::title(shell)?)),
         Go::Menu(ret) => State::Menu(Box::new(MenuHost::new(shell, ret)?)),
         Go::PreMatch(start) => State::Menu(Box::new(MenuHost::pre_match(shell, *start)?)),
-        Go::Load(start) => State::Loading(Box::new(Loading::new(shell, *start)?)),
+        Go::Load(start) => State::Loading(Box::new(Loading::new(shell, *start))),
+        Go::Watch(path) => State::Loading(Box::new(Loading::watch(shell, path))),
         Go::Match(start) => {
             // A package can change or disappear after selection. This is the
             // common install point for loading jobs and custom stages.
-            #[cfg(feature = "custom-fighters")]
             let mut online = None;
+            let replay = matches!(start.kind, MatchKind::Playback { .. }) && shell.session.replays.reopen;
+            let packaged = start.custom_rules.is_active() || start.map.as_deref().is_some_and(mvs_stage::is_custom_map);
             #[cfg(feature = "custom-fighters")]
-            let recover = if !shell.waits_loads()
-                && (start.fighters.is_some()
-                    || start.setup.players.iter().any(|p| p.character.as_deref().is_some_and(mvs_data::is_package_key)))
-            {
+            let packaged = packaged
+                || start.fighters.is_some()
+                || start.setup.players.iter().any(|p| p.character.as_deref().is_some_and(mvs_data::is_package_key));
+            let recover = if !shell.waits_loads() && (packaged || replay) {
                 match &start.kind {
+                    MatchKind::Playback { .. } if replay => Some(MenuReturn::default()),
                     MatchKind::Custom { lobby } => Some(MenuReturn { lobby: Some(lobby.clone()) }),
                     MatchKind::LocalPlay | MatchKind::Lab { .. } => Some(MenuReturn::default()),
                     // A joiner that cannot load its pinned set must also leave the match on the host.
@@ -1009,14 +1026,16 @@ fn enter(shell: &mut Shell, go: Go) -> Result<Option<State>> {
             };
             match MatchLoop::new(shell, *start, &MatchOptions::default()) {
                 Ok(game) => State::Match(Box::new(game)),
-                #[cfg(feature = "custom-fighters")]
-                Err(Error::Match(reason)) if recover.is_some() => {
-                    eprintln!("mvs: custom fighter match could not start: {reason}");
+                Err(reason) if recover.is_some() => {
+                    let reason = reason.to_string();
+                    eprintln!("mvs: modded match could not start: {reason}");
                     let detail: String = reason.chars().take(240).collect();
                     let note = format!("{} {detail}", mvs_ui::menu::custom_text::MATCH_NOT_LOADED);
                     if let Some(h) = online {
                         h.borrow_mut().match_not_loaded();
                         let _ = left_with_no_results(shell, None, Some(&note));
+                    } else if replay {
+                        shell.session.replays.watch_error = Some(note);
                     } else {
                         shell.session.main_menu.note = note;
                     }

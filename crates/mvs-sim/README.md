@@ -58,6 +58,7 @@ montage's hit box, the mesh's new pose) `combat::phases::overlaps` tests them, a
 | `world::items` | the item pool, reach, pick-ups, the items' pass, the random items |
 | `world::pawns` | minions and mode pawns, their controllers |
 | `world::stage` | the stage's own state, timers and solids; the stage tables |
+| `world::rotation` | turns a player stage's solid box, carries riders and checks clearance before committing motion |
 | `fighter` | `Fighter`: every field, in groups by subject |
 | `fighter::{body, moves, anim, control, match_side}` | the fighter's groups |
 | `fighter::tick` | the fighter's calls of the step, the frame's flags |
@@ -68,6 +69,7 @@ montage's hit box, the mesh's new pose) `combat::phases::overlaps` tests them, a
 | `actors` | the actor families: `Projectile`, `Item`, `WorldActor`, the characters' own lists; `ActorRef` |
 | `actors::classes` | `ProjectileClass`, `ItemClass`, `WorldActorClass`, `StageActorClass` |
 | `ai` | the bots: the behaviour tree runner, its nodes, blackboard and pad; `ai::expert` the Expert look-ahead |
+| `ai::support` | live walkable spans for regular and Expert recovery on player stages |
 | `chars` | `CharState` (a variant per character), each character's module and `register` |
 | `modes` | the game modes that run their own code in the World: the tutorials |
 | `registry` | the hook tables, `CharHooks`, the entries, the signal enums; `BindError`, `RegistryError` |

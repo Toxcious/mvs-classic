@@ -3,7 +3,13 @@
 //! match's pick comes to on its stage and seed, the same on every game of the match.
 
 use mvs_protocol::weather::{SkyPick, TimePick, Weather};
-use mvs_render::weather::{Precip, TimeOfDay, stage};
+use mvs_render::weather::{Precip, StageWeather, TimeOfDay};
+
+/// A package has its own preference key but draws on its base stage.
+fn stage(key: &str) -> StageWeather {
+    let base = mvs_stage::package::find(key).map_or(key, |p| p.layout.base.as_str());
+    mvs_render::weather::stage(base)
+}
 
 /// A time pick's icon on the stage select screen: a picture of the port's own (`mvs_render::port_icons`).
 pub fn time_icon(pick: TimePick) -> &'static str {
@@ -135,6 +141,23 @@ pub fn map_own(time: Option<&str>, sky: Option<&str>) -> Weather {
     Weather::new(time.and_then(TimePick::of_id).unwrap_or_default(), sky.and_then(SkyPick::of_id).unwrap_or_default())
 }
 
+/// Reject bad authored defaults before the stage reaches the picker. Saved settings
+/// from an older game can still fall back to the stage's own look.
+pub fn check_layout(layout: &mvs_stage::Layout) -> Result<(), String> {
+    let base = &layout.base;
+    if let Some(id) = &layout.time
+        && TimePick::of_id(id).is_none_or(|t| !takes_time(base, t))
+    {
+        return Err(format!("layout.time: {base} cannot use {id:?}"));
+    }
+    if let Some(id) = &layout.sky
+        && SkyPick::of_id(id).is_none_or(|s| !takes_sky(base, s))
+    {
+        return Err(format!("layout.sky: {base} cannot use {id:?}"));
+    }
+    Ok(())
+}
+
 /// The pick a match on a map draws: each part the map's own (`map_own`) where the player's is Default, else the
 /// player's.
 pub fn with_map_default(pick: Weather, own: Weather) -> Weather {
@@ -218,10 +241,20 @@ mod tests {
         assert_eq!(with_map_default(Weather::DEFAULT, Weather::DEFAULT), Weather::DEFAULT);
         // (every shipped map's own time and sky read, each a look its base stage takes)
         for l in mvs_stage::shipped() {
+            check_layout(&l).unwrap();
             let own = map_own(l.time.as_deref(), l.sky.as_deref());
             assert_eq!(time_of(own.time).is_some(), l.time.is_some(), "{}: its time {:?}", l.key, l.time);
             assert_eq!(precip_of(own.sky).is_some(), l.sky.is_some(), "{}: its sky {:?}", l.key, l.sky);
             assert!(takes(&l.base, own), "{}: its own weather", l.key);
         }
+        let mut layout = mvs_stage::package::included().layout.clone();
+        layout.time = Some("unknown".into());
+        assert!(check_layout(&layout).is_err());
+        layout.time = None;
+        layout.base = "trainingroomsmall".into();
+        layout.sky = Some("rain".into());
+        assert!(check_layout(&layout).is_err());
+        layout.sky = Some("clear".into());
+        check_layout(&layout).unwrap();
     }
 }

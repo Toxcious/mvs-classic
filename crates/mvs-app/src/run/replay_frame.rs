@@ -50,6 +50,10 @@ impl MatchLoop {
         let shown = self.controls.as_ref().is_some_and(Controls::bar_shown);
         sh.window.set_cursor_hidden(!shown);
         self.seek_frame(sh)?;
+        if self.world.script_failed() {
+            sh.session.replays.watch_error = Some(mvs_ui::menu::custom_text::MOD_SCRIPT_FAILED.into());
+            return Ok(true);
+        }
         Ok(false)
     }
 
@@ -120,12 +124,21 @@ impl MatchLoop {
     /// (the port's own) After a replay's seek, what is shown of the match made again on the World as it is, as a
     /// match's load makes it: the views, the camera, the effects (begun at the seek), the HUD with the scores and lives
     /// the World holds; the frame's events and the clock's part of a step dropped.
-    // Deviation: the scenery's blocks, the music and the weather's look go on through a seek on their own clocks (a
-    // load begins them anew); the HUD's ability cooldowns and timed texts start empty and fill from the next events.
+    // Deviation: the base scenery, music and weather keep their own clocks during a seek. The HUD's ability
+    // cooldowns and timed texts start empty and fill from the next events. Custom stage audio follows the seek.
     pub(super) fn reshow(&mut self, sh: &mut Shell) -> Result<()> {
         let t0 = Instant::now();
         self.show_again(sh)?;
         self.cam.after_seek(&self.world);
+        if let (Some(m), Some(audio)) = (&mut self.match_audio, &mut sh.audio) {
+            m.stage_seek(&self.world, audio);
+        }
+        #[cfg(feature = "custom-fighters")]
+        if self.packages.active()
+            && let Some(audio) = &mut sh.audio
+        {
+            self.samples.seek(audio, self.world.flow.tick.unsigned_abs());
+        }
         self.reshow = false;
         eprintln!(
             "mvs: replay: at tick {} ({:.0} ms stepping, {:.0} ms shown again)",
@@ -138,6 +151,16 @@ impl MatchLoop {
 
     /// (the port's own) What is shown of the match made again on the World as it is (`reshow`, the KO cam's re-run).
     pub(super) fn show_again(&mut self, sh: &mut Shell) -> Result<()> {
+        // A replay seek or a new highlight starts its own timeline. A rollback in a live
+        // match still keeps its normal confirmation and duplicate suppression.
+        #[cfg(feature = "custom-fighters")]
+        if self.packages.active() && self.lab.is_none() {
+            self.pulses = Default::default();
+        }
+        // A paused seek and the first frame of a highlight can draw before the next scenery tick.
+        if self.world.data.stage_key == self.stage_key {
+            sh.renderer.as_mut().expect(NO_STORE).scenery_platforms(&self.world);
+        }
         let store = sh.store().ok_or_else(|| Error::Match(NO_STORE.into()))?;
         let prefs = view_prefs(&sh.settings.ui);
         #[cfg(feature = "custom-fighters")]
@@ -243,6 +266,9 @@ impl MatchLoop {
             Ticks::Online(o) => Some(o.line()),
             _ => None,
         };
+        if !r.persists() {
+            return if keep { r.finish_for_highlights(&self.world, line) } else { None };
+        }
         let folder = r.folder().to_path_buf();
         let f = r.finish(&self.world, line)?;
         let kept = keep.then(|| f.clone());

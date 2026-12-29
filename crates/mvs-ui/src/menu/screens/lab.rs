@@ -1046,11 +1046,10 @@ impl LabMapInfo {
 
     /// UI_Interactor OnClick @15: the map picker as the modal "mapSelector" over the maps of UI_Functions "Get
     /// Offline Soft Maps"(false): the port is not connected (connected: GetSoftMaps([8, 9])). One map is picked.
-    /// Deviation: the port's stage select screen stands in for UI_LAB_MapSelector; the Lab's match stays behind it
-    /// (no live backdrop).
+    /// Deviation: the port's stage selector includes enabled stage packages and shows a live backdrop.
     fn open_selector(&mut self, cx: &mut Cx<'_>) {
         let spec = StageSpec {
-            maps: cx.view.offline_maps().to_vec(),
+            maps: cx.view.multiplayer_maps(),
             picked: self.selected_map.iter().map(|m| m.name.clone()).collect(),
             rules: custom_text::RULES_LAB.to_string(),
             // (the port's own: the live stage in the match's place, the program's `lab_backdrop`)

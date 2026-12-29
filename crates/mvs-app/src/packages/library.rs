@@ -1,6 +1,7 @@
 //! The fighters a menu or a match may offer, kept between menus: the folder is read and its pictures decoded again
 //! only when the player's setting or a file of theirs changed.
 use super::{Catalog, Plan, install::Settings};
+use mvs_pak::mods::manifest_kind;
 use std::{
     collections::BTreeSet,
     fs,
@@ -28,6 +29,74 @@ const PACKAGE_ENTRIES: u64 = 4 * mvs_release::zip::Package::RECORDS;
 /// A symbolic link or a junction. Not a file OneDrive keeps online, which also carries a reparse tag.
 fn linked(meta: &fs::Metadata) -> bool {
     meta.is_symlink()
+}
+
+/// Only the library itself may be a link. Bind its contents to that target for
+/// this scan or installation, keeping the profile's older folder independent.
+pub(super) fn resolved(root: &Path) -> Result<PathBuf, String> {
+    let error = |e| format!("{}: {e}", root.display());
+    match fs::symlink_metadata(root) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(root.into()),
+        Err(e) => Err(error(e)),
+        Ok(m) if linked(&m) => root.canonicalize().map_err(error),
+        Ok(m) if m.is_dir() => Ok(root.into()),
+        Ok(_) => Err(format!("{}: expected a folder", root.display())),
+    }
+}
+
+/// A library contains direct children, even when a loose fighter.toml is present.
+/// A creator can instead point at a single package or a folder of examples.
+pub(super) fn manifests(root: &Path, installed: bool) -> Result<Vec<PathBuf>, String> {
+    let mut roots = vec![];
+    if installed {
+        let current = resolved(root)?;
+        if current.try_exists().map_err(|e| e.to_string())? {
+            roots.push(current.clone());
+        }
+        // Upgrades can be partial. A real package named fighters owns its entire folder.
+        if root.file_name().is_some_and(|s| s == crate::launcher::folders::FIGHTERS)
+            && let Some(data) = root.parent()
+        {
+            for old in [current.join("fighters"), data.join("fighters")] {
+                if fs::symlink_metadata(&old).is_ok_and(|m| m.is_dir() && !linked(&m))
+                    && (current == root || old.canonicalize().is_ok_and(|p| p != current))
+                    && manifest_kind(&old).is_none()
+                {
+                    roots.push(old);
+                }
+            }
+        }
+    } else {
+        if root.join("fighter.toml").try_exists().map_err(|e| e.to_string())? {
+            return Ok(vec![root.join("fighter.toml")]);
+        }
+        roots.push(root.into());
+    }
+    let mut files = Vec::new();
+    for folder in roots {
+        for item in fs::read_dir(&folder).map_err(|e| format!("{}: {e}", folder.display()))? {
+            let item = item.map_err(|e| e.to_string())?;
+            if installed && item.file_name().as_encoded_bytes().starts_with(b".") {
+                continue;
+            }
+            let path = item.path();
+            // On a case-sensitive disk a differently cased manifest still reserves its
+            // folder. Include it so the launcher can report the missing lowercase file.
+            if item.file_type().is_ok_and(|t| t.is_dir())
+                && (fs::symlink_metadata(path.join("fighter.toml")).is_ok()
+                    || (cfg!(unix) && manifest_kind(&path) == Some("fighter")))
+            {
+                files.push(path.join("fighter.toml"));
+            } else if !installed && path.extension().is_some_and(|s| s == "json") {
+                files.push(path);
+            }
+            if files.len() > 512 {
+                return Err("at most 512 packages".into());
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
 }
 
 /// The JSON fragments of an enabled package can be anywhere in its four-part paths.
@@ -58,37 +127,29 @@ fn files(dir: &Path, depth: u8, left: &mut u64, out: &mut Stamp) -> Result<(), S
 
 /// The Lab can point directly at one package. In a library, only the manifest of a
 /// disabled fighter matters, since changing its ID can enable it.
-fn stamp(root: &Path, catalog: &Catalog) -> Result<Stamp, String> {
-    let enabled: BTreeSet<_> = catalog.rows.iter().filter_map(|h| h.file.parent()).collect();
+fn stamp(root: &Path, catalog: &Catalog, installed: bool) -> Result<Stamp, String> {
+    let mut enabled: BTreeSet<_> = catalog.rows.iter().filter_map(|h| h.file.parent()).collect();
     let mut out = Stamp::new();
-    if enabled.contains(root) || (catalog.rows.is_empty() && root.join("fighter.toml").is_file()) {
-        let mut left = PACKAGE_ENTRIES;
-        files(root, 0, &mut left, &mut out)?;
-    } else {
-        for entry in fs::read_dir(root).into_iter().flatten().flatten() {
-            let Ok(m) = entry.metadata() else { continue };
-            let path = entry.path();
-            if m.is_dir() && !linked(&m) {
-                if enabled.contains(path.as_path()) {
-                    let mut left = PACKAGE_ENTRIES;
-                    files(&path, 0, &mut left, &mut out)?;
-                } else {
-                    let manifest = path.join("fighter.toml");
-                    if let Ok(meta) = fs::symlink_metadata(&manifest) {
-                        out.push((manifest, meta.len(), meta.modified().ok()));
-                        // A stray moves directory can exclude an advanced fighter from rows.
-                        let moves = path.join("moves");
-                        if let Ok(meta) = fs::symlink_metadata(&moves) {
-                            out.push((moves, meta.len(), meta.modified().ok()));
-                        }
-                    }
-                }
-            } else if entry.file_name().eq_ignore_ascii_case("fighter.toml")
-                || path.extension().is_some_and(|s| s == "json")
-            {
-                out.push((path, m.len(), m.modified().ok()));
-            }
+    for manifest in manifests(root, installed)? {
+        let Some(dir) = manifest.parent() else { continue };
+        if manifest.file_name().is_some_and(|s| s == "fighter.toml") && manifest_kind(dir) != Some("fighter") {
+            out.push((dir.to_owned(), 0, None));
+        } else if enabled.remove(dir) || (!installed && dir == root && manifest == root.join("fighter.toml")) {
+            let mut left = PACKAGE_ENTRIES;
+            files(dir, 0, &mut left, &mut out)?;
+            continue;
+        } else if let Ok(meta) = fs::symlink_metadata(dir.join("moves")) {
+            // A stray moves directory can exclude an advanced fighter from rows.
+            out.push((dir.join("moves"), meta.len(), meta.modified().ok()));
         }
+        if let Ok(meta) = fs::symlink_metadata(&manifest) {
+            out.push((manifest, meta.len(), meta.modified().ok()));
+        } else {
+            out.push((manifest, 0, None));
+        }
+    }
+    if !enabled.is_empty() {
+        return Err("The mods folder changed. Please try again.".into());
     }
     out.sort_unstable();
     Ok(out)
@@ -103,7 +164,7 @@ pub(super) fn catalog(data: &Path, lab: bool) -> Result<Arc<Catalog>, String> {
     } else {
         let s = Settings::load(data)?;
         let root = data.join(crate::launcher::folders::FIGHTERS);
-        if !s.on || !root.is_dir() {
+        if !s.on || s.enabled.is_empty() {
             return Ok(Arc::default());
         }
         (root, Some(s.enabled))
@@ -118,11 +179,11 @@ fn kept(root: PathBuf, on: Option<BTreeSet<String>>) -> Result<Arc<Catalog>, Str
 }
 
 fn cached(shelves: &mut Vec<Shelf>, root: PathBuf, on: Option<BTreeSet<String>>) -> Result<Arc<Catalog>, String> {
-    if fs::symlink_metadata(&root).is_ok_and(|m| linked(&m)) {
+    if on.is_none() && fs::symlink_metadata(&root).is_ok_and(|m| linked(&m)) {
         return Err(format!("{}: expected a fighter folder without links", root.display()));
     }
     if let Some(s) = shelves.iter().find(|s| s.root == root && s.on == on)
-        && stamp(&root, &s.catalog).is_ok_and(|now| s.stamp == now)
+        && stamp(&root, &s.catalog, on.is_some()).is_ok_and(|now| s.stamp == now)
     {
         return Ok(s.catalog.clone());
     }
@@ -131,7 +192,7 @@ fn cached(shelves: &mut Vec<Shelf>, root: PathBuf, on: Option<BTreeSet<String>>)
         eprintln!("Lab fighters: {warning}");
     }
     shelves.retain(|s| s.root != root);
-    let stamp = match stamp(&root, &catalog) {
+    let stamp = match stamp(&root, &catalog, on.is_some()) {
         Ok(stamp) => stamp,
         // A creator's Lab folder can also hold their source tree. It can run uncached,
         // while installed fighters need a stable snapshot to complete online admission.
@@ -203,25 +264,33 @@ pub(crate) fn turned_on(data: &Path) -> Option<Roster> {
 }
 
 pub(super) fn online_catalog(data: &Path) -> Result<Arc<Catalog>, String> {
-    super::rig::cache_at(data);
     let settings = Settings::load(data)?;
     if !settings.on || settings.enabled.is_empty() {
         return Ok(Arc::default());
     }
-    let expected = settings.enabled.len();
+    required(data, settings.enabled)
+}
+
+pub(super) fn online_subset(data: &Path, ids: BTreeSet<String>) -> Result<Arc<Catalog>, String> {
+    let settings = Settings::load(data)?;
+    if !settings.on || !ids.is_subset(&settings.enabled) {
+        return Err("Enabled fighters changed since joining.".into());
+    }
+    required(data, ids)
+}
+
+fn required(data: &Path, ids: BTreeSet<String>) -> Result<Arc<Catalog>, String> {
+    super::rig::cache_at(data);
+    let expected = ids.len();
     let limit = mvs_protocol::fighters::MAX_FIGHTERS;
     if expected > limit {
         return Err(mvs_ui::menu::custom_text::fighter_limit(limit));
     }
     let root = data.join(crate::launcher::folders::FIGHTERS);
-    let catalog = if root.try_exists().map_err(|e| format!("{}: {e}", root.display()))? {
-        kept(root, Some(settings.enabled.clone()))?
-    } else {
-        Arc::default()
-    };
+    let catalog = kept(root, Some(ids.clone()))?;
     if catalog.rows.len() != expected {
         let mut problems = Vec::new();
-        for id in &settings.enabled {
+        for id in &ids {
             if catalog.rows.iter().any(|r| &r.id == id) {
                 continue;
             }
@@ -343,6 +412,44 @@ mod tests {
         let why = online_catalog(&data).unwrap_err();
         assert!(why.contains("mod.test.bad") && why.contains("fighter.toml"));
         assert!(why.contains("mod.test.missing") && !why.contains("portrait"));
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn shared_library_ignores_neighbors_and_keeps_both_old_rosters_until_moved() {
+        let data = std::env::temp_dir().join(format!("mvs-fighter-shared-{}", std::process::id()));
+        let root = data.join("mods");
+        let id = "mod.test.one";
+        fighter(&root, "one", id, "");
+        fighter(&root, "fighters/two", "mod.test.two", "");
+        fighter(&data, "fighters/three", "mod.test.three", "");
+        fighter(&root, ".staging", id, "");
+        fighter(&root, "", id, "jump=900\n");
+        fs::create_dir(root.join("stage")).unwrap();
+        let stage = root.join("stage/stage.toml");
+        fs::write(&stage, "stage").unwrap();
+        let enabled = BTreeSet::from([id.to_string(), "mod.test.two".into(), "mod.test.three".into()]);
+        Settings { on: true, enabled: enabled.clone() }.save(&data).unwrap();
+        let mut shelves = Vec::new();
+        let mut read = || cached(&mut shelves, root.clone(), Some(enabled.clone())).unwrap();
+        let all = read();
+        assert_eq!(all.rows.len(), 3);
+        let roster = wait(ask(&all)).unwrap();
+        assert_eq!(wait(ask(&online_catalog(&data).unwrap())).unwrap(), roster);
+        fs::write(&stage, "changed").unwrap();
+        fs::write(root.join("loose.json"), "unrelated").unwrap();
+        fs::write(root.join("art.pak"), "cosmetic").unwrap();
+        assert!(Arc::ptr_eq(&all, &read()));
+        let conflict = root.join("one/mode.toml");
+        fs::write(&conflict, "ambiguous").unwrap();
+        assert_eq!(read().rows.len(), 2);
+        assert!(online_catalog(&data).unwrap_err().contains(id));
+        fs::remove_file(conflict).unwrap();
+        fs::rename(root.join("fighters/two"), root.join("two")).unwrap();
+        fs::rename(data.join("fighters/three"), root.join("three")).unwrap();
+        assert_eq!(wait(ask(&read())).unwrap(), roster);
+        fighter(&root, "fighters", id, "");
+        assert!(online_catalog(&data).unwrap_err().contains("duplicate id"));
         fs::remove_dir_all(data).unwrap();
     }
 

@@ -110,7 +110,7 @@ pub struct StageJob {
     assets: Arc<crate::Assets>,
     map: String,
     layout: Option<Arc<mvs_stage::Layout>>,
-    surfaces_cached: bool,
+    surfaces_cached: crate::renderer::SurfaceCache,
 }
 
 impl StageJob {
@@ -130,15 +130,22 @@ fn prepare_stage(
     assets: &crate::Assets,
     map: &str,
     layout: Option<&mvs_stage::Layout>,
-    surfaces_cached: bool,
+    surfaces_cached: crate::renderer::SurfaceCache,
 ) -> Result<StagePrep> {
     let t0 = std::time::Instant::now();
     let key = stage_key(map);
     let store = assets.store();
-    let draw = StageDraw::load(store, &key)?;
+    let mut draw = StageDraw::load(store, &key)?;
     let mut data = stage_data(store, &key)?;
     if let Some(l) = layout {
         data = crate::scenery::layout::composed_stage_data(store, &data, l)?;
+        if l.blank {
+            // The stage meshes and post volumes are separate from scenery. Only the
+            // ambient probe (draw.sky), fighter lighting and camera defaults carry over.
+            draw.meshes.clear();
+            draw.post_process.clear();
+            draw.atmosphere = None;
+        }
     }
     let shadows = crate::lighting::tlv::static_shadows(gpu, store, data.tlv_shadow.as_ref())?;
     let vlm = {
@@ -223,7 +230,7 @@ impl Renderer {
         if let Some(r) = &p.recorded {
             self.gpu().run_recorded(r);
         }
-        self.set_surfaces(p.surfaces);
+        self.set_surfaces(p.surfaces)?;
         let StagePrep { key, draw, data, shadows, vlm, view, sky, mut sc, own: own_look, decor, .. } = p;
         let store = self.assets().store();
         let (mut statics, key_channel) = stage_meshes(self, &draw, &data)?;

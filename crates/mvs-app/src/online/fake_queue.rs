@@ -304,6 +304,7 @@ impl FakeCore {
             Job::All => {
                 let Some(r) = &self.rematch else { return };
                 self.out.push(ServerMessage::PmAll(PmAll {
+                    content: None,
                     picks: r.picks.clone(),
                     map: String::new(),
                     map_pick: Some(0),
@@ -349,7 +350,17 @@ impl FakeCore {
             mode,
             loadout: self.join_loadout.clone(),
         };
-        let found = QueueFoundMsg { match_id: "fake".into(), mode, map_pick: 0, players, me: 0, draw: self.draw };
+        let found = QueueFoundMsg {
+            match_id: "fake".into(),
+            mode,
+            map_pick: 0,
+            players,
+            me: 0,
+            draw: self.draw,
+            fighters: self.fighters.clone(),
+            stages: Vec::new(),
+            repick: false,
+        };
         self.found = Some(found.clone());
         self.out.push(ServerMessage::QueueFound(found));
         self.out.extend(self.opts.path.clone());
@@ -366,10 +377,14 @@ impl FakeCore {
         }
         self.matched = true;
         let mut setup = queue_setup(f.mode, &f.players, LobbyRules::default().match_duration);
-        if let Some(l) = &self.join_loadout
-            && let Some(p) = setup.players.get_mut(f.me as usize)
-        {
-            *p = with_cosmetics(p, Some(&l.taunts), Some(&l.ring_out), Some(&l.banner.slug), None, l.input.as_ref());
+        if let Some(p) = setup.players.get_mut(f.me as usize) {
+            let skin = Some(f.players[f.me as usize].skin.as_str());
+            *p = match &self.join_loadout {
+                Some(l) => {
+                    with_cosmetics(p, Some(&l.taunts), Some(&l.ring_out), Some(&l.banner.slug), skin, l.input.as_ref())
+                }
+                None => with_cosmetics(p, None, None, None, skin, None),
+            };
         }
         let sent: Vec<Vec<String>> = (0..f.players.len())
             .map(|i| match perks {
@@ -379,6 +394,7 @@ impl FakeCore {
             .collect();
         self.new_end();
         self.out.push(ServerMessage::MatchStart(MatchStartMsg {
+            content: None,
             seed: 1,
             setup,
             slot: f.me,
@@ -464,6 +480,7 @@ impl FakeCore {
         let players = &self.set.players;
         let mode = self.set.mode;
         let begin = PmBegin {
+            content: None,
             id: format!("fake-rematch-{game}"),
             kind: PmKind::Queue,
             mode: Some(mode),
@@ -533,6 +550,7 @@ impl FakeCore {
         self.new_end();
         let game = r.game;
         self.out.push(ServerMessage::MatchStart(MatchStartMsg {
+            content: None,
             seed: game,
             setup,
             slot: ME as u32,
@@ -556,9 +574,12 @@ mod tests {
 
     fn join(f: &mut FakeCore) {
         let m = ClientMessage::QueueJoin {
+            stages: Vec::new(),
+            stock: [0; 4],
             modes: vec![QueueMode::OneVOne],
             character: "shaggy".into(),
-            skin: String::new(),
+            skin: "shaggy_S01".into(),
+            backup: None,
             compat: "c1".into(),
             fighters: Vec::new(),
             loadout: None,
@@ -585,6 +606,7 @@ mod tests {
         f.send(&ClientMessage::PmPerks { perks: vec!["a".into()] }, 4000.0);
         let start = f.pump(4000.0);
         let ServerMessage::MatchStart(s) = &start[0] else { panic!("{start:?}") };
+        assert_eq!(s.setup.players[0].skin.as_deref(), Some("shaggy_S01"));
         assert_eq!(
             (s.local, s.match_id.as_deref(), s.perks.clone()),
             (Some(true), Some("fake"), Some(vec![vec!["a".to_owned()], vec![]]))
@@ -619,11 +641,13 @@ mod tests {
         let begin = f.pump(10_000.0 + VOTE_BOT_MS + REMATCH_MS);
         let ServerMessage::PmBegin(b) = &begin[0] else { panic!("{begin:?}") };
         assert_eq!((b.rematch.as_ref().map(|r| r.game), b.players[0].character.as_str()), (Some(2), ""));
-        f.send(&ClientMessage::PmLock { character: "velma".into(), skin: String::new(), loadout: None }, 20_000.0);
+        f.send(&ClientMessage::PmLock { character: "velma".into(), skin: "velma_S01".into(), loadout: None }, 20_000.0);
         assert_eq!(names(&f.pump(20_000.0 + PM_BOT_RELOCK_MS)), ["pm.all"]);
         f.send(&ClientMessage::PmPerks { perks: Vec::new() }, 30_000.0);
         let go = f.pump(30_200.0);
         assert_eq!(names(&go), ["pm.ready", "match.start"]);
+        let ServerMessage::MatchStart(s) = &go[1] else { panic!("{go:?}") };
+        assert_eq!(s.setup.players[0].skin.as_deref(), Some("velma_S01"));
         assert_eq!(f.sent, ["match.result", "match.leave"]);
     }
 

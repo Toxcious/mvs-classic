@@ -109,7 +109,7 @@ fn place(w: &World, before: &Before, me: FighterId) -> Real {
     }
     let mut s = -EDGE * math::max(0.0, 1.0 - edge / EDGE_RANGE);
     if super::plan::off_stage(w, me) {
-        let g = &w.stage.ground;
+        let g = crate::ai::support::nearest(w, me);
         let out = math::max(0.0, math::max(math::narrow(g.left) - x.body.x, x.body.x - math::narrow(g.right)));
         let below = math::max(0.0, math::narrow(g.top) - x.body.y);
         s -= OFF_X * out + OFF_BELOW * below;

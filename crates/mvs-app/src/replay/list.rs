@@ -7,23 +7,53 @@ use mvs_ui::menu::replays::{ReplayCmd, ReplayMode, ReplayResult, ReplayRow, Repl
 
 use super::file::{EXT, Header, ReplayKind, kept_mark, read_header};
 
-/// The menus' asks of the frame: the list read when the screen wants it, a replay deleted (the list then read again),
-/// the folder shown (a replay selected in it). `data` the data folder.
-pub fn serve(state: &mut ReplaysState, data: &Path) {
-    serve_with(state, data, |folder, file| {
-        let shown = match file {
-            Some(f) => crate::launcher::setup_os::show_in_folder(f),
-            None => crate::launcher::setup_os::open_folder(folder),
-        };
-        if let Err(e) = shown {
-            eprintln!("mvs: replay: open {}: {e}", folder.display());
+/// Read the directory and probe package availability on a loader thread. A delete
+/// supersedes an unfinished listing, so a stale result cannot put the row back.
+#[derive(Debug, Default)]
+pub(crate) struct Pending(Option<mvs_load::Ticket<Vec<ReplayRow>>>);
+
+impl Pending {
+    pub(crate) fn serve(&mut self, state: &mut ReplaysState, data: &Path, wait: bool) {
+        self.serve_with(state, data, wait, |folder, file| {
+            let shown = match file {
+                Some(f) => crate::launcher::setup_os::show_in_folder(f),
+                None => crate::launcher::setup_os::open_folder(folder),
+            };
+            if let Err(e) = shown {
+                eprintln!("mvs: replay: open {}: {e}", folder.display());
+            }
+        });
+    }
+
+    fn serve_with(
+        &mut self,
+        state: &mut ReplaysState,
+        data: &Path,
+        wait: bool,
+        open: impl FnMut(&Path, Option<&Path>),
+    ) {
+        if !state.cmds.is_empty() && commands(state, data, open) {
+            state.wanted = true;
+            self.0 = None;
         }
-    });
+        if state.wanted && self.0.is_none() {
+            let data = data.to_owned();
+            self.0 = Some(mvs_load::spawn(move || entries_in(&data.join(super::REPLAY_DIR), &data)));
+        }
+        if self.0.as_mut().is_some_and(|job| wait || job.is_ready())
+            && let Some(job) = self.0.take()
+        {
+            let rows = job.wait().unwrap_or_else(|e| {
+                eprintln!("mvs: replay list: {e}");
+                state.watch_error = Some(mvs_ui::menu::custom_text::REPLAY_UNREADABLE.to_owned());
+                Vec::new()
+            });
+            state.set_rows(rows);
+        }
+    }
 }
 
-/// [`serve`] with the folder shown by `open` (made first when it is not there), with the replay to select in it when
-/// the ask names one that is there.
-pub fn serve_with(state: &mut ReplaysState, data: &Path, mut open: impl FnMut(&Path, Option<&Path>)) {
+fn commands(state: &mut ReplaysState, data: &Path, mut open: impl FnMut(&Path, Option<&Path>)) -> bool {
     let folder = data.join(super::REPLAY_DIR);
     let mut moved = false;
     for c in std::mem::take(&mut state.cmds) {
@@ -43,24 +73,27 @@ pub fn serve_with(state: &mut ReplaysState, data: &Path, mut open: impl FnMut(&P
             }
         }
     }
-    if state.wanted || moved {
-        state.set_rows(entries(&folder));
-    }
+    moved
 }
 
 /// The replays of `folder` as the screen's rows, newest first (by the header's date, then by name); a file whose
 /// header does not read is a row of its own, greyed, its date from its name. None in a folder that is not there.
 pub fn entries(folder: &Path) -> Vec<ReplayRow> {
+    entries_in(folder, &mvs_settings::data_dir(None))
+}
+
+fn entries_in(folder: &Path, data: &Path) -> Vec<ReplayRow> {
     let Ok(dir) = std::fs::read_dir(folder) else { return Vec::new() };
     let paths: Vec<PathBuf> = dir
         .filter_map(Result::ok)
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|e| e == EXT) && p.is_file())
         .collect();
+    let mut checked = super::deps::Availability::default();
     let mut rows: Vec<(String, ReplayRow)> = paths
         .into_iter()
         .map(|p| match read_header(&p) {
-            Ok(h) => (h.date.clone(), row_of(&p, &h)),
+            Ok(h) => (h.date.clone(), row_in(&p, &h, data, &mut checked)),
             Err(e) => {
                 eprintln!("mvs: replay: {}: {e}", p.display());
                 let date = date_of_name(&p);
@@ -74,19 +107,33 @@ pub fn entries(folder: &Path) -> Vec<ReplayRow> {
 
 /// A header's row.
 pub fn row_of(path: &Path, h: &Header) -> ReplayRow {
-    let map_gone = h.map.as_deref().is_some_and(mvs_stage::is_gone_map);
+    row_in(path, h, &mvs_settings::data_dir(None), &mut super::deps::Availability::default())
+}
+
+fn row_in(path: &Path, h: &Header, data: &Path, checked: &mut super::deps::Availability) -> ReplayRow {
+    let map_gone = super::stage::retired(h);
+    let mod_problem = checked.available(h, data).err();
     ReplayRow {
         path: path.to_string_lossy().into_owned(),
         date: local_date(&h.date),
         map: h.map.clone(),
         fighters: h.setup.players.iter().map(|p| p.character.clone().unwrap_or_default()).collect(),
+        fighter_names: h
+            .dependencies
+            .fighters
+            .iter()
+            .take(h.inputs)
+            .filter(|f| f.valid())
+            .map(|f| (f.id.clone(), f.name.clone()))
+            .collect(),
         mode: Some(mode_of(h.kind)),
         team_style: h.setup.team_style,
         ticks: h.ticks,
         result: result_of(h),
         winners: if h.ended { h.winners.clone() } else { Vec::new() },
         teams: teams_of(h),
-        playable: !map_gone,
+        playable: !map_gone && mod_problem.is_none(),
+        mod_problem,
         map_gone,
         version: h.version.clone(),
     }
@@ -99,6 +146,7 @@ fn unread_row(path: &Path, date: String) -> ReplayRow {
         date: local_date(&date),
         map: None,
         fighters: Vec::new(),
+        fighter_names: Vec::new(),
         mode: None,
         team_style: 0,
         ticks: 0,
@@ -106,6 +154,7 @@ fn unread_row(path: &Path, date: String) -> ReplayRow {
         winners: Vec::new(),
         teams: Vec::new(),
         playable: false,
+        mod_problem: None,
         map_gone: false,
         version: String::new(),
     }
@@ -311,6 +360,10 @@ mod tests {
     use super::*;
     use mvs_protocol::setup::{MatchPlayerWire, MatchSetupWire};
 
+    fn serve_with(state: &mut ReplaysState, data: &Path, open: impl FnMut(&Path, Option<&Path>)) {
+        Pending::default().serve_with(state, data, true, open);
+    }
+
     fn header(date: &str, kind: ReplayKind) -> Header {
         let player = |c: &str, team: u32| MatchPlayerWire {
             character: Some(c.to_owned()),
@@ -318,7 +371,7 @@ mod tests {
             ..MatchPlayerWire::default()
         };
         Header {
-            format: super::super::file::FORMAT,
+            format: super::super::file::BASE_FORMAT,
             protocol: mvs_protocol::version::PROTOCOL,
             version: mvs_version::VERSION.to_owned(),
             content: "c0".to_owned(),
@@ -331,6 +384,8 @@ mod tests {
             seed: 1,
             stage: "m006".to_owned(),
             map: Some("Map_Test".to_owned()),
+            stage_package: None,
+            dependencies: Default::default(),
             weather: mvs_protocol::weather::Weather::DEFAULT,
             kind,
             me: 0,
@@ -481,7 +536,7 @@ mod tests {
         assert_eq!(gone, [p.clone(), kept_mark(&p)]);
         assert!(!p.exists() && !kept_mark(&p).exists());
         s.wanted = true;
-        serve(&mut s, &data);
+        Pending::default().serve(&mut s, &data, true);
         assert!(s.rows.is_empty());
         assert_eq!(s.version, v + 1);
         // (a replay with no mark: the file alone)

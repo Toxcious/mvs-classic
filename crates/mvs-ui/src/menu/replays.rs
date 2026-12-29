@@ -86,6 +86,8 @@ pub struct ReplayRow {
     pub map: Option<String>,
     /// The fighters' keys, in slot order.
     pub fighters: Vec<String>,
+    /// Recorded package names still show when that version has left the roster.
+    pub fighter_names: Vec<(String, String)>,
     pub mode: Option<ReplayMode>,
     /// The set-up's team style (0 1v1, 1 teams, 2 free for all).
     pub team_style: u8,
@@ -99,8 +101,16 @@ pub struct ReplayRow {
     pub playable: bool,
     /// Its map is one the game no longer has.
     pub map_gone: bool,
+    /// What Watch should explain when a required mod is unavailable.
+    pub mod_problem: Option<String>,
     /// The version of the game the replay was made on (empty: its file does not read).
     pub version: String,
+}
+
+impl ReplayRow {
+    fn watch_enabled(&self) -> bool {
+        self.playable || self.mod_problem.is_some()
+    }
 }
 
 /// What the screens ask of the program.
@@ -120,11 +130,13 @@ pub struct ReplaysState {
     pub rows: Vec<ReplayRow>,
     /// Counts the lists given: the screen draws again when it moved.
     pub version: u64,
-    /// The screen asks for the list (read at the frame's end).
+    /// The screen is waiting for the list from the loader.
     pub wanted: bool,
     pub cmds: Vec<ReplayCmd>,
     /// The list opens again on the next main menu (a replay was watched from it).
     pub reopen: bool,
+    /// A replay or one of its mods changed between listing and Watch.
+    pub watch_error: Option<String>,
 }
 
 impl ReplaysState {
@@ -142,8 +154,11 @@ pub fn length_text(ticks: u32) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// A row's tag: a file this version does not read, or a match on a map it no longer has.
+/// A row's tag explains why the replay cannot play.
 fn tag_of(row: &ReplayRow) -> Option<&'static str> {
+    if row.mod_problem.is_some() {
+        return Some(custom_text::REPLAY_MOD_REQUIRED);
+    }
     if row.map_gone {
         return Some(custom_text::REPLAY_MAP_GONE);
     }
@@ -212,6 +227,9 @@ fn tab_look(cx: &Cx<'_>, r: &ReplayResult) -> Option<TabLook> {
 
 /// The words of a map name with no MapData: a custom map the game no longer has by its layout's key (`Rising`).
 fn bare_map(map: &str) -> String {
+    if let Some(id) = map.strip_prefix("map_stage_") {
+        return id.to_owned();
+    }
     let Some(key) = map.strip_prefix(mvs_stage::MAP_PREFIX) else { return map.to_owned() };
     let word = |w: &str| w[..1].to_uppercase() + &w[1..];
     key.split('_').filter(|w| w.is_ascii() && !w.is_empty()).map(word).collect::<Vec<_>>().join(" ")
@@ -840,7 +858,7 @@ impl ReplaysBrowser {
                 x.justify = Justify::Center;
                 x.h_align = HAlign::Center;
                 x.v_align = VAlign::Center;
-                // The hint is centred. Leave room for the second line about custom fighters.
+                // The hint is centred. Leave room for the second line about recording.
                 let extra = if x.text.contains('\n') { HINT_FONT * 1.6 } else { 0.0 };
                 x.pad = Margin { t: STATUS_FONT * 2.6 + extra, ..Margin::default() };
             });
@@ -1284,7 +1302,13 @@ impl ReplaysBrowser {
                     };
                 });
                 add(cx, cell, words);
-                let name = who.map(|c| c.display_name).filter(|n| !n.is_empty()).unwrap_or_else(|| key.clone());
+                let name = row
+                    .fighter_names
+                    .iter()
+                    .find(|(id, _)| id == key)
+                    .map(|(_, name)| name.clone())
+                    .or_else(|| who.map(|c| c.display_name).filter(|n| !n.is_empty()))
+                    .unwrap_or_else(|| key.clone());
                 let nt = label(cx, "PlayerName", TITLE_FACE, if big { BIG_PLAYER_FONT } else { PLAYER_FONT }, CREAM);
                 set(cx, nt, |x| {
                     x.text = name;
@@ -1308,7 +1332,7 @@ impl ReplaysBrowser {
     /// WATCH and DELETE as the selected row allows (SHOW IN FOLDER always).
     fn buttons_follow(&mut self, cx: &mut Cx<'_>) {
         let sel = self.selected.and_then(|i| self.rows.get(i));
-        let (any, playable) = sel.map_or((false, false), |r| (true, r.data.playable));
+        let (any, playable) = sel.map_or((false, false), |r| (true, r.data.watch_enabled()));
         let watch = find(cx, "Btn_StartMatch");
         let wi = Self::button_interactor(cx, watch);
         interactor::set_interactable(cx, wi, playable);
@@ -1361,7 +1385,11 @@ impl ReplaysBrowser {
 
     /// Watch: the menus leave through a fade to black for the replay's match (`REPLAY_LEVEL`).
     fn watch(&mut self, cx: &mut Cx<'_>, i: usize) {
-        let Some(r) = self.rows.get(i).filter(|r| r.data.playable) else { return };
+        let Some(r) = self.rows.get(i).filter(|r| r.data.watch_enabled()) else { return };
+        if let Some(problem) = &r.data.mod_problem {
+            Self::watch_error(cx, problem.clone());
+            return;
+        }
         let path = r.data.path.clone();
         cx.view.session.replays.reopen = true;
         cx.post("ui_menu_confirm");
@@ -1369,6 +1397,13 @@ impl ReplaysBrowser {
         Manager::transition(
             cx,
             TransitionParams { next_level: REPLAY_LEVEL.into(), kind: 0, level_options: path, ..Default::default() },
+        );
+    }
+
+    fn watch_error(cx: &mut Cx<'_>, body: String) {
+        Manager::show_dialog(
+            cx,
+            DialogParams { title: custom_text::REPLAY_WATCH_FAILED.to_owned(), body, ..Default::default() },
         );
     }
 
@@ -1519,6 +1554,11 @@ impl Controller for ReplaysBrowser {
         let b = find(cx, "SizeBox_242");
         fill_page(cx, b);
         self.take_list(cx);
+        if !cx.view.session.replays.wanted
+            && let Some(problem) = cx.view.session.replays.watch_error.take()
+        {
+            Self::watch_error(cx, problem);
+        }
     }
 
     fn destruct(&mut self, cx: &mut Cx<'_>) {
@@ -1559,7 +1599,7 @@ impl Controller for ReplaysBrowser {
                 // so its confirm goes on to WATCH
                 let i = (id - H_ROW_CLICK) as usize;
                 self.select(cx, i);
-                if !self.pointed(cx, i) && self.rows.get(i).is_some_and(|r| r.data.playable) {
+                if !self.pointed(cx, i) && self.rows.get(i).is_some_and(|r| r.data.watch_enabled()) {
                     let watch = find(cx, "Btn_StartMatch");
                     let wi = Self::button_interactor(cx, watch);
                     set_focused(cx, wi, false);

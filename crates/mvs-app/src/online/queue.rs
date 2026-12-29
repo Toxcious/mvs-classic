@@ -12,8 +12,9 @@
 use mvs_net::service::api::PartySay;
 use mvs_protocol::loadout::NetLoadout;
 use mvs_protocol::messages::{ClientMessage, QueueWhy, ServerMessage};
-use mvs_protocol::online::{QueueMode, QueueParty};
+use mvs_protocol::online::{PmKind, QueueBackup, QueueMode, QueueParty};
 use mvs_protocol::queue_rules::{QueueFound, queue_team_style};
+use mvs_protocol::roster::CHARACTERS;
 use mvs_protocol::setup::MatchSetupWire;
 use mvs_ui::menu::online::{KickNote, NetPick, PreMatchEvent, Registered};
 use mvs_ui::menu::screens::pre_match::setup::PreMatchPlayer;
@@ -34,6 +35,7 @@ pub const JOIN_ANSWER_MS: f64 = 15000.0;
 /// human (played by this game alone: match.leave at its end).
 #[derive(Clone, Debug, PartialEq)]
 pub struct QueueMatch {
+    pub content: Option<mvs_protocol::agreement::MatchContent>,
     pub setup: MatchSetupWire,
     pub perks: Vec<Vec<String>>,
     pub me: u32,
@@ -78,9 +80,15 @@ pub struct QueueSession {
     pub start_ms: f64,
     /// bIsMatchmaking: from StartMatchmaking's join to the search's end.
     pub searching: bool,
-    /// The local pick's lock.
+    /// The original lock, also restored when leaving the Lab. The resolved pick is in found.
     pub mine: Option<NetPick>,
     pub found: Option<QueueFound>,
+    /// A submitted fighter was not shared. Lab return still needs the find, but the
+    /// initial queue screen must never register these unconfirmed picks.
+    pub(super) repick: bool,
+    /// Once the screen has been told to reopen on pm.begin, that next screen also takes any pm.end.
+    pub(super) opening_repick: bool,
+    stale_repick: Option<String>,
     /// match.start, once it came.
     pub started: Option<QueueMatch>,
     /// The screen is up.
@@ -93,8 +101,9 @@ pub struct QueueSession {
     /// (the port's own) The queue went to Epic because the signed-in relay runs this other game protocol
     /// (NetEvent::QueueOffRelay): a party's search that ends says so.
     pub relay_other: Option<u32>,
-    /// This game's loadout for a character, sent with the join.
-    pub loadout: Option<NetLoadout>,
+    /// Both choices keep their own skin and loadout across party waits and ticket retries.
+    loadout: Option<NetLoadout>,
+    backup: Option<Box<QueueBackup>>,
     /// This game's compatibility id, sent with each join.
     pub compat: String,
     /// The last join's draw: the server's queue.found gives back that of the join it answers.
@@ -145,6 +154,9 @@ impl QueueSession {
             searching: false,
             mine: None,
             found: None,
+            repick: false,
+            opening_repick: false,
+            stale_repick: None,
             started: None,
             live: false,
             left: KickNote::Left,
@@ -152,6 +164,7 @@ impl QueueSession {
             party,
             relay_other: None,
             loadout: None,
+            backup: None,
             compat,
             draw: None,
             cancelling: false,
@@ -205,8 +218,11 @@ impl QueueSession {
             modes: self.modes.clone(),
             character: m.character,
             skin: m.skin,
+            backup: self.backup.clone(),
             compat: self.compat.clone(),
             fighters: Vec::new(),
+            stages: Vec::new(),
+            stock: [0; 4],
             loadout: self.loadout.clone(),
             // this game's share of the found match's random draws (the host core combines every human's)
             draw: self.draw,
@@ -248,8 +264,20 @@ impl QueueSession {
     /// (the port's own) Whether a found match answers an earlier search than the one under way: that one was cancelled
     /// as the match was found, and its fighters may have changed since. The server took this game out of it at the
     /// later join.
-    pub fn stale(&self, m: &ServerMessage) -> bool {
-        matches!(m, ServerMessage::QueueFound(f) if f.draw.is_some() && f.draw != self.draw)
+    pub fn stale(&mut self, m: &ServerMessage) -> bool {
+        match m {
+            ServerMessage::QueueFound(f) => {
+                let stale = f.draw.is_some() && f.draw != self.draw;
+                // A repick sends pm.begin immediately after the find. Ignore the pair together,
+                // or the old begin would make the client leave the new search.
+                self.stale_repick = (stale && f.repick).then(|| f.match_id.clone());
+                stale
+            }
+            ServerMessage::PmBegin(b) if b.kind == PmKind::Queue && b.rematch.is_none() => {
+                self.stale_repick.take().as_ref() == Some(&b.id)
+            }
+            _ => false,
+        }
     }
 
     /// A message of the queue session.
@@ -287,8 +315,11 @@ impl QueueSession {
                 // (the map of the server's pick and each bot's draw, from this game's tables)
                 let found = tables.resolve_found(f);
                 self.q_found = true;
+                self.repick = f.repick;
                 self.on_found(found, me, out);
             }
+            ServerMessage::PmEnd { .. } if self.repick => self.connection_lost(now, out),
+            ServerMessage::MatchStart(_) if self.repick => {}
             ServerMessage::MatchStart(s) => {
                 let Some(f) = self.found.clone().filter(|f| s.match_id.as_deref() == Some(f.match_id.as_str())) else {
                     return;
@@ -296,6 +327,7 @@ impl QueueSession {
                 // (the bots' ring-out, banner and perks, and the mode's mutators, which the server leaves to the games)
                 let (setup, perks) = tables.with_bot_tables(&s.setup, &s.perks.clone().unwrap_or_default(), &f.players);
                 let m = QueueMatch {
+                    content: s.content.clone(),
                     setup: with_mode_rules(&setup, f.mode),
                     perks,
                     me: s.slot,
@@ -332,7 +364,7 @@ impl QueueSession {
     pub fn connection_lost(&mut self, now: f64, out: &mut Vec<QOut>) {
         self.gone = true;
         self.join_due = None;
-        if self.q_match || self.q_ended.is_some() {
+        if self.q_match || self.q_ended.is_some() || self.opening_repick {
             return;
         }
         self.q_end(QueueWhy::Error);
@@ -448,6 +480,9 @@ impl QueueSession {
 
     /// The found players as the screen takes them (Handle All Players Registered); `me` this player's (id, name).
     pub fn registered(&self, me: (&str, &str)) -> Option<Registered> {
+        if self.repick {
+            return None;
+        }
         let f = self.found.as_ref()?;
         let my = f.me as usize;
         let players = f
@@ -513,17 +548,38 @@ impl QueueSession {
         }
     }
 
-    /// HandleCharacterConfirmed and the timer's lock (localLocked).
-    pub fn local_locked(&mut self, p: NetPick) {
-        match &mut self.mine {
-            Some(m) if m.character == p.character => m.skin = p.skin,
-            _ => self.mine = Some(p),
+    /// Lock both choices before either member of a party can report readiness.
+    pub(super) fn local_locked(
+        &mut self,
+        primary: NetPick,
+        backup: Option<NetPick>,
+        loadout: &dyn Fn(&str) -> Option<NetLoadout>,
+        out: &mut Vec<QOut>,
+    ) {
+        if self.searching || self.ready || self.found.is_some() {
+            return;
         }
+        let valid = match &backup {
+            None => CHARACTERS.contains(&primary.character.as_str()),
+            Some(p) => {
+                mvs_protocol::fighters::is_fighter_key(&primary.character) && CHARACTERS.contains(&p.character.as_str())
+            }
+        };
+        if !valid {
+            self.local_unlocked(out);
+            return self.kick(KickNote::Fighters, out);
+        }
+        self.loadout = loadout(&primary.character);
+        self.backup = backup
+            .map(|p| Box::new(QueueBackup { loadout: loadout(&p.character), character: p.character, skin: p.skin }));
+        self.mine = Some(primary);
     }
 
     /// The pick taken back (localUnlocked): a party's other game is told and this game's join goes out.
     pub fn local_unlocked(&mut self, out: &mut Vec<QOut>) {
         self.mine = None;
+        self.loadout = None;
+        self.backup = None;
         if self.party.is_some() {
             self.withdraw(out);
         }
@@ -755,7 +811,7 @@ mod tests {
         let mut out = Vec::new();
         q.start_matchmaking(0.0, &mut out);
         assert!(out.is_empty(), "no join before a lock");
-        q.local_locked(pick());
+        q.local_locked(pick(), None, &|_| None, &mut out);
         q.start_matchmaking(5.0, &mut out);
         let s = sends(&out);
         assert!(s[0].contains(r#""t":"queue.join""#) && s[0].contains(r#""compat":"c1""#) && q.searching);
@@ -808,7 +864,7 @@ mod tests {
         let mut q = QueueSession::new(vec![QueueMode::OneVOne], None, "c1".into());
         q.live = true;
         let mut out = Vec::new();
-        q.local_locked(pick());
+        q.local_locked(pick(), None, &|_| None, &mut out);
         q.start_matchmaking(0.0, &mut out);
         q.cancel_matchmaking(&mut out);
         assert!(sends(&out).last().is_some_and(|m| m.contains("queue.cancel")));
@@ -823,7 +879,7 @@ mod tests {
         // the session lost under a new search: it ends as at a refused join
         let mut q = QueueSession::new(vec![QueueMode::OneVOne], None, "c1".into());
         q.live = true;
-        q.local_locked(pick());
+        q.local_locked(pick(), None, &|_| None, &mut out);
         q.start_matchmaking(0.0, &mut out);
         out.clear();
         q.connection_lost(3.0, &mut out);
@@ -835,7 +891,7 @@ mod tests {
         let mut q = QueueSession::new(vec![QueueMode::OneVOne], None, "c1".into());
         q.live = true;
         let mut out = Vec::new();
-        q.local_locked(pick());
+        q.local_locked(pick(), None, &|_| None, &mut out);
         q.start_matchmaking(0.0, &mut out);
         let found = |draw: Option<u32>| {
             let mut m =
@@ -850,6 +906,13 @@ mod tests {
         q.cancel_matchmaking(&mut out);
         q.start_matchmaking(1.0, &mut out);
         assert!(q.stale(&first) && !q.stale(&found(q.draw)));
+        let ServerMessage::QueueFound(mut old) = first else { panic!() };
+        old.repick = true;
+        assert!(q.stale(&ServerMessage::QueueFound(old)));
+        let begin = msg(json!({ "t": "pm.begin", "kind": "queue", "mode": "1v1", "teamStyle": 0, "id": "m1",
+            "map":"", "me":0, "players":[] }));
+        assert!(q.stale(&begin));
+        assert!(!q.stale(&found(q.draw)) && !q.stale(&begin));
         // the new search can be cancelled too
         out.clear();
         q.cancel_matchmaking(&mut out);
@@ -869,14 +932,14 @@ mod tests {
         assert!(q.ended.is_none());
         // a lock after the loss: no join goes out, the screen is kicked
         out.clear();
-        q.local_locked(pick());
+        q.local_locked(pick(), None, &|_| None, &mut out);
         q.start_matchmaking(2.0, &mut out);
         assert_eq!(out, [QOut::Screen(PreMatchEvent::Kick(KickNote::Error))]);
         assert!(!q.searching);
         // a join the server never answers ends after JOIN_ANSWER_MS
         let mut q = QueueSession::new(vec![QueueMode::OneVOne], None, "c1".into());
         q.screen_up(&mut out);
-        q.local_locked(pick());
+        q.local_locked(pick(), None, &|_| None, &mut out);
         out.clear();
         q.start_matchmaking(10.0, &mut out);
         assert_eq!(q.next_due(), Some(10.0 + JOIN_ANSWER_MS));
@@ -889,7 +952,7 @@ mod tests {
         // an answered join keeps searching past the wait
         let mut q = QueueSession::new(vec![QueueMode::OneVOne], None, "c1".into());
         q.screen_up(&mut out);
-        q.local_locked(pick());
+        q.local_locked(pick(), None, &|_| None, &mut out);
         q.start_matchmaking(0.0, &mut out);
         q.take(&msg(json!({ "t": "queue.state", "on": true })), &t, ("me", ""), 1.0, &mut out);
         out.clear();
@@ -914,6 +977,47 @@ mod tests {
     }
 
     #[test]
+    fn a_party_keeps_both_loadouts_until_unlock_and_never_joins_with_an_unconfirmed_backup() {
+        let party = PartyQueue { leader: true, list: QueueParty { members: vec!["me".into(), "p2".into()] } };
+        let mut q = QueueSession::new(vec![QueueMode::TwoVTwo], Some(party), "c1".into());
+        let mut out = Vec::new();
+        q.screen_up(&mut out);
+        let primary = NetPick { character: "mod.test.demo".into(), skin: "red".into() };
+        let backup = NetPick { character: "taz".into(), skin: "taz_S01".into() };
+        let load = |c: &str| Some(NetLoadout { taunts: vec![c.to_owned()], ..Default::default() });
+        for invalid in [None, Some(primary.clone())] {
+            q.local_locked(primary.clone(), invalid, &load, &mut out);
+            q.start_matchmaking(0., &mut out);
+            assert_eq!(out, [QOut::Screen(PreMatchEvent::Kick(KickNote::Fighters))]);
+            assert!(q.mine.is_none());
+            out.clear();
+        }
+        q.local_locked(primary.clone(), Some(backup.clone()), &load, &mut out);
+        q.start_matchmaking(1., &mut out);
+        assert!(out.is_empty());
+        let expected = QueueBackup { loadout: load(&backup.character), character: backup.character, skin: backup.skin };
+        let t = Tables::default();
+        for retry in [false, true] {
+            if retry {
+                q.party_say(&PartySay::Cancel, "Two", 3., &mut out);
+                q.take(&msg(json!({ "t": "queue.state", "on": false, "why": "cancel" })), &t, ("me", ""), 4., &mut out);
+                out.clear();
+            }
+            q.party_say(&PartySay::Ready, "Two", 5., &mut out);
+            let Some(QOut::Send(ClientMessage::QueueJoin { character, skin, loadout, backup, .. })) = out.last() else {
+                panic!("{out:?}")
+            };
+            assert_eq!(character, &primary.character);
+            assert_eq!(skin, &primary.skin);
+            assert_eq!(loadout, &load(&primary.character));
+            assert_eq!(backup.as_deref(), Some(&expected));
+            out.clear();
+        }
+        q.local_unlocked(&mut out);
+        assert!(q.mine.is_none() && q.backup.is_none() && q.loadout.is_none());
+    }
+
+    #[test]
     fn a_party_leader_waits_for_the_members_ready() {
         let t = Tables::default();
         let party = PartyQueue { leader: true, list: QueueParty { members: vec!["me".into(), "p2".into()] } };
@@ -923,7 +1027,7 @@ mod tests {
         q.opened(&mut out);
         assert_eq!(out, [QOut::Say(PartySay::Open { modes: vec![QueueMode::TwoVTwo] })]);
         out.clear();
-        q.local_locked(pick());
+        q.local_locked(pick(), None, &|_| None, &mut out);
         q.start_matchmaking(0.0, &mut out);
         assert!(out.is_empty() && !q.searching);
         assert!(q.party_say(&PartySay::Ready, "Two", 0.0, &mut out));

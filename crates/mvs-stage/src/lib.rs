@@ -3,8 +3,13 @@
 //! No window, renderer or store: the game and the editor compose with the same code. The scenery's side of the
 //! layout is applied where the scenery is read (`mvs-render`'s `scenery/layout.rs`).
 
+pub mod audio;
+pub mod camera;
 mod compose;
 mod layout;
+pub mod logic;
+pub mod package;
+pub mod scene;
 mod shipped;
 
 pub use compose::{
@@ -18,6 +23,9 @@ pub use layout::{
 pub use shipped::{
     FILES as SHIPPED_FILES, MAP_PREFIX, fingerprint, is_custom_map, is_gone_map, layout_of_map, map_name, shipped,
 };
+
+/// Private match defaults and fighter lighting for blank stages. No scenery is inherited.
+pub const BLANK_BASE: &str = "m011_largenoplat";
 
 /// The sim's name of every custom stage starts so (`Custom_<key>`): the sim enters each with an empty stage entry.
 pub const CUSTOM_PREFIX: &str = "Custom_";

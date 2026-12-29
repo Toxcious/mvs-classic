@@ -59,8 +59,13 @@ const FIRST_CHARACTER_VECTOR: u32 = 19;
 pub fn stat_tracker_count(item: &CosmeticItem, c: &Cosmetics, t: &TrackerCounts, arcade_hard: u32) -> f64 {
     let v = item.vec.unwrap_or(0);
     let of_character = |vec: u32| -> f64 {
-        let key =
-            item.char_slug.as_deref().filter(|s| !s.is_empty()).and_then(|s| c.characters.get(s)).map(|ch| &ch.key);
+        let key = item.char_slug.as_deref().filter(|s| !s.is_empty()).and_then(|slug| {
+            if mvs_protocol::fighters::is_fighter_key(slug) {
+                Some(slug)
+            } else {
+                c.characters.get(slug).map(|ch| ch.key.as_str())
+            }
+        });
         key.and_then(|k| t.characters.get(k)).map_or(0.0, |r| r[(vec - FIRST_CHARACTER_VECTOR) as usize])
     };
     match v {
@@ -101,12 +106,15 @@ mod tests {
         let mut t = TrackerCounts::default();
         t.totals.insert("TotalRingouts".into(), 7.0);
         t.characters.insert("shaggy".into(), [3.0, 4.0, 5.0, 6.0]);
+        t.characters.insert("mod.example.comet".into(), [9.0, 10.0, 11.0, 12.0]);
         let it =
             |vec: Option<u32>, ch: &str| CosmeticItem { vec, char_slug: Some(ch.into()), ..CosmeticItem::default() };
         assert_eq!(stat_tracker_count(&it(Some(2), ""), &c, &t, 9), 7.0);
         assert_eq!(stat_tracker_count(&it(Some(17), ""), &c, &t, 9), 9.0);
         assert_eq!(stat_tracker_count(&it(Some(21), "character_shaggy"), &c, &t, 9), 5.0);
         assert_eq!(stat_tracker_count(&it(None, "character_shaggy"), &c, &t, 9), 3.0);
+        assert_eq!(stat_tracker_count(&it(None, "mod.example.comet"), &c, &t, 9), 9.0);
+        assert_eq!(stat_tracker_count(&it(Some(21), "mod.example.comet"), &c, &t, 9), 11.0);
         assert_eq!(stat_tracker_count(&it(Some(20), "character_nobody"), &c, &t, 9), 0.0);
         assert_eq!(stat_tracker_count(&it(None, ""), &c, &t, 9), 0.0);
     }

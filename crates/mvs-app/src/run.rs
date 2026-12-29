@@ -11,8 +11,7 @@ use mvs_audio::tape::post::Line;
 use mvs_data::GameData;
 use mvs_render::fx::Fx;
 use mvs_render::fx::surfaces::{level_surfaces, stage_surfaces};
-use mvs_render::scenery::layout::PieceBounds;
-use mvs_render::scenery::{SceneryMatch, level_emitters};
+use mvs_render::scenery::{SceneryMatch, level_emitters_with};
 use mvs_render::warm::WarmLists;
 use mvs_sim::ai::bt::{BtBot, LAB_BOTS};
 use mvs_sim::ai::expert::{EXPERT_LEVEL, Workers};
@@ -79,11 +78,15 @@ const TOP_LAYER: i32 = 1 << 20;
 /// A match runs on an open store.
 const NO_STORE: &str = "a match runs on an open store";
 
+/// An offline stage preview can mark the current collision on the captured picture.
+pub type StageOverlay = fn(&mut [u8], [u32; 2], &Camera, &World);
+
 /// How a match runs beside what it is (the command line's capture and timing options).
 #[derive(Debug)]
 pub struct MatchOptions {
     /// `--shot`: the ticks whose frame is written as a PNG to `out`; the clock held at one step a frame.
     pub shots: Vec<u32>,
+    pub stage_overlay: Option<StageOverlay>,
     /// Where the shots and the results' shot are written.
     pub out: PathBuf,
     /// `--trace-out`: the file a replay's own trace (the Rust World's record of the match) is written to; none
@@ -116,6 +119,7 @@ impl Default for MatchOptions {
     fn default() -> MatchOptions {
         MatchOptions {
             shots: Vec::new(),
+            stage_overlay: None,
             out: PathBuf::from("."),
             trace_out: None,
             real_pace: false,
@@ -321,6 +325,7 @@ pub struct MatchLoop {
     throttle: f64,
     results_shot: Option<f64>,
     shots: Vec<u32>,
+    stage_overlay: Option<StageOverlay>,
     /// (the port's own, dev) `--film`'s path and how far the run is along it.
     film: Option<crate::film::Film>,
     /// The time the drawn frame is before the match's latest tick, s (0 or less): a filmed frame between two ticks.
@@ -421,6 +426,8 @@ pub struct MatchLoop {
     gauntlet_next: Option<Box<MatchStart>>,
     /// (the port's own) The weather's look the match draws (None: the stage as the build draws it).
     weather: Option<crate::weather::MatchWeather>,
+    /// What this round used, for the podium's rematch label.
+    modded: bool,
     /// (the port's own) The match's replay being recorded; None in a match never recorded.
     recorder: Option<crate::replay::record::Recorder>,
     /// (the port's own) A replay's controls and bar, while a replay file plays with the UI up; None in any other match.
@@ -664,7 +671,13 @@ fn end_of_game(w: &World, me: usize, usernames: &[String], peers: &[String], mod
         .map(|i| {
             let p = w.setup.players.get(i);
             EogPlayer {
-                character: w.players.get(i).map_or_else(String::new, |&f| w.names.str(w.fighter(f).ch).to_owned()),
+                character: w.players.get(i).map_or_else(String::new, |&f| {
+                    #[cfg(feature = "custom-fighters")]
+                    let key = mvs_sim::package::roster_key(w, f);
+                    #[cfg(not(feature = "custom-fighters"))]
+                    let key = w.names.str(w.fighter(f).ch);
+                    key.to_owned()
+                }),
                 skin: p.and_then(|p| p.skin.clone()).unwrap_or_default(),
                 banner: p.and_then(|p| p.banner.clone()),
                 id: peers.get(i).cloned().unwrap_or_default(),
@@ -674,7 +687,12 @@ fn end_of_game(w: &World, me: usize, usernames: &[String], peers: &[String], mod
         })
         .collect();
     EndOfGame {
-        stage: w.data.stage_key.to_string(),
+        stage: w
+            .data
+            .stage
+            .name
+            .strip_prefix(mvs_stage::CUSTOM_PREFIX)
+            .map_or_else(|| w.data.stage_key.to_string(), mvs_stage::map_name),
         seconds: u32::try_from(w.flow.match_over_tick.saturating_sub(w.flow.match_start_tick)).unwrap_or(0) / 60,
         duel_tiebreak: None,
         player_stats: Vec::new(),
@@ -751,6 +769,9 @@ pub(crate) fn map_stage(menu: &mvs_ui::bundle::Bundle, map: &str) -> std::result
 
 /// (the port's own) The stage key a menu's match on `map` (else the trace stage) loads, its weather pick's key.
 pub(crate) fn start_stage_key(menu: &mvs_ui::bundle::Bundle, map: Option<&str>) -> String {
+    if let Some(package) = map.and_then(mvs_stage::package::find) {
+        return package.map.clone();
+    }
     let stage = map.and_then(|m| map_stage(menu, m).ok()).unwrap_or_else(|| mvs_sim_trace::TRACE_STAGE.to_owned());
     mvs_render::stage::stage_key(&stage)
 }
@@ -771,6 +792,7 @@ fn load_world(
     level_kept: bool,
     prepared: Option<Box<Prepared>>,
     layout: Option<&mvs_stage::Layout>,
+    stage_pin: Option<crate::prepare::StagePin>,
     #[cfg(feature = "custom-fighters")] held: Option<&crate::packages::online::Held>,
     laps: &mut crate::perf::LoadLaps,
 ) -> Result<Loaded> {
@@ -800,7 +822,9 @@ fn load_world(
             })
         }
         _ => {
-            if let Some(m) = map {
+            if let Some(pin) = &stage_pin {
+                stage.clone_from(&pin.layout.base);
+            } else if let Some(m) = map {
                 *stage = stage_of_map(sh, m, std::mem::take(stage));
             }
             // The parts a loader thread built for this match (`crate::prepare`), when they are this start's.
@@ -818,6 +842,7 @@ fn load_world(
                 setup: setup.clone(),
                 seed,
                 stage: stage.clone(),
+                stage_pin,
                 me,
                 online: playing_online,
                 prefs: prefs.clone(),
@@ -851,11 +876,7 @@ fn load_world(
                     }
                     let mut data = key.data(store)?;
                     if let Some(l) = layout {
-                        // (the port's own) a custom stage's play shapes over its base's, from the beta's own meshes:
-                        // a mod's mesh draws but never moves a floor (the store's base, with no mod layer)
-                        let what = |e: String| Error::Match(format!("the layout {}: {e}", l.key));
-                        let b = PieceBounds::read(&store.base(), l).map_err(|e| what(e.to_string()))?;
-                        mvs_stage::apply(&mut data, l, &|p| b.get(l, p)).map_err(|e| what(e.to_string()))?;
+                        crate::prepare::apply_layout(&mut data, store, l).map_err(Error::Match)?;
                     }
                     laps.lap("data");
                     let w = key.bind(data, store).map_err(Error::Match)?;
@@ -886,13 +907,16 @@ impl MatchLoop {
         sh.map_pictures.pause();
         let load_start = Instant::now();
         let mut laps = crate::perf::LoadLaps::new();
+        let stage_pin = start.stage_pin(sh.ui.as_ref().map(|u| u.menu.as_ref())).map_err(Error::Match)?;
         let offline_rematch = start.offline_rematch();
         let MatchStart {
             mut setup,
+            custom_rules,
             mut kind,
             seed,
             mut stage,
             map,
+            agreed_stage: _,
             me,
             usernames,
             humans,
@@ -904,11 +928,11 @@ impl MatchLoop {
             #[cfg(feature = "custom-fighters")]
             fighters,
         } = start;
-        // (the port's own) a shipped custom map plays its layout; a custom stage's match is loaded here, its parts
-        // with the layout (`--stage-layout`'s, which no replay holds)
-        let own_layout = layout.is_some();
-        let layout = layout.or_else(|| map.as_deref().and_then(mvs_stage::layout_of_map).map(Arc::new));
-        if layout.is_some() {
+        // A developer layout is never prepared or recorded. A selected package goes
+        // through the normal loading job and keeps its map ID for replays and rematches.
+        let own_layout = layout.is_some() && !matches!(&kind, MatchKind::Playback { .. });
+        let layout = layout.or_else(|| stage_pin.as_ref().map(|p| p.layout.clone()));
+        if own_layout {
             prepared = None;
         }
         // (the port's own, dev) `--wheel`: the rule added to the set-up the menus made; parts prepared off the frame
@@ -956,11 +980,22 @@ impl MatchLoop {
             level_kept,
             prepared,
             layout.as_deref(),
+            stage_pin,
             #[cfg(feature = "custom-fighters")]
             fighters.as_ref(),
             &mut laps,
         )?;
         laps.lap("world");
+        if custom_rules.is_active() {
+            // A lobby with a single human runs on this machine after online agreement.
+            let local_lobby = matches!(kind, MatchKind::Default) && sh.online.is_some();
+            let recorded =
+                matches!(&kind, MatchKind::Playback { file: Some(f) } if !f.header.dependencies.rules.is_empty());
+            if !local_lobby && !recorded && !matches!(kind, MatchKind::Custom { .. } | MatchKind::Online { .. }) {
+                return Err(Error::Match("only a custom game can load selected rules".into()));
+            }
+            world.activate_rules(custom_rules).map_err(Error::Match)?;
+        }
         // (the port's own) the weather's look on the stage as loaded (`--weather` over the start's pick; a custom
         // map's own time and sky for a Default part)
         let map_own = layout
@@ -1012,15 +1047,10 @@ impl MatchLoop {
         laps.lap("fx");
         // The level's Emitter actors on the particle player, before the first step.
         if !level_kept && !fx_made {
-            match &layout {
-                // (a custom stage: the base's emitters but the hidden ones, the surfaces of the composed data)
-                Some(l) => {
-                    let mut emitters = level_emitters(store, &stage)?;
-                    emitters.retain(|e| !l.hide.contains(&e.name));
-                    fx.begin_level(&emitters, stage_surfaces(&world.data.stage))?;
-                }
-                None => fx.begin_level(&level_emitters(store, &stage)?, level_surfaces(store, &stage)?)?,
-            }
+            let emitters = level_emitters_with(store, &stage, layout.as_deref())?;
+            let surfaces =
+                if layout.is_some() { stage_surfaces(&world.data.stage) } else { level_surfaces(store, &stage)? };
+            fx.begin_level(&emitters, surfaces)?;
             laps.lap("level");
         }
         // The Lab's menu: a restart's takes over the one before it, with its camera and music (the new map's begin anew).
@@ -1068,7 +1098,8 @@ impl MatchLoop {
         let (lab, taken) = if matches!(kind, MatchKind::Lab { .. }) && replay.is_none() && sh.ui.is_some() {
             let name = usernames.first().cloned().unwrap_or_else(|| "Player".to_owned());
             let same = world.flow.same_attack_penalty;
-            let (h, t) = LabHost::new(sh, &world.setup, &name, carry, lab_ahead, same)?;
+            // The Lab keeps the selected variant ID across restarts. The world's setup names its native base.
+            let (h, t) = LabHost::new(sh, &setup, &name, carry, lab_ahead, same)?;
             #[cfg(feature = "custom-fighters")]
             let h = {
                 let mut host = h;
@@ -1253,9 +1284,16 @@ impl MatchLoop {
         if let (Some(a), Some(p)) = (&mut sh.audio, parts.as_mut()) {
             a.offer_scopes(std::mem::take(&mut p.scopes), std::mem::take(&mut p.music));
         }
-        #[cfg(feature = "custom-fighters")]
         if let Some(a) = &mut sh.audio {
-            packages.bind_audio(&world, a);
+            #[cfg(feature = "custom-fighters")]
+            let banks = packages.audio_banks(&world);
+            #[cfg(not(feature = "custom-fighters"))]
+            let banks = std::iter::empty();
+            let keep = taken.music.is_some().then_some(crate::audio::STAGE_BANK);
+            a.bind_roster(world.flow.tick.unsigned_abs(), banks, keep);
+            if let Some(m) = &match_audio {
+                m.bind_stage(a);
+            }
         }
         play(&mut sh.audio, &mut calls);
         laps.lap("scopes");
@@ -1334,14 +1372,21 @@ impl MatchLoop {
                 (widget_z(&world.data, key, "Bottom"), widget_z(&world.data, key, "Top"))
             })
             .collect();
-        // (the port's own) the match recorded: one the replay holds whole (no dev rule that writes the World between
-        // ticks, no custom stage's layout)
+        // The podium names what was played. Someone else's unused roster entry
+        // cannot change the rematch label or the finished round's record.
         #[cfg(feature = "custom-fighters")]
-        let modded = fighters.is_some() || packages.has_enabled();
+        let custom_fighters = world
+            .players
+            .iter()
+            .any(|&f| mvs_protocol::fighters::is_fighter_key(mvs_sim::package::roster_key(&world, f)));
         #[cfg(not(feature = "custom-fighters"))]
-        let modded = false;
-        let recorder = match crate::replay::record::kind_of(&kind, spectating, modded) {
-            Some(rk) if !own_layout && !o.swim_test && world.depth3d.is_none() => {
+        let custom_fighters = false;
+        let modded = custom_fighters
+            || world.custom_rules.is_active()
+            || own_layout
+            || map.as_deref().is_some_and(mvs_protocol::agreement::external_map);
+        let recorder = match crate::replay::record::kind_of(&kind, spectating, own_layout) {
+            Some(rk) if !o.swim_test && world.depth3d.is_none() => {
                 let content = sh.store().map(|s| crate::online::glue::replay_id(s.manifest())).unwrap_or_default();
                 let begin = crate::replay::record::Begin {
                     kind: rk,
@@ -1355,7 +1400,12 @@ impl MatchLoop {
                     content,
                     data: sh.data.clone(),
                 };
-                crate::replay::record::Recorder::new(begin, &world)
+                crate::replay::record::Recorder::for_match(
+                    begin,
+                    &world,
+                    #[cfg(feature = "custom-fighters")]
+                    Some(&packages),
+                )
             }
             _ => None,
         };
@@ -1455,6 +1505,7 @@ impl MatchLoop {
             throttle: o.throttle.max(1.0),
             results_shot: o.results_shot,
             shots,
+            stage_overlay: o.stage_overlay,
             film: o.film.clone(),
             film_back: 0.0,
             out: o.out.clone(),
@@ -1503,6 +1554,7 @@ impl MatchLoop {
             gauntlet_screen: crate::gauntlet::Screen::None,
             gauntlet_next: None,
             weather,
+            modded,
             recorder,
         })
     }
@@ -1632,7 +1684,7 @@ impl MatchLoop {
         // (the loader's warm read the same bundle and the same World's fighters: it holds for a HUD made again)
         let warmed = made.as_ref().and_then(|m| m.warmed);
         let (hud_bundle, hud) = match made {
-            Some(m) if m.setup == hud_setup => (m.bundle, m.hud),
+            Some(m) if m.setup == hud_setup && world.custom_rules.mode().is_none() => (m.bundle, m.hud),
             other => {
                 let bundle = match other {
                     Some(m) => m.bundle,
@@ -1701,10 +1753,18 @@ impl MatchLoop {
         let t0 = Instant::now();
         let held = self.world.holding();
         let Some(recorded) = self.step(sh)? else { return Ok(()) };
-        #[cfg(feature = "custom-fighters")]
         if self.world.script_failed() {
-            sh.session.main_menu.note = mvs_ui::menu::custom_text::FIGHTER_FAILED.to_owned();
-            eprintln!("mvs: {}", sh.session.main_menu.note);
+            let reason = mvs_ui::menu::custom_text::MOD_SCRIPT_FAILED;
+            eprintln!("mvs: {reason}");
+            if matches!(self.ticks, Ticks::File(_)) {
+                sh.session.replays.watch_error = Some(reason.into());
+            } else {
+                sh.session.main_menu.note = reason.to_owned();
+                // A lobby with one human runs locally. Leave without submitting a result.
+                if let Some(hub) = &sh.online {
+                    hub.borrow_mut().local_over(None);
+                }
+            }
             self.phase = Phase::Over;
             self.to_results = false;
             return Ok(());
@@ -2792,12 +2852,6 @@ impl MatchLoop {
         {
             s.player.release();
         }
-        // The online plan retains the admitted set, including when both players picked beta fighters.
-        // An online lobby with one peer can play a Default match.
-        #[cfg(feature = "custom-fighters")]
-        let modded = matches!(self.kind, MatchKind::Online { .. } | MatchKind::Default) && self.packages.has_enabled();
-        #[cfg(not(feature = "custom-fighters"))]
-        let modded = false;
         let arcade = matches!(self.kind, MatchKind::Arcade);
         let again = self.gauntlet_next.take();
         let then = match std::mem::take(&mut self.kind) {
@@ -2823,7 +2877,7 @@ impl MatchLoop {
             return Ok(Some(then));
         }
         // (the results screen follows, and the end after it)
-        let mut eog = end_of_game(&self.world, self.me, &self.usernames, &peers, modded);
+        let mut eog = end_of_game(&self.world, self.me, &self.usernames, &peers, self.modded);
         if let Some(s) = self.player_stats.take() {
             eog.duel_tiebreak = s.tiebreak.map(|t| match t {
                 Tiebreak::LowerDamage => DuelTiebreak::LowerDamage,
@@ -2884,8 +2938,12 @@ impl MatchLoop {
     /// The back buffer of the shot's tick written as `<out>/shot-<tick>.png`.
     fn shot(&mut self, sh: &mut Shell) -> Result<()> {
         let tick = self.shots.remove(0);
-        let px = sh.renderer.as_ref().expect(NO_STORE).read_back(sh.swap.back_buffer())?;
+        let mut px = sh.renderer.as_ref().expect(NO_STORE).read_back(sh.swap.back_buffer())?;
         let [w, h] = sh.swap.size;
+        if let Some(draw) = self.stage_overlay {
+            // A preview captures one fixed tick without a cinematic camera or interpolation.
+            draw(&mut px, [w, h], &self.cam.camera(1.0), &self.world);
+        }
         let path = self.out.join(format!("shot-{tick}.png"));
         mvs_render::image::write_png(&path, w, h, &px).map_err(Error::Match)?;
         eprintln!("mvs: {}", path.display());

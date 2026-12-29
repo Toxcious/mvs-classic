@@ -761,14 +761,21 @@ fn the_analysis_switch_says_where_it_cannot_run() {
     s.remove(&mut e.run(&mut lab));
 }
 
-/// (the port's own) The map tile opens the stage select screen over the Lab's maps; a card's pick goes to the Lab's
-/// config with the layout on show and closes the screen, and the Lab's match stays behind it (no backdrop asked).
+/// The map tile opens the live selector. Both built-in variants and downloaded copies send their
+/// exact map ID back to the Lab without changing the hazard switch.
 #[test]
 fn the_map_tile_opens_the_stage_select_screen_and_its_pick_goes_to_the_config() {
     use mvs_ui::menu::scene::SceneCmd;
     use mvs_ui::menu::screens::stage_select::StageSelect;
     use mvs_ui::menu::widgets::controls::interactor::{set_focused, submit};
     let Some(mut e) = env() else { return };
+    let data = Arc::get_mut(&mut e.bundle).unwrap().menu.as_mut().unwrap();
+    let copy = "map_stage_moonbridge_copy";
+    let mut stage = data.maps["map_custom_moonbridge"].clone();
+    stage.display_name = "Moonbridge Copy".into();
+    stage.slug = copy.into();
+    data.maps.insert(copy.into(), stage);
+    data.offline_maps_local.push(copy.into());
     let mut lab = fake();
     let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1600, 900]);
     let mut s = MenuScreen::new(view, &mut e.run(&mut lab));
@@ -818,6 +825,25 @@ fn the_map_tile_opens_the_stage_select_screen_and_its_pick_goes_to_the_config() 
     assert!(s.view.manager.get_modal("mapSelector").is_none(), "a pick closes the screen");
     assert_eq!(lab.config.selected_map, want, "the pick is the Lab's map");
     assert!(lab.config.allow_hazards, "the map pick keeps the hazards switch");
+    press(&mut s, &mut e, &mut lab, tile);
+    tick(&mut s, &mut e, &mut lab, 4.5);
+    let m = s.view.manager.get_modal("mapSelector").unwrap();
+    let card = s
+        .with_cx(&mut e.run(&mut lab), |cx| {
+            cx.visit::<StageSelect, _>(m, |st, _| {
+                let b = st.board()?;
+                let (k, _) = b.find(copy)?;
+                assert_ne!(k, b.find("map_custom_moonbridge")?.0);
+                Some(st.interactors()?.cards[k + 1])
+            })
+        })
+        .flatten()
+        .expect("an enabled copy in the Lab selector");
+    press(&mut s, &mut e, &mut lab, card);
+    tick(&mut s, &mut e, &mut lab, 5.);
+    assert_eq!(lab.config.selected_map, copy);
+    assert!(lab.config.allow_hazards);
+    assert!(s.view.manager.get_modal("mapSelector").is_none());
     let asked = s.view.take_scene_cmds().into_iter().any(|c| matches!(c, SceneCmd::Backdrop(Some(_))));
     assert!(asked, "the Lab's stage select asks the live backdrop");
     s.with_cx(&mut e.run(&mut lab), |cx| cx.visit::<LabPauseMenu, _>(menu, |m, cx| m.hidden(cx)));

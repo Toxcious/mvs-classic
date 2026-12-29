@@ -16,6 +16,7 @@ use mvs_net::link::relay::key::RelayKey;
 use mvs_net::link::relay::{ClientOptions, RelayClient};
 use mvs_net::service::page::PageId;
 use mvs_net::service::{NetService, ServiceConfig, ServiceOptions};
+use mvs_protocol::online::{QueueBackup, QueueFoundMsg};
 use mvs_protocol::version::PROTOCOL;
 use mvs_relay::server::{Options, start_relay};
 use serde_json::{Value, json};
@@ -460,30 +461,36 @@ fn a_party_of_one_queues_solo_and_its_ticket_stands_when_it_leaves_the_party() {
     assert!(offs.is_empty(), "a solo ticket is not taken out by the party: {offs:?}");
 }
 
-/// Two independent pairs in one relay queue. Only the gameplay bytes decide whether two
-/// catalogs match. Each list must travel through multiple channel-0 packets.
+/// A full join travels through the service's RTT rewrite, then channel 0 in
+/// both directions. The last row differs on each side and must stay local.
 #[test]
-fn gameplay_sets_partition_the_relay_queue_even_on_builtin_picks() {
+fn full_catalogs_cross_the_relay_and_only_shared_rows_come_back() {
+    use mvs_protocol::agreement::MAX_STAGES;
     use mvs_protocol::fighters::{FighterRow, MAX_FIGHTERS};
     use mvs_protocol::messages::ClientMessage;
     use mvs_protocol::online::QueueMode;
-    let mut w = World::at(4, format!("127.0.0.1:{}", relay()));
-    for i in 0..4 {
+    use mvs_protocol::queue_rules::QueueStage;
+    let mut w = World::at(2, format!("127.0.0.1:{}", relay()));
+    let fighter = |n: usize| format!("mod.test.player{n:02}");
+    let map = |n: usize| format!("map_stage_arena{n:02}");
+    for i in 0..2 {
         open_queue(&mut w, i, &format!("Player{i}"));
         let mut fighters = (0..MAX_FIGHTERS)
             .map(|n| FighterRow {
-                id: format!("mod.test.player{n}"),
+                id: fighter(n),
                 name: format!("Player{i}"),
                 version: 1,
-                page: format!("https://example.org/{i}"),
+                page: String::new(),
                 play: "a".repeat(64),
             })
             .collect::<Vec<_>>();
-        if i % 2 == 1 {
+        let mut stages = (0..MAX_STAGES)
+            .map(|n| QueueStage { map: map(n), revision: "c".repeat(64), modes: vec![QueueMode::OneVOne] })
+            .collect::<Vec<_>>();
+        if i == 1 {
             fighters.last_mut().unwrap().play = "b".repeat(64);
-        }
-        if i >= 2 {
             fighters.reverse();
+            stages.last_mut().unwrap().revision = "d".repeat(64);
         }
         let text = ClientMessage::QueueJoin {
             modes: vec![QueueMode::OneVOne],
@@ -491,38 +498,174 @@ fn gameplay_sets_partition_the_relay_queue_even_on_builtin_picks() {
             skin: String::new(),
             compat: "ctest.1".into(),
             fighters,
+            stages,
+            stock: [1; 4],
             loadout: None,
+            backup: None,
             party: None,
-            draw: None,
+            draw: Some(7919),
             rtt: None,
         }
         .text();
+        assert!(text.starts_with(r#"{"t":"queue.join""#));
         assert!(text.len() > 4096);
         w.post(i, json!({"t":"msg", "text":text}));
     }
-    let found = all_found(&mut w, 15000).expect("two compatible pairs");
-    for (i, pair) in found.iter().enumerate() {
-        let mut expected = vec![w.all[i].id.clone(), w.all[i ^ 2].id.clone()];
-        expected.sort();
-        assert_eq!(humans(pair), (expected, 0));
+    let found = all_found(&mut w, 15000).expect("different catalogs still pair");
+    assert_eq!(found[0]["match"], found[1]["match"]);
+    for m in found {
+        let found: QueueFoundMsg = serde_json::from_value(m).unwrap();
+        assert!(!found.repick);
+        assert_eq!(found.fighters.len(), MAX_FIGHTERS - 1);
+        assert_eq!(found.stages.len(), MAX_STAGES - 1);
+        for (n, row) in found.fighters.iter().enumerate() {
+            assert_eq!(row.id, fighter(n));
+            assert_eq!(row.play, "a".repeat(64));
+        }
+        for (n, row) in found.stages.iter().enumerate() {
+            assert_eq!(row.map, map(n));
+            assert_eq!(row.revision, Some("c".repeat(64)));
+        }
+    }
+    // Both players search again with a fresh draw and no enabled mods.
+    // Keep the same pages and connections to catch a stale set on either side.
+    for i in 0..2 {
+        w.say(
+            i,
+            json!({
+                "t":"queue.join","modes":["1v1"],"character":"shaggy","skin":"",
+                "compat":"ctest.1","draw":9271
+            }),
+        );
+    }
+    assert!(w.until(15000, |w| w.all.iter().all(|p| p.msgs("queue.found").len() == 2)));
+    for p in &w.all {
+        assert_eq!(p.msgs("welcome").len(), 1);
+        let next: QueueFoundMsg = serde_json::from_value(p.msgs("queue.found").pop().unwrap()).unwrap();
+        assert_eq!(next.draw, Some(9271));
+        assert!(next.fighters.is_empty() && next.stages.is_empty() && !next.repick);
     }
 }
 
+/// The client needs the queue acknowledgement immediately, even when the host
+/// must wait for the priority window to expire before revealing the backup.
 #[test]
-fn different_gameplay_sets_cancel_the_search_for_both_party_members() {
-    party_refusal(
-        "ctest.1",
-        json!([{"id":"mod.test.hero","name":"Hero","version":1,"play":"a".repeat(64)}]),
-        "fighters",
+fn a_backup_survives_the_priority_window_on_the_same_relay_connection() {
+    let mut w = World::at(2, format!("127.0.0.1:{}", relay()));
+    queue(&mut w, 0, "First", &["1v1"], 7919);
+    open_queue(&mut w, 1, "Second");
+    let sent = Instant::now();
+    w.say(
+        1,
+        json!({
+            "t":"queue.join","modes":["1v1"],"compat":"ctest.1","draw":7920,
+            "character":"mod.test.hero","skin":"",
+            "fighters":[{"id":"mod.test.hero","name":"Hero","version":1,"play":"a".repeat(64)}],
+            "backup":{"character":"velma","skin":"BackupSkin"}
+        }),
     );
+    assert!(w.until(5000, |w| w.all.iter().all(|p| p.msgs("queue.state").iter().any(|m| m["on"] == true))));
+    let found = all_found(&mut w, 15_000).expect("fallback without another join");
+    assert!(sent.elapsed() >= Duration::from_secs(10));
+    assert_eq!(found[0]["match"], found[1]["match"]);
+    let slot = usize::try_from(found[1]["me"].as_u64().unwrap()).unwrap();
+    for (p, msg) in w.all.iter().zip(found) {
+        assert_eq!(p.msgs("welcome").len(), 1);
+        assert!(p.msgs("pm.begin").is_empty() && p.last("closed").is_none());
+        assert_eq!(msg["players"][slot]["character"], "velma");
+        assert_eq!(msg["players"][slot]["skin"], "BackupSkin");
+    }
+}
+
+/// The party's second member is the only one with the custom fighter.
+fn party_with_an_unavailable_pick(backup: Option<QueueBackup>) -> (World, Vec<QueueFoundMsg>) {
+    let mut w = World::at(4, format!("127.0.0.1:{}", relay()));
+    w.post(0, presence("Leader"));
+    w.post(1, presence("Member"));
+    w.run(300);
+    assert!(form(&mut w, 0, 1));
+    let members = vec![w.all[0].id.clone(), w.all[1].id.clone()];
+    queue_with(&mut w, 0, "Leader", &["2v2"], 7919, Some(&members));
+    open_queue(&mut w, 1, "Member");
+    let mut join = json!({
+        "t":"queue.join","modes":["2v2"],"compat":"ctest.1",
+        "party":{"members":members},"character":"mod.test.hero","skin":"HeroSkin",
+        "loadout":{"taunts":["HeroTaunt"],"ringOut":"HeroRing"},
+        "fighters":[{"id":"mod.test.hero","name":"Hero","version":1,"play":"a".repeat(64)}],
+        "stages":[{"map":"map_stage_arena","revision":"a".repeat(64),"modes":["2v2"]}],
+        "stock":[1,1,1,1]
+    });
+    if let Some(pick) = backup {
+        join["backup"] = json!(pick);
+    }
+    w.say(1, join);
+    queue(&mut w, 2, "Third", &["2v2"], 3 * 7919);
+    queue(&mut w, 3, "Fourth", &["2v2"], 4 * 7919);
+    let found = all_found(&mut w, 20000).expect("the party and two solos");
+    let found = found.into_iter().map(|m| serde_json::from_value(m).unwrap()).collect();
+    (w, found)
+}
+
+#[test]
+fn a_party_can_match_stock_players_and_repick_an_unavailable_fighter() {
+    let (mut w, found) = party_with_an_unavailable_pick(None);
+    assert!(w.until(5000, |w| w.all.iter().all(|p| !p.msgs("pm.begin").is_empty())));
+    for found in found {
+        assert!(found.repick && found.fighters.is_empty() && found.stages.is_empty());
+        for player in found.players {
+            assert_eq!(player.character, if player.id == w.all[1].id { "" } else { "shaggy" });
+        }
+    }
+    assert!(w.all[..2].iter().all(|p| p.party_size() == 2));
+    assert!(w.all.iter().all(|p| !off(p, "fighters") && p.msgs("pm.begin")[0]["rematch"].is_null()));
+}
+
+#[test]
+fn only_the_party_member_with_an_unavailable_fighter_uses_their_backup() {
+    use mvs_protocol::loadout::NetLoadout;
+    let backup = QueueBackup {
+        character: "velma".into(),
+        skin: "BackupSkin".into(),
+        loadout: Some(NetLoadout {
+            taunts: vec!["BackupTaunt".into()],
+            ring_out: "BackupRing".into(),
+            ..NetLoadout::default()
+        }),
+    };
+    let (mut w, found) = party_with_an_unavailable_pick(Some(backup));
+    let slot = found[1].me as usize;
+    for m in &found {
+        assert_eq!(m.match_id, found[0].match_id);
+        assert!(!m.repick && m.fighters.is_empty() && m.stages.is_empty());
+        assert_eq!(m.players.len(), 4);
+        assert_eq!(m.players[slot].id, w.all[1].id);
+        assert_eq!(m.players[slot].team, m.players[found[0].me as usize].team);
+        for (i, player) in m.players.iter().enumerate() {
+            assert_eq!(player.character, if i == slot { "velma" } else { "shaggy" });
+            assert_eq!(player.skin, if i == slot { "BackupSkin" } else { "" });
+        }
+    }
+    // No second fighter selection. All four can submit perks immediately.
+    for i in 0..4 {
+        w.say(i, json!({"t":"pm.perks","perks":[]}));
+    }
+    assert!(w.until(5000, |w| w.all.iter().all(|p| !p.msgs("match.start").is_empty())));
+    for p in &w.all {
+        assert!(p.msgs("pm.begin").is_empty());
+        assert_eq!(p.msgs("pm.ready").len(), 4);
+        let start = p.msgs("match.start").pop().unwrap();
+        assert_eq!(start["match"], found[0].match_id);
+        let member = &start["setup"]["players"][slot];
+        assert_eq!(member["character"], "velma");
+        assert_eq!(member["skin"], "BackupSkin");
+        assert_eq!(member["taunts"][0], "BackupTaunt");
+        assert_eq!(member["ringOut"], "BackupRing");
+    }
+    assert!(w.all[..2].iter().all(|p| p.party_size() == 2));
 }
 
 #[test]
 fn different_compat_ids_cancel_the_search_for_both_party_members() {
-    party_refusal("ctest.2", json!([]), "compat");
-}
-
-fn party_refusal(compat: &str, fighters: Value, why: &str) {
     let mut w = World::at(2, format!("127.0.0.1:{}", relay()));
     w.post(0, presence("Leader"));
     w.post(1, presence("Member"));
@@ -534,11 +677,10 @@ fn party_refusal(compat: &str, fighters: Value, why: &str) {
     w.say(
         1,
         json!({
-            "t":"queue.join", "modes":["2v2"], "compat":compat,
-            "party":{"members":members}, "character":"shaggy","skin":"",
-            "fighters":fighters
+            "t":"queue.join", "modes":["2v2"], "compat":"ctest.2",
+            "party":{"members":members}, "character":"shaggy","skin":""
         }),
     );
-    assert!(w.until(5000, |w| w.all.iter().all(|p| off(p, why))));
+    assert!(w.until(5000, |w| w.all.iter().all(|p| off(p, "compat"))));
     assert!(w.all.iter().all(|p| p.party_size() == 2 && p.msgs("queue.found").is_empty()));
 }

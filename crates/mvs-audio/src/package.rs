@@ -1,4 +1,4 @@
-//! Match-local events and clip cues. The rig owns the media, the audio thread
+//! Match-local events and clip cues. The rig or stage owns the media, the audio thread
 //! receives only the chosen sample. Selection never advances the match or bank RNG.
 use crate::{
     Audio, Cmd, Key, V3,
@@ -44,7 +44,8 @@ impl Pcm16 {
 
 // The first two routes retain the legacy effect and voice choices. Keep
 // these in Mix order for the pause mask and native volume hierarchy.
-pub(crate) const BUSES: [u32; 5] = [1_799_302_694, 1_199_225_261, 3_255_596_341, 3_518_625_407, 3_406_152_838];
+pub(crate) const BUSES: [u32; 6] =
+    [1_799_302_694, 1_199_225_261, 3_255_596_341, 3_518_625_407, 3_406_152_838, 2_054_245_787];
 
 /// Only fixed routes can be addressed, never an arbitrary bus in the store.
 #[derive(Clone, Copy, Debug, serde::Deserialize, PartialEq, Eq)]
@@ -55,6 +56,9 @@ pub enum Mix {
     Fighter,
     Effort,
     Announcer,
+    /// Only a stage's track can request the native music route.
+    #[serde(skip)]
+    Music,
 }
 
 impl Mix {
@@ -120,6 +124,8 @@ pub struct Level {
     pub reverb_db: Option<f32>,
     pub envelope: [[f32; 2]; 6],
     pub points: u8,
+    /// PCM frame to return to after the first pass through a loop.
+    pub loop_start: u32,
 }
 
 impl Level {
@@ -325,19 +331,49 @@ impl Bindings {
 impl Audio {
     /// Called before a match's first posts, including after a package reload.
     pub fn bind_packages<'a>(&mut self, tick: u32, banks: impl Iterator<Item = (i32, &'a Arc<Bank>)>) {
+        self.bind_roster(tick, banks, None);
+    }
+
+    /// The Lab's reset and kept-level swap already stop everything outside
+    /// the stage group. Retain the stage's bank and cue clock, even when the
+    /// old or new roster has no package fighters. An unfiltered sample stop
+    /// here would also kill the music and loops that the group kept.
+    pub fn bind_roster<'a>(
+        &mut self,
+        tick: u32,
+        banks: impl Iterator<Item = (i32, &'a Arc<Bank>)>,
+        keep_stage: Option<i32>,
+    ) {
         let clearing = !self.packages.owners.is_empty();
-        if clearing {
+        let kept = keep_stage.and_then(|id| self.packages.owners.remove_entry(&id));
+        if clearing && kept.is_none() {
             self.send(tick, Cmd::StopLabSample { owner: None });
         }
         self.packages = Bindings::default();
+        if let Some((id, stage)) = kept {
+            self.packages.owners.insert(id, stage);
+        }
         for (owner, bank) in banks {
-            self.packages.owners.insert(
-                owner,
-                Owner { bank: Arc::downgrade(bank), high: 0, events: BTreeMap::new(), clips: BTreeMap::new() },
-            );
+            self.attach_bank(owner, bank);
         }
         if clearing || !self.packages.owners.is_empty() {
             self.send(tick, Cmd::HoldLabSamples(false));
+        }
+    }
+
+    /// Add a stage's bank after the roster has been bound. Installing a
+    /// different match still clears both sets of bindings in bind_packages.
+    pub fn attach_bank(&mut self, owner: i32, bank: &Arc<Bank>) {
+        self.packages.owners.insert(
+            owner,
+            Owner { bank: Arc::downgrade(bank), high: 0, events: BTreeMap::new(), clips: BTreeMap::new() },
+        );
+    }
+
+    /// Explicit replay seeks move the cue clock. Rollback never calls this.
+    pub fn seek_bank(&mut self, owner: i32, tick: u32) {
+        if let Some(bank) = self.packages.owners.get_mut(&owner) {
+            bank.high = tick;
         }
     }
 
@@ -579,6 +615,57 @@ mod tests {
         assert_eq!(play.repeat_frames, Some(crate::RATE));
         let Cmd::StopLabEvent { owner, emitter, event, fade_ms } = commands.pop().unwrap().cmd else { panic!() };
         assert_eq!((owner, emitter, Some(event), fade_ms), (5, 5, play.event, 80));
+        assert!(commands.pop().is_err());
+    }
+
+    #[test]
+    fn stage_bank_coexists_with_fighters_and_only_rearms_after_a_seek() {
+        let (mut audio, mut commands) = crate::tests::bare(Default::default());
+        let mut data = Bank::default();
+        data.samples.insert(1, (Arc::new(Pcm16::Mono(Box::new([1]))), String::new()));
+        data.events.insert("pkg_sound".into(), vec![Event { variants: vec![1], ..event() }]);
+        let fighter = Arc::new(data);
+        let mut stage = Bank::default();
+        stage.samples.insert(1, (Arc::new(Pcm16::Mono(Box::new([2]))), String::new()));
+        stage.events.insert("pkg_sound".into(), vec![Event { variants: vec![1], ..event() }]);
+        let stage = Arc::new(stage);
+        audio.bind_packages(0, [(5, &fighter)].into_iter());
+        audio.attach_bank(5020, &stage);
+        assert!(matches!(commands.pop().unwrap().cmd, Cmd::HoldLabSamples(false)));
+        let post = |tick, owner| Line { tick, call: Call::PostSure { ev: "pkg_sound".into(), owner } };
+        for (id, bank) in [(5, &fighter), (5020, &stage)] {
+            audio.call(&post(24, id)).unwrap();
+            let Cmd::LabSample(s) = commands.pop().unwrap().cmd else { panic!() };
+            assert!(Arc::ptr_eq(&s.samples, &bank.samples[&1].0));
+        }
+        audio.call(&post(12, 5020)).unwrap();
+        assert!(commands.pop().is_err());
+        audio.seek_bank(5020, 10);
+        audio.call(&post(12, 5020)).unwrap();
+        audio.call(&post(12, 5)).unwrap();
+        assert!(matches!(commands.pop().unwrap().cmd, Cmd::LabSample(s) if s.owner == 5020));
+        assert!(commands.pop().is_err());
+        // Respawn without a custom fighter. The old fighter goes away, a
+        // rewound cue stays suppressed, and a fresh stage cue still plays.
+        audio.bind_roster(13, std::iter::empty(), Some(5020));
+        assert!(matches!(commands.pop().unwrap().cmd, Cmd::HoldLabSamples(false)));
+        audio.call(&post(25, 5)).unwrap();
+        audio.call(&post(11, 5020)).unwrap();
+        assert!(commands.pop().is_err());
+        audio.call(&post(25, 5020)).unwrap();
+        assert!(matches!(commands.pop().unwrap().cmd, Cmd::LabSample(s) if s.owner == 5020));
+        // A kept map's new match attaches the stage at its new tick 0.
+        audio.bind_roster(0, [(6, &fighter)].into_iter(), Some(5020));
+        audio.attach_bank(5020, &stage);
+        assert!(matches!(commands.pop().unwrap().cmd, Cmd::HoldLabSamples(false)));
+        for owner in [5020, 6] {
+            audio.call(&post(0, owner)).unwrap();
+            assert!(matches!(commands.pop().unwrap().cmd, Cmd::LabSample(s) if s.owner == owner));
+        }
+        audio.bind_packages(0, std::iter::empty());
+        assert!(matches!(commands.pop().unwrap().cmd, Cmd::StopLabSample { owner: None }));
+        assert!(matches!(commands.pop().unwrap().cmd, Cmd::HoldLabSamples(false)));
+        audio.call(&post(25, 5020)).unwrap();
         assert!(commands.pop().is_err());
     }
 

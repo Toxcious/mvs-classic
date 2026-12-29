@@ -148,7 +148,7 @@ fn post_event(ctl: &mut Ctl, acts: &[Id], opts: &Opts, now: u64, out: &mut Out) 
 // the kill behaviour is not judged against the threshold while paused; a muted bus's voices lose their aux sends
 // too.
 fn pause_all(ctl: &mut Ctl, except: &[Id], now: u64, out: &mut Out) {
-    #[cfg(feature = "custom-fighters")]
+    #[cfg(feature = "package-audio")]
     for (i, bus) in crate::package::BUSES.into_iter().enumerate() {
         if !bus_under(ctl, Some(bus), except) {
             ctl.package_paused[i] = true;
@@ -183,7 +183,7 @@ fn pause_all(ctl: &mut Ctl, except: &[Id], now: u64, out: &mut Out) {
 /// Resume All: the paused voices go on (one paused before its start at its moved start), the state transitions
 /// take the time they were held with.
 fn resume_all(ctl: &mut Ctl, now: u64, out: &mut Out) {
-    #[cfg(feature = "custom-fighters")]
+    #[cfg(feature = "package-audio")]
     ctl.package_paused.fill(false);
     let t = secs(now);
     for i in 0..ctl.voices.list.len() {
@@ -212,7 +212,7 @@ pub fn stop_key(ctl: &mut Ctl, key: Key, fade: f64, curve: Option<Curve>, now: u
     stop_where(ctl, &|w: &Who| w.key == Some(key), fade, 0.0, true, curve, secs(now), out);
 }
 
-#[cfg(all(test, feature = "custom-fighters"))]
+#[cfg(all(test, feature = "package-audio"))]
 #[test]
 fn package_pause_honors_bus_exceptions_and_resume() {
     use std::sync::Arc;
@@ -221,8 +221,9 @@ fn package_pause_honors_bus_exceptions_and_resume() {
     let mut ctl = Ctl::new(init, mirror, crate::ctl::Rng::Seeded(0));
     let (mut notes, _rx) = rtrb::RingBuffer::new(8);
     let mut out = Out { controls: &mut Vec::with_capacity(16), notes: &mut notes };
-    pause_all(&mut ctl, &[crate::package::BUSES[1]], 0, &mut out);
-    assert_eq!(ctl.package_paused, [true, false, true, true, true]);
+    let music = crate::package::BUSES[crate::package::Mix::Music as usize];
+    pause_all(&mut ctl, &[crate::package::BUSES[1], music], 0, &mut out);
+    assert_eq!(ctl.package_paused, [true, false, true, true, true, false]);
     resume_all(&mut ctl, 512, &mut out);
     assert!(!ctl.package_paused.iter().any(|&p| p));
 }

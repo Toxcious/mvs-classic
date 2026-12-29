@@ -381,6 +381,7 @@ impl Renderer {
     /// The pass-through platforms as the World's tick left them (SceneryRun::platforms): after
     /// every world tick, of a World whose stage is the scenery's alone.
     pub fn scenery_platforms(&mut self, w: &World) {
+        self.stage_motion(w);
         if let Some(s) = &mut self.scenery {
             s.platforms(w);
         }

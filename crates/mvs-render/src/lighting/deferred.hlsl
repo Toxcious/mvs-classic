@@ -220,7 +220,7 @@ float2 PreIntegrated(float2 uv)
     return lerp(lerp(t00, t10, f.x), lerp(t01, t11, f.x), f.y);
 }
 
-float4 MainPS(float4 Svp : SV_Position) : SV_Target0
+float4 Shade(float4 Svp, bool creatorStage)
 {
     int3 px = int3(Svp.xy, 0);
     float4 g = GBufferB.Load(px);
@@ -251,6 +251,14 @@ float4 MainPS(float4 Svp : SV_Position) : SV_Target0
         Light l = Lights[i];
         float3 L = l.DirectionExponent.xyz;
         float3 Src = float3(l.Source.xy, l.ColorSpecular.w);
+        // The build's character and scenery lights can be very strong (e.g. 30 on
+        // Sky Arena). Limit each directional's intensity only for native stage pixels.
+        // Leave the hue, point lights and reflection environment intact.
+        if (creatorStage && Model == 15)
+        {
+            float peak = max(l.ColorSpecular.r, max(l.ColorSpecular.g, l.ColorSpecular.b));
+            l.ColorSpecular.rgb *= 1.1 / max(1.1, peak);
+        }
         Lit += l.ColorSpecular.rgb * DeferredLight(N, V, L, 0.5, 1.0, Src, Diffuse, Spec, a, a2, dot(N, L), 1.0);
     }
 
@@ -393,4 +401,14 @@ float4 MainPS(float4 Svp : SV_Position) : SV_Target0
         Lit += max(Ibl.rgb * (Spec * ab.x + clamp(50.0 * Spec.g, 0.0, 1.0) * ab.y), 0.0);
     }
     return float4(Lit, 0.0);
+}
+
+float4 MainPS(float4 Svp : SV_Position) : SV_Target0
+{
+    return Shade(Svp, false);
+}
+
+float4 StagePS(float4 Svp : SV_Position) : SV_Target0
+{
+    return Shade(Svp, true);
 }

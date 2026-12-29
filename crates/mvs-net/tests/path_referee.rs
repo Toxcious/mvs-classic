@@ -447,8 +447,7 @@ fn two(near: bool, no_epic: bool) -> (Vec<P>, MemoryNet, Instant) {
     (ps, net, epoch)
 }
 
-/// Both players into one 1v1 of the relay's queue, to its queue.found (a queue's pre-match is its perks alone).
-fn queue_to_pm(ps: &mut [P], net: &MemoryNet, epoch: Instant) {
+fn open_queue(ps: &mut [P], net: &MemoryNet, epoch: Instant) {
     for p in ps.iter_mut() {
         p.post(NetRequest::Open(SessionTarget::Queue), epoch);
     }
@@ -457,6 +456,11 @@ fn queue_to_pm(ps: &mut [P], net: &MemoryNet, epoch: Instant) {
         p.say("hello", json!({}), epoch);
     }
     until(ps, net, epoch, 5000.0, "welcome", |ps| ps.iter().all(|p| p.has("welcome", |_| true)));
+}
+
+/// Both players into one 1v1 of the relay's queue, to its queue.found.
+fn queue_to_pm(ps: &mut [P], net: &MemoryNet, epoch: Instant) {
+    open_queue(ps, net, epoch);
     for (i, p) in ps.iter_mut().enumerate() {
         let draw = 7919 * (u32::try_from(i).expect("a player") + 1);
         let join = json!({ "modes": ["1v1"], "character": "shaggy", "skin": "", "compat": "ctest.1", "draw": draw });
@@ -961,6 +965,86 @@ fn named(m: &Value) -> bool {
     m["referee"] == -1 && m["server"].is_string()
 }
 
+/// The main server agrees on mods. A separate relay only needs the same format for tickets and inputs.
+/// Set MVS_TEST_MATCH_42_PORT to exercise a running 0.5.0 binary. Accept only a loopback port and verify
+/// its reported versions and identity, so neither a newer binary nor a fallback to the main can pass.
+#[test]
+fn a_modded_queue_match_uses_a_format_two_secondary() {
+    use mvs_net::link::relay::{RelayProbe, probe_relay};
+    use mvs_protocol::version::MATCH_FORMAT;
+    let (near, expected) = match std::env::var("MVS_TEST_MATCH_42_PORT") {
+        Ok(port) => {
+            let port = port.parse::<u16>().expect("a numeric loopback port");
+            assert_ne!(port, 0);
+            (format!("127.0.0.1:{port}"), 42)
+        }
+        Err(std::env::VarError::NotPresent) => (relay(), PROTOCOL),
+        Err(e) => panic!("cannot read the secondary port: {e}"),
+    };
+    let probe = probe_relay(&near, &ClientOptions::new("mvs-test 0", Instant::now()));
+    let RelayProbe::Found { relay: server, proto, matches, .. } = probe else { panic!("secondary: {probe:?}") };
+    assert_eq!(proto, Some(expected));
+    assert_eq!(matches, Some(MATCH_FORMAT));
+    assert_eq!(MATCH_FORMAT, 2);
+    eprintln!("queue protocol {PROTOCOL}, secondary protocol {expected}, match format {MATCH_FORMAT}");
+
+    let (mut ps, net, epoch) = with_a_server(&near, &[false, false]);
+    open_queue(&mut ps, &net, epoch);
+    let hero = "mod.test.hero";
+    let bridge = json!({"map":"map_stage_bridge", "revision":"a".repeat(64)});
+    for (i, p) in ps.iter_mut().enumerate() {
+        assert!(p.has("server", |m| m["proto"] == PROTOCOL));
+        // These draws select the bridge from one stock map and two shared stages.
+        let draw = [7919, 15838][i];
+        let join = json!({
+            "modes":["1v1"], "character":hero, "skin":"", "compat":"ctest.1", "draw":draw,
+            "fighters":[{"id":hero, "play":"b".repeat(64), "name":"Hero", "version":1}],
+            "stock":[1,1,1,1],
+            "stages":[
+                {"map":bridge["map"], "revision":bridge["revision"], "modes":["1v1"]},
+                {"map":"map_stage_tower", "revision":"c".repeat(64), "modes":["1v1"]}
+            ]
+        });
+        p.say("queue.join", join, epoch);
+    }
+    until(&mut ps, &net, epoch, 25000.0, "queue.found", |ps| ps.iter().all(|p| p.has("queue.found", |_| true)));
+    path_names_a_server(&mut ps, &net, epoch);
+    for p in &mut ps {
+        let found = p.next("queue.found");
+        assert_eq!(found["fighters"][0]["id"], hero);
+        assert_eq!(found["stages"][0], bridge);
+        assert!(p.has("pm.path", |m| m["server"] == server));
+    }
+    let (slots, referee) = pm_to_go(&mut ps, &net, epoch, true);
+    assert!(on_a_server(&referee));
+    for p in &ps {
+        assert_eq!(p.svc.match_servers().0, 1);
+        let (_, start) = p.msgs().into_iter().find(|(_, m)| m["t"] == "match.start").unwrap();
+        assert_eq!(start["content"]["stage"], bridge);
+        assert_eq!(start["map"], bridge["map"]);
+        for i in 0..2 {
+            assert_eq!(start["setup"]["players"][i]["character"], hero);
+        }
+    }
+
+    let mut tick = 12;
+    play(&mut ps, &net, epoch, &slots, &mut tick, 10, None);
+    for (i, p) in ps.iter().enumerate() {
+        let peer = slots[1 - i];
+        let delivered = p.events.iter().any(|e| {
+            let NetEvent::Packets { packets, .. } = e else { return false };
+            packets
+                .iter()
+                .filter(|b| b.first() == Some(&MSG_RULED))
+                .flat_map(|b| runs(b))
+                .any(|run| run.head.slot == peer && run.inputs.iter().any(|input| input[INPUT_BYTES - 1] == 1))
+        });
+        assert!(delivered, "no ruled input from slot {peer}");
+    }
+    eprintln!("both peers received the other slot's ruled input on the shared stage");
+    leave_server(&mut ps, &net, epoch, &slots);
+}
+
 /// A match on a second server from its queue to its end: refereed there, its news of a player that leaves passed on to
 /// the core, the places there given up after.
 #[test]
@@ -974,14 +1058,18 @@ fn a_far_queue_match_is_played_on_a_near_server() {
     let mut tick = 2;
     play(&mut ps, &net, epoch, &slots, &mut tick, 10, None);
     assert!(ps.iter().all(|p| p.packets() > 5), "ruled both ways: {} / {}", ps[0].packets(), ps[1].packets());
+    leave_server(&mut ps, &net, epoch, &slots);
+}
+
+fn leave_server(ps: &mut [P], net: &MemoryNet, epoch: Instant, slots: &[u8]) {
     ps[1].say("match.leave", json!({}), epoch);
     ps[1].post(NetRequest::MatchEnd, epoch);
     let gone = |m: &Value| m["slot"] == u64::from(slots[1]);
-    until(&mut ps, &net, epoch, 5000.0, "the leaver told", |ps| ps[0].has("match.left", gone));
+    until(ps, net, epoch, 5000.0, "the leaver told", |ps| ps[0].has("match.left", gone));
     ps[0].say("match.result", json!({ "team": 0 }), epoch);
     ps[0].say("match.leave", json!({}), epoch);
     ps[0].post(NetRequest::MatchEnd, epoch);
-    until(&mut ps, &net, epoch, 3000.0, "the places given up", |ps| ps.iter().all(|p| p.svc.match_servers().0 == 0));
+    until(ps, net, epoch, 3000.0, "the places given up", |ps| ps.iter().all(|p| p.svc.match_servers().0 == 0));
 }
 
 /// A player that falls silent on the second server: its news make the core tell it away, then gone.

@@ -77,6 +77,9 @@ Run it as `cargo run --release -p mvs-import -- <command>`; `help` lists all of 
   unpublished; with no `--store` it compares with the dev store, which is how to see before and after (below).
   `soundbank` and `menuscene` have comparers that only make sense against an oracle store.
 - `mods`, `layer-check`, `same-entries`: the mod layer and two stores compared entry by entry (`docs/development.md`).
+  `mods --data <dir>` reads that profile's `mods.json` and `mods/` without moving files or saving a list.
+  `--mods <dir>` selects another source folder. The launcher, direct Play and the CLI all use
+  `mvs_pak::mods::Cosmetics` to keep files in manifest folders out of the cosmetic layer.
 
 ## The locks
 Two imports on one machine would spoil each other's memory and time, and two into one store would corrupt it.

@@ -14,6 +14,23 @@ pub enum Lobby {
 }
 
 impl Lobby {
+    pub fn selected_rules(&self) -> &[mvs_protocol::agreement::RuleRef] {
+        match self {
+            Lobby::Local(l) => &l.custom_rules,
+            Lobby::Net(l) => l.selected_rules(),
+        }
+    }
+
+    pub fn set_rules(&mut self, rules: Vec<mvs_protocol::agreement::RuleRef>) {
+        match self {
+            Lobby::Local(l) => {
+                l.custom_rules = rules;
+                l.defer(super::Echo::Options);
+            }
+            Lobby::Net(l) => l.set_rules(rules),
+        }
+    }
+
     pub fn rules(&self) -> &LobbyRules {
         match self {
             Lobby::Local(l) => &l.rules,

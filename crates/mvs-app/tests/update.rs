@@ -219,10 +219,25 @@ fn only_the_releases_listed_files_are_replaced_or_removed() {
             ("resources/mine.txt", b"mine"),
             ("notes.txt", b"mine"),
             ("data/settings.json", b"{\"keep\": true}"),
+            ("data/mods/skin.pak", b"cosmetic"),
+            ("data/mods/arena/stage.toml", b"manual stage"),
+            ("data/mods/hero/fighter.toml", b"manual fighter"),
+            ("data/mods.json", b"cosmetic order"),
+            ("data/mods/cosmetics/legacy.pak", b"upgrade pending"),
         ],
     );
     let place = Place { app_dir: app.clone(), exe: "MVSC Launcher.exe".into() };
-    let mine = ["game/my-notes.txt", "resources/mine.txt", "notes.txt", "data/settings.json"];
+    let mine = [
+        "game/my-notes.txt",
+        "resources/mine.txt",
+        "notes.txt",
+        "data/settings.json",
+        "data/mods/skin.pak",
+        "data/mods/arena/stage.toml",
+        "data/mods/hero/fighter.toml",
+        "data/mods.json",
+        "data/mods/cosmetics/legacy.pak",
+    ];
     for version in ["0.2.1", "0.2.2"] {
         let dir = place.stage().join(version);
         let exe = format!("exe {version}");

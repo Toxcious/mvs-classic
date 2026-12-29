@@ -1,0 +1,878 @@
+//! Stage and rule switches belong to a profile. Only an exact copy the player has approved
+//! may run. The game makes the same decision at startup, even without the launcher.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant, SystemTime};
+
+use mvs_settings::ModTab;
+use mvs_stage::package::{self, Package};
+use mvs_ui::launcher::{
+    FighterName, FighterSwap, LibraryAction, LibraryRow, LibraryView, Note, Tone,
+    words::{self, library as w},
+};
+use serde::{Deserialize, Serialize};
+
+use super::managed;
+use crate::rules;
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Profile {
+    stages_off: bool,
+    rules_off: bool,
+    bridge_off: bool,
+    copies: BTreeMap<String, Copy>,
+    archives: BTreeMap<PathBuf, Stamp>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Copy {
+    path: PathBuf,
+    revision: String,
+    on: bool,
+    managed: bool,
+}
+
+fn io(e: std::io::Error) -> String {
+    e.to_string()
+}
+
+impl Profile {
+    fn read(data: &Path) -> Result<Self, String> {
+        match fs::read(data.join("content.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| w::DAMAGED.into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(io(e)),
+        }
+    }
+
+    fn recover(data: &Path) -> Result<(Self, Option<Note>), String> {
+        let problem = match Self::read(data) {
+            Ok(profile) => return Ok((profile, None)),
+            Err(e) if e == w::DAMAGED => e,
+            Err(e) => return Err(e),
+        };
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(data.join(".content.lock"))
+            .map_err(io)?;
+        lock.try_lock().map_err(|e| e.to_string())?;
+        if let Ok(profile) = Self::read(data) {
+            return Ok((profile, None));
+        }
+        let src = data.join("content.json");
+        if !src.symlink_metadata().map_err(io)?.is_file() {
+            return Err(problem);
+        }
+        let mut from = fs::File::open(&src).map_err(io)?;
+        let name =
+            (1..=999).map(|i| format!("content.bad-{i}.json")).find(|f| !data.join(f).exists()).ok_or(w::DAMAGED)?;
+        let mut to = fs::File::create_new(data.join(&name)).map_err(io)?;
+        std::io::copy(&mut from, &mut to).map_err(io)?;
+        to.sync_all().map_err(io)?;
+        drop(from);
+        let profile = Self::default();
+        profile.save(data)?;
+        Ok((profile, Some(Note::new(w::recovered(&name), Tone::Warn))))
+    }
+
+    fn save(&self, data: &Path) -> Result<(), String> {
+        use std::io::Write;
+        let temp = data.join(format!(".content-{}.part", std::process::id()));
+        let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        let mut file = fs::File::create_new(&temp).map_err(io)?;
+        let result = file.write_all(&bytes).and_then(|()| file.sync_all());
+        drop(file);
+        result
+            .and_then(|()| fs::rename(&temp, data.join("content.json")))
+            .inspect_err(|_| {
+                let _ = fs::remove_file(temp);
+            })
+            .map_err(io)
+    }
+
+    fn known(&self, item: &Item) -> Option<&Copy> {
+        self.copies.get(&item.key()).filter(|c| c.path == item.path && c.revision == item.revision)
+    }
+
+    fn checked(&self, item: &Item) -> bool {
+        if item.included { !self.bridge_off } else { self.known(item).is_some_and(|c| c.on) }
+    }
+
+    fn remember(&mut self, item: &Item, on: bool, managed: bool) {
+        self.copies.insert(item.key(), Copy { path: item.path.clone(), revision: item.revision.clone(), on, managed });
+    }
+}
+
+/// A missing or unreadable profile can never activate a downloaded rule.
+pub(crate) fn apply_rules(data: &Path, catalog: &mut rules::Catalog) {
+    let profile = Profile::read(data).unwrap_or_default();
+    for entry in &mut catalog.entries {
+        entry.enabled = !profile.rules_off && entry.error.is_none() && profile.checked(&Item::rule(entry));
+    }
+}
+
+/// Freeze the checked content before any menus, preview requests or matches are built.
+pub fn activate(data: &Path) -> Result<(), String> {
+    if let Err(why) = managed::recover(data) {
+        eprintln!("{why}");
+    }
+    let profile = Profile::read(data).unwrap_or_default();
+    let catalog = package::scan_for_play(
+        &data.join("mods"),
+        |id, path| {
+            !profile.stages_off
+                && profile.copies.get(&format!("stage:{id}")).is_some_and(|c| c.on && c.path == real_path(path))
+        },
+        |stage| {
+            let item = Item::stage(stage);
+            !profile.stages_off && item.problem.is_empty() && profile.checked(&item)
+        },
+    );
+    for (path, reason) in &catalog.errors {
+        eprintln!("{}: {reason}", path.display());
+    }
+    package::activate_catalog(catalog)?;
+    rules::activate(rules::scan_for_play(&data.join("mods"), |entry| {
+        !profile.rules_off && profile.checked(&Item::rule(entry))
+    }))
+}
+
+#[derive(Clone, Debug)]
+struct Item {
+    id: String,
+    name: String,
+    version: String,
+    author: String,
+    kind: &'static str,
+    revision: String,
+    path: PathBuf,
+    scripted: bool,
+    included: bool,
+    stage_bytes: usize,
+    problem: String,
+}
+
+impl Item {
+    fn stage(p: &Package) -> Self {
+        Self {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            version: p.version.clone(),
+            author: p.author.clone(),
+            kind: "stage",
+            revision: p.revision.clone(),
+            path: p.folder.as_deref().map(real_path).unwrap_or_default(),
+            scripted: p.script.is_some(),
+            included: p.included(),
+            stage_bytes: p.catalog_bytes(),
+            problem: mvs_ui::menu::weather::check_layout(&p.layout).err().unwrap_or_default(),
+        }
+    }
+
+    fn rule(r: &rules::Entry) -> Self {
+        Self {
+            id: r.id.clone(),
+            name: r.name.clone(),
+            version: r.version.clone(),
+            author: r.author.clone(),
+            kind: if r.mode { "mode" } else { "mutator" },
+            revision: r.revision.clone(),
+            path: real_path(&r.path),
+            scripted: r.scripted,
+            included: false,
+            stage_bytes: 0,
+            problem: r.error.clone().unwrap_or_default(),
+        }
+    }
+
+    fn load(path: &Path, tab: ModTab) -> Result<Self, String> {
+        let item =
+            if tab == ModTab::Stages { Self::stage(&package::load(path)?) } else { Self::rule(&rules::load(path)?) };
+        if !item.problem.is_empty() {
+            return Err(item.problem);
+        }
+        Ok(item)
+    }
+
+    fn name(&self) -> FighterName {
+        FighterName {
+            name: format!(
+                "{}  ·  {}{}",
+                self.name,
+                self.version,
+                if self.scripted { format!("  ·  {}", w::SCRIPT) } else { String::new() }
+            ),
+            creator: self.author.clone(),
+            version: 0,
+        }
+    }
+
+    fn tab(&self) -> ModTab {
+        if self.kind == "stage" { ModTab::Stages } else { ModTab::Rules }
+    }
+    fn key(&self) -> String {
+        format!("{}:{}", self.kind, self.id)
+    }
+    fn target(&self) -> Result<&str, String> {
+        self.path.file_name().and_then(|n| n.to_str()).ok_or_else(|| w::CHANGED.into())
+    }
+
+    fn row(&self, p: &Profile, stage_space: &mut usize) -> LibraryRow {
+        let mut row = LibraryRow {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            detail: w::detail(self.kind, &self.version, &self.author),
+            on: p.checked(self),
+            included: self.included,
+            managed: p.known(self).is_some_and(|x| x.managed),
+            problem: self.problem.clone(),
+        };
+        // Keep the switch usable and the installation replaceable. Skipping a stage
+        // for lack of space is a property of the selection, not the package.
+        if self.stage_bytes > 0 && !p.stages_off && row.on && row.problem.is_empty() {
+            match package::remaining_catalog_bytes(*stage_space, self.stage_bytes) {
+                Ok(left) => *stage_space = left,
+                Err(problem) => row.problem = problem.into(),
+            }
+        }
+        row
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        self.path == other.path && self.key() == other.key() && self.revision == other.revision
+    }
+}
+
+fn real_path(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_owned())
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub(super) struct Stamp {
+    bytes: u64,
+    changed: Option<SystemTime>,
+}
+
+impl From<fs::Metadata> for Stamp {
+    fn from(m: fs::Metadata) -> Self {
+        Self { bytes: m.len(), changed: m.modified().ok() }
+    }
+}
+
+type Files = BTreeMap<PathBuf, Stamp>;
+
+/// Revalidating large scenes is expensive. Check file names, lengths and write times off the window
+/// thread. Always do a full check for an action and on game startup, including the contents of assets.
+fn stamps(data: &Path) -> Files {
+    fn add(files: &mut Files, path: PathBuf, depth: u8) {
+        if depth > 14 || files.len() >= 65536 {
+            return;
+        }
+        let Ok(m) = path.symlink_metadata() else { return };
+        if m.file_type().is_symlink() {
+            return;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if m.file_attributes() & 0x400 != 0 {
+                return;
+            }
+        }
+        let dir = m.is_dir();
+        files.insert(path.clone(), m.into());
+        if dir && let Ok(entries) = fs::read_dir(path) {
+            for e in entries.flatten() {
+                add(files, e.path(), depth + 1);
+            }
+        }
+    }
+    let mut files = Files::new();
+    add(&mut files, data.join("content.json"), 0);
+    if let Ok(entries) = fs::read_dir(data.join("mods")) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(t) = entry.file_type() else { continue };
+            if (t.is_dir() && matches!(mvs_pak::mods::manifest_kind(&path), Some("stage" | "mode" | "mutator")))
+                || (t.is_file() && is_zip(&path))
+            {
+                add(&mut files, path, 0);
+            }
+        }
+    }
+    files
+}
+
+fn is_zip(p: &Path) -> bool {
+    p.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip"))
+}
+
+#[derive(Default)]
+struct Inventory {
+    items: Vec<Item>,
+    stages: LibraryView,
+    rules: LibraryView,
+    offer: Option<(PathBuf, Stamp)>,
+}
+
+impl Inventory {
+    fn scan(data: &Path, p: &Profile, files: &Files) -> Self {
+        let root = data.join("mods");
+        let mut items = Vec::new();
+        let catalog = package::scan_with(&root, |stage| {
+            items.push(Item::stage(stage));
+            false
+        });
+        items.extend(rules::scan(&root).entries.iter().map(Item::rule));
+        let mut claims = BTreeMap::new();
+        for item in &items {
+            *claims.entry((item.kind == "stage", &item.id)).or_insert(0usize) += 1;
+        }
+        let mut stages = LibraryView { on: !p.stages_off, ..Default::default() };
+        let mut rules = LibraryView { on: !p.rules_off, ..Default::default() };
+        for (path, problem) in catalog.errors {
+            stages.rows.push(LibraryRow {
+                id: format!("!{}", path.display()),
+                name: super::mods::file_name(&path),
+                problem,
+                ..Default::default()
+            });
+        }
+        // scan_with visits stages in the same ID order as scan_for_play.
+        let mut stage_space = package::MAX_CATALOG_BYTES;
+        for item in &items {
+            let view = if item.tab() == ModTab::Stages { &mut stages } else { &mut rules };
+            let mut row = item.row(p, &mut stage_space);
+            if item.scripted {
+                row.detail.push_str("  ·  ");
+                row.detail.push_str(w::SCRIPT);
+            }
+            if !item.id.is_empty() && claims[&(item.kind == "stage", &item.id)] > 1 {
+                row.problem = w::DUPLICATE.into();
+                row.on = false;
+                row.managed = false;
+            } else if p.known(item).is_none() && p.copies.get(&item.key()).is_some_and(|old| old.on) {
+                row.detail.push_str("  ·  ");
+                row.detail.push_str(w::RECHECK);
+            }
+            view.rows.push(row);
+        }
+        let offer = files
+            .iter()
+            .find(|(path, stamp)| {
+                path.parent() == Some(root.as_path()) && is_zip(path) && p.archives.get(*path) != Some(*stamp)
+            })
+            .map(|(path, stamp)| (path.clone(), *stamp));
+        Self { items, stages, rules, offer }
+    }
+
+    fn get(&self, tab: ModTab, id: &str) -> Result<Option<&Item>, String> {
+        let mut matches = self.items.iter().filter(|row| row.tab() == tab && row.id == id);
+        let first = matches.next();
+        if matches.next().is_some() {
+            return Err(w::DUPLICATE.into());
+        }
+        Ok(first)
+    }
+
+    fn view(&mut self, tab: ModTab) -> &mut LibraryView {
+        if tab == ModTab::Stages { &mut self.stages } else { &mut self.rules }
+    }
+}
+
+#[derive(Clone)]
+struct Replace {
+    old: Item,
+    new: Item,
+}
+
+enum Request {
+    Scan,
+    Drop(PathBuf),
+    Replace(Box<Replace>),
+    Master,
+    Toggle(Item),
+    Remove(Item),
+    Archive(PathBuf, Stamp, bool),
+}
+
+#[derive(Default)]
+struct Response {
+    pending: Option<Replace>,
+    install: Option<(PathBuf, Stamp)>,
+    note: Option<Note>,
+}
+
+fn perform(
+    data: &Path,
+    p: &mut Profile,
+    inventory: &Inventory,
+    tab: ModTab,
+    action: Request,
+) -> Result<Response, String> {
+    let mut result = Response::default();
+    let remove = matches!(action, Request::Remove(_));
+    let mut install = |new: Item, confirmed: Option<&Item>| -> Result<(), String> {
+        let old = inventory.get(tab, &new.id)?;
+        if let Some(asked) = confirmed
+            && !old.is_some_and(|item| item.same(asked))
+        {
+            return Err(w::CHANGED.into());
+        }
+        let mut target = format!("{}-{}", new.kind, new.id);
+        let mut on = false;
+        if let Some(old) = old {
+            if old.same(&new) {
+                result.note = Some(Note::new(w::INSTALLED, Tone::Plain));
+                return Ok(());
+            }
+            if !p.known(old).is_some_and(|c| c.managed) || old.included || !old.problem.is_empty() {
+                return Err(w::MANUAL.into());
+            }
+            if confirmed.is_none() {
+                result.pending = Some(Replace { old: old.clone(), new });
+                return Ok(());
+            }
+            on = p.checked(old);
+            target = old.target()?.to_owned();
+        }
+        managed::publish(data, &new.path, &target, old.map(|o| o.revision.as_str()), &new.revision)?;
+        let installed = Item { path: real_path(&data.join("mods").join(&target)), ..new };
+        p.remember(&installed, on, true);
+        result.note = Some(Note::new(
+            if old.is_some() { words::mod_replaced(&installed.name) } else { words::mod_added(&installed.name) },
+            Tone::Ok,
+        ));
+        Ok(())
+    };
+    match action {
+        Request::Scan => return Ok(result),
+        Request::Drop(path) => install(Item::load(&path, tab)?, None)?,
+        Request::Replace(pair) => install(pair.new, Some(&pair.old))?,
+        Request::Master => {
+            if tab == ModTab::Stages {
+                p.stages_off = !p.stages_off
+            } else {
+                p.rules_off = !p.rules_off
+            }
+        }
+        Request::Toggle(item) | Request::Remove(item) => {
+            let old = inventory.get(tab, &item.id)?.filter(|current| current.same(&item)).ok_or(w::CHANGED)?;
+            let managed = p.known(old).is_some_and(|c| c.managed);
+            if remove {
+                if old.included || !managed {
+                    return Err(w::MANUAL.into());
+                }
+                managed::remove(data, old.target()?, &old.revision)?;
+                p.copies.remove(&old.key());
+                result.note = Some(Note::new(w::REMOVED, Tone::Ok));
+            } else if old.included {
+                p.bridge_off = !p.bridge_off;
+            } else {
+                let on = !p.checked(old);
+                if on && !old.problem.is_empty() {
+                    return Err(old.problem.clone());
+                }
+                p.remember(old, on, managed);
+            }
+        }
+        Request::Archive(path, stamp, yes) => {
+            if path.parent() != Some(&data.join("mods"))
+                || path.symlink_metadata().ok().filter(|m| m.is_file()).map(Stamp::from) != Some(stamp)
+            {
+                return Err(w::CHANGED.into());
+            }
+            p.archives.insert(path.clone(), stamp);
+            if yes {
+                result.install = Some((path, stamp));
+            }
+        }
+    }
+    Ok(result)
+}
+
+struct Update {
+    files: Files,
+    inventory: Inventory,
+    response: Response,
+}
+
+fn work(data: &Path, tab: ModTab, action: Request, previous: Option<Arc<Files>>) -> Result<Option<Update>, String> {
+    let watching = matches!(action, Request::Scan);
+    let recovery = if previous.is_none() {
+        managed::recover(data).err().map(|message| Note::new(message, Tone::Warn))
+    } else {
+        None
+    };
+    let files = stamps(data);
+    if watching && previous.as_deref() == Some(&files) {
+        return Ok(None);
+    }
+    let (mut profile, reset) = Profile::recover(data)?;
+    let recovered = reset.or(recovery);
+    let mut inventory = Inventory::scan(data, &profile, &files);
+    let mut response = Response { note: recovered, ..Default::default() };
+    if !watching {
+        fs::create_dir_all(data).map_err(io)?;
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(data.join(".content.lock"))
+            .map_err(io)?;
+        file.try_lock().map_err(|e| e.to_string())?;
+        if stamps(data) != files {
+            return Err(w::CHANGED.into());
+        }
+        response = perform(data, &mut profile, &inventory, tab, action)?;
+        if response.pending.is_none() {
+            profile.save(data)?;
+            inventory = Inventory::scan(data, &profile, &files);
+        }
+    }
+    let current = stamps(data);
+    if watching && current != files && response.note.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(Update { files: current, inventory, response }))
+}
+
+type Worker = Receiver<Result<Option<Update>, String>>;
+
+/// Serialize publication with confirmation, including the lifetime of a drag-and-drop ZIP.
+#[derive(Default)]
+pub(super) struct Content {
+    inventory: Inventory,
+    files: Option<Arc<Files>>,
+    worker: Option<(ModTab, Worker)>,
+    writing: bool,
+    pending: Option<Replace>,
+    last_scan: Option<Instant>,
+    queue: std::collections::VecDeque<(ModTab, Request)>,
+}
+
+impl Content {
+    pub fn changing(&self) -> bool {
+        self.pending.is_some() || self.writing || !self.queue.is_empty()
+    }
+
+    pub fn busy(&self) -> bool {
+        self.pending.is_some() || self.worker.is_some() || !self.queue.is_empty()
+    }
+
+    pub fn install(&mut self, tab: ModTab, path: PathBuf) {
+        self.queue.push_back((tab, Request::Drop(path)));
+    }
+
+    pub fn change(&mut self, tab: ModTab, action: LibraryAction) {
+        let command = match action {
+            LibraryAction::Confirm | LibraryAction::Cancel => {
+                if !self.pending.as_ref().is_some_and(|pair| pair.old.tab() == tab) {
+                    return;
+                }
+                let Some(pair) = self.pending.take() else { return };
+                self.inventory.view(tab).replace = None;
+                if action == LibraryAction::Cancel {
+                    return;
+                }
+                Request::Replace(Box::new(pair))
+            }
+            _ if self.pending.is_some() => return,
+            LibraryAction::Master => Request::Master,
+            LibraryAction::Toggle(ref id) | LibraryAction::Remove(ref id) => {
+                let Ok(Some(item)) = self.inventory.get(tab, id) else { return };
+                if matches!(action, LibraryAction::Toggle(_)) {
+                    Request::Toggle(item.clone())
+                } else {
+                    Request::Remove(item.clone())
+                }
+            }
+        };
+        self.queue.push_back((tab, command));
+    }
+
+    pub fn archive(&mut self, yes: bool) {
+        if let Some((path, stamp)) = self.inventory.offer.take() {
+            self.queue.push_back((ModTab::Cosmetics, Request::Archive(path, stamp, yes)));
+        }
+    }
+
+    pub fn remember_archive(&mut self, path: PathBuf, stamp: Stamp) {
+        self.queue.push_back((ModTab::Cosmetics, Request::Archive(path, stamp, false)));
+    }
+
+    pub fn refresh(&mut self) {
+        self.files = None;
+        self.last_scan = None;
+    }
+
+    pub fn poll(&mut self, data: &Path, open: bool) -> Option<(PathBuf, Stamp)> {
+        let mut install = None;
+        if let Some((tab, worker)) = &self.worker {
+            let result = match worker.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Disconnected) => Err(w::WORKER.into()),
+                Err(TryRecvError::Empty) => return None,
+            };
+            let tab = *tab;
+            self.worker = None;
+            self.writing = false;
+            self.last_scan = Some(Instant::now());
+            match result {
+                Ok(Some(mut update)) => {
+                    self.files = Some(Arc::new(update.files));
+                    let response = update.response;
+                    self.pending = response.pending;
+                    install = response.install;
+                    update.inventory.stages.notes = std::mem::take(&mut self.inventory.stages.notes);
+                    update.inventory.rules.notes = std::mem::take(&mut self.inventory.rules.notes);
+                    self.inventory = update.inventory;
+                    if tab == ModTab::Cosmetics
+                        && let Some(note) = &response.note
+                    {
+                        self.inventory.stages.notes.push(note.clone());
+                    }
+                    let view = self.inventory.view(tab);
+                    if let Some(pair) = &self.pending {
+                        view.replace = Some(FighterSwap { old: pair.old.name(), new: pair.new.name() });
+                    }
+                    if let Some(note) = response.note {
+                        view.notes.push(note);
+                        if view.notes.len() > 8 {
+                            view.notes.remove(0);
+                        }
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    self.files = None;
+                    let note = Note::new(error, Tone::Bad);
+                    if tab == ModTab::Cosmetics {
+                        self.inventory.stages.notes = vec![note.clone()];
+                        self.inventory.rules.notes = vec![note];
+                    } else {
+                        let notes = &mut self.inventory.view(tab).notes;
+                        notes.push(note);
+                        if notes.len() > 8 {
+                            notes.remove(0);
+                        }
+                    }
+                }
+            }
+            self.inventory.stages.checking = false;
+            self.inventory.rules.checking = false;
+        }
+        if self.pending.is_none() {
+            let next = self.queue.pop_front().or_else(|| {
+                (open && self.last_scan.is_none_or(|t| t.elapsed() > Duration::from_secs(2)))
+                    .then_some((ModTab::Cosmetics, Request::Scan))
+            });
+            if let Some((tab, action)) = next {
+                if !matches!(action, Request::Scan) || self.files.is_none() {
+                    self.inventory.stages.checking = true;
+                    self.inventory.rules.checking = true;
+                }
+                let previous = self.files.clone();
+                let (tx, rx) = mpsc::channel();
+                let data = data.to_owned();
+                self.worker = Some((tab, rx));
+                self.writing = !matches!(action, Request::Scan);
+                std::thread::spawn(move || {
+                    let _ = tx.send(work(&data, tab, action, previous));
+                });
+            }
+        }
+        install
+    }
+
+    pub fn show(&self, m: &mut mvs_ui::launcher::Model) {
+        m.stages.clone_from(&self.inventory.stages);
+        m.rules.clone_from(&self.inventory.rules);
+        m.archive = if self.busy() || m.adding_mod {
+            None
+        } else {
+            self.inventory.offer.as_ref().map(|(p, _)| super::mods::file_name(p))
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ModTab::{Rules, Stages};
+
+    fn temp(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "mvs-content-{label}-{}-{}",
+            std::process::id(),
+            std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(dir.join("mods")).unwrap();
+        dir
+    }
+
+    fn change(data: &Path, tab: ModTab, action: Request) -> Update {
+        work(data, tab, action, None).unwrap().unwrap()
+    }
+
+    #[test]
+    fn stage_budget_warns_on_the_skipped_row_without_changing_approval() {
+        let data = temp("budget");
+        let folder = data.join("mods/landing");
+        package::landing(&folder, "landing", "Landing").unwrap();
+        let stage = Item::load(&folder, Stages).unwrap();
+        let mut p = Profile::default();
+        let mut left = stage.stage_bytes - 1;
+        assert!(Item::stage(package::included()).row(&p, &mut left).problem.is_empty());
+        assert!(!stage.row(&p, &mut left).on);
+        p.remember(&stage, true, true);
+        p.stages_off = true;
+        assert!(stage.row(&p, &mut left).problem.is_empty());
+        p.stages_off = false;
+        let row = stage.row(&p, &mut left);
+        assert!(row.on && row.managed && !row.problem.is_empty());
+        assert!(stage.problem.is_empty() && p.checked(&stage));
+        assert_eq!(left, stage.stage_bytes - 1);
+        left += 1;
+        assert!(stage.row(&p, &mut left).problem.is_empty());
+        assert_eq!(left, 0);
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn manual_stages_need_approval_after_any_change_and_can_never_be_retired() {
+        let data = temp("manual");
+        let folder = data.join("mods/handmade");
+        package::landing(&folder, "landing", "Landing").unwrap();
+        let scanned = change(&data, Stages, Request::Scan);
+        let stage = scanned.inventory.get(Stages, "landing").unwrap().unwrap().clone();
+        assert!(!scanned.inventory.stages.rows.iter().find(|r| r.id == stage.id).unwrap().on);
+        let checked = change(&data, Stages, Request::Toggle(stage.clone()));
+        let view = checked.inventory.stages;
+        assert!(view.on && view.rows.iter().all(|r| r.on && !r.managed));
+        assert!(work(&data, Stages, Request::Remove(stage.clone()), None).is_err());
+        let header = folder.join("stage.toml");
+        let mut bytes = fs::read(&header).unwrap();
+        bytes.extend_from_slice(b"\n# Edited\n");
+        fs::write(&header, &bytes).unwrap();
+        assert!(work(&data, Stages, Request::Toggle(stage), None).is_err());
+        let rescanned = change(&data, Stages, Request::Scan);
+        let entry = rescanned.inventory.stages.rows.iter().find(|r| r.id == "landing").unwrap();
+        assert!(!entry.on && !entry.managed && entry.problem.is_empty());
+        assert_eq!(fs::read(&header).unwrap(), bytes);
+        // Existing editable copies remain ordinary manual stages.
+        package::editable_copy(&data.join("mods"), "moonbridge_1").unwrap();
+        let copy = change(&data, Stages, Request::Scan);
+        let item = copy.inventory.get(Stages, "moonbridge_1").unwrap().unwrap().clone();
+        assert!(copy.inventory.stages.rows.iter().any(|r| r.id == item.id && !r.on && !r.managed));
+        change(&data, Stages, Request::Toggle(item.clone()));
+        let saved = change(&data, Stages, Request::Scan);
+        assert!(saved.inventory.stages.rows.iter().any(|r| r.id == item.id && r.on && !r.managed));
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn stage_replacement_keeps_the_approved_switch_only_after_confirmation() {
+        let data = temp("upgrade");
+        let source = data.join("source");
+        package::landing(&source, "landing", "First").unwrap();
+        let mut state = change(&data, Stages, Request::Drop(source));
+        let old = state.inventory.get(Stages, "landing").unwrap().unwrap().clone();
+        assert!(!Profile::read(&data).unwrap().checked(&old));
+        change(&data, Stages, Request::Toggle(old.clone()));
+        let source = data.join("next");
+        package::landing(&source, "landing", "Second").unwrap();
+        state = change(&data, Stages, Request::Drop(source));
+        let pending = state.response.pending.unwrap();
+        assert!(Profile::read(&data).unwrap().checked(&old));
+        assert_eq!(package::load(&old.path).unwrap().name, "First");
+        state = change(&data, Stages, Request::Replace(Box::new(pending)));
+        let new = state.inventory.get(Stages, "landing").unwrap().unwrap();
+        assert_eq!(new.name, "Second");
+        assert!(Profile::read(&data).unwrap().checked(new));
+        assert!(work(&data, Stages, Request::Remove(old), None).is_err());
+        change(&data, Stages, Request::Remove(new.clone()));
+        assert!(!new.path.exists());
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn play_waits_for_a_write_and_confirmation_but_not_for_a_folder_watch() {
+        let data = temp("pending");
+        let mut content = Content::default();
+        content.poll(&data, true);
+        assert!(content.busy() && !content.changing());
+        content.change(Stages, LibraryAction::Master);
+        assert!(content.changing());
+        let start = Instant::now();
+        while content.busy() {
+            content.poll(&data, false);
+            assert!(start.elapsed() < Duration::from_secs(15));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(!content.changing());
+        assert!(Profile::read(&data).unwrap().stages_off);
+        let stage = Item::stage(package::included());
+        content.pending = Some(Replace { old: stage.clone(), new: stage });
+        assert!(content.changing());
+        content.change(Stages, LibraryAction::Cancel);
+        assert!(!content.changing());
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn damaged_switches_leave_a_backup_and_no_approved_downloads() {
+        let data = temp("bad");
+        fs::write(data.join("content.json"), b"{").unwrap();
+        let recovered = change(&data, Stages, Request::Scan);
+        assert!(recovered.response.note.is_some());
+        assert_eq!(fs::read(data.join("content.bad-1.json")).unwrap(), b"{");
+        assert!(Profile::read(&data).unwrap().copies.is_empty());
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn archive_offers_and_rule_switches_are_independent() {
+        let data = temp("rules");
+        let path = data.join("mods/round.zip");
+        fs::write(&path, b"pending").unwrap();
+        let folder = data.join("mods/points");
+        fs::create_dir(&folder).unwrap();
+        fs::write(
+            folder.join("mode.toml"),
+            "format=1\nid='points'\nversion='1'\nname='Points'\ntarget=3\nzone='switch'\nhold=15\n",
+        )
+        .unwrap();
+        let next = data.join("mods/second.zip");
+        fs::write(&next, b"pending").unwrap();
+        let first = change(&data, Rules, Request::Scan);
+        let (zip, stamp) = first.inventory.offer.clone().unwrap();
+        let entry = first.inventory.get(Rules, "points").unwrap().unwrap();
+        assert!(entry.problem.is_empty(), "{}", entry.problem);
+        assert!(!rules::Catalog::load(&data).entries[0].enabled);
+        change(&data, Rules, Request::Toggle(entry.clone()));
+        let answer = change(&data, Rules, Request::Archive(zip, stamp, true));
+        assert_eq!(answer.response.install, Some((path.clone(), stamp)));
+        let (second, stamp) = answer.inventory.offer.unwrap();
+        assert_eq!(second, next);
+        change(&data, Rules, Request::Archive(second, stamp, false));
+        assert!(rules::Catalog::load(&data).entries[0].enabled);
+        assert!(change(&data, Stages, Request::Master).inventory.offer.is_none());
+        assert!(rules::Catalog::load(&data).entries[0].enabled);
+        fs::write(&path, b"a new download").unwrap();
+        assert!(change(&data, Rules, Request::Master).inventory.offer.is_some());
+        assert!(!rules::Catalog::load(&data).entries[0].enabled);
+        fs::remove_dir_all(data).unwrap();
+    }
+}

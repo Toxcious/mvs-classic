@@ -1055,6 +1055,9 @@ pub fn lives_match_point(w: &World) -> bool {
 
 /// (The port's own KO Zoom.) Read the same score and win checks as score_ring_out and kill_player_fighter.
 pub(super) fn final_life(w: &World, loser: FighterId) -> bool {
+    if w.custom_rules.mode().is_some() {
+        return false;
+    }
     let Some(rules) = w.setup.rules else { return false };
     let team = w.fighter(loser).team.team;
     if w.flow.stocks.is_some() || S::team_pools(&w.setup) {
@@ -1079,6 +1082,12 @@ pub fn score_ring_out(w: &mut World, loser: FighterId) {
     // The assist's PlayerState casts (TryUpdateTeamScore @1061-1170, TryUpdateIndividualScore GetByPlayerState
     // @982-1089) fail for a minion: no Assists, no assist point, no pop text.
     let assist = player_attacker(w, most_recent_assist_attacker(w, loser));
+    if w.custom_rules.mode().is_some() {
+        if !w.flow.match_over {
+            count_ring_out(w, loser, att, assist);
+        }
+        return;
+    }
     if w.flow.stocks.is_some() {
         stock_ring_out(w, loser, att, assist);
         return;
@@ -1145,6 +1154,9 @@ pub fn score_ring_out(w: &mut World, loser: FighterId) {
 /// `killPlayerFighter`: KillPlayerFighter after its KillBaseFighter @70 (the ring-out's defeat tail): the win
 /// check. Returns whether the fighter respawns (a RespawnTimerActor is spawned).
 pub fn kill_player_fighter(w: &mut World, loser: FighterId) -> bool {
+    if w.custom_rules.mode().is_some() {
+        return !w.flow.match_over;
+    }
     let rules = w.setup.rules.expect("a match with rules");
     let ffa = w.setup.team_style == TeamStyle::FreeForAll;
     if w.flow.stocks.is_some() {
@@ -1181,7 +1193,7 @@ pub fn kill_player_fighter(w: &mut World, loser: FighterId) -> bool {
 /// server, and no 1v1 bot match (Is1v1BotMatch needs queue type 5, a backend queue's), so PandaGameMode @1672-2205
 /// gives every player Victory.
 /// Unverified: the dedicated server's rule is taken from the lobby's server join, not captured.
-fn result_vo(w: &mut World, winner: i32) {
+pub(super) fn result_vo(w: &mut World, winner: i32) {
     if !w.flow.victory_vo {
         w.flow.victory_vo = true;
         later(w, S::MATCH_COMPLETE_VO_DELAY, TimerCmd::VictoryVo { winner }, None);

@@ -17,7 +17,9 @@ bottom of the import: `mvs-uasset` reads packages through a [`PakSet`], `mvs-imp
   paks), `source_check` (what a folder is, by names and sizes), `setup_check` (the hash pass), `key_from_exe`.
 - `src/deps.rs`: the dependency recorder. A thread opens a recording; every pak file and store entry read on it is
   noted. The import writes the notes beside each pack as `.deps` files, and the mod import reads them.
-- `src/mods.rs`: the player's mod list (`mods.json`) and which mod paks are on, in the order they win.
+- `src/mods.rs` classifies manifest folders in `data/mods`. `Cosmetics::read` maps each cosmetic key in
+  `mods.json` to its actual file, including older layouts. `mod_paks` rechecks ownership before opening
+  enabled paks in order. A recognized manifest reserves the whole folder even when it fails validation.
 
 ## How a read flows
 1. `setup::key_from_exe(setup::exe_beside_paks(dir))` finds the AES key in the player's own shipping exe.

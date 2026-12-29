@@ -31,7 +31,7 @@ pub mod fx;
 pub mod math;
 pub mod mix;
 pub mod out;
-#[cfg(feature = "custom-fighters")]
+#[cfg(feature = "package-audio")]
 pub mod package;
 mod send;
 pub mod spec;
@@ -257,18 +257,18 @@ pub enum Cmd {
     SetVolume(f64),
     /// The port's final-hit sound, at the player's master times effects gain.
     KoZoom(f32),
-    #[cfg(feature = "custom-fighters")]
+    #[cfg(feature = "package-audio")]
     LabSample(package::Play),
-    #[cfg(feature = "custom-fighters")]
+    #[cfg(feature = "package-audio")]
     HoldLabSamples(bool),
-    #[cfg(feature = "custom-fighters")]
+    #[cfg(feature = "package-audio")]
     StopLabEvent {
         owner: i32,
         emitter: i32,
         event: u64,
         fade_ms: u16,
     },
-    #[cfg(feature = "custom-fighters")]
+    #[cfg(feature = "package-audio")]
     StopLabSample {
         owner: Option<i32>,
     },
@@ -287,7 +287,7 @@ pub struct Stamped {
 /// What a command carried that the mixer is done with, to be dropped on the game thread.
 #[derive(Debug)]
 pub enum Garbage {
-    #[cfg(feature = "custom-fighters")]
+    #[cfg(feature = "package-audio")]
     LabSample(package::Pcm),
     Scope(Box<ctl::scope::ScopeLoad>),
     ReverbVolumes(Box<[ReverbVolume]>),
@@ -383,7 +383,7 @@ pub enum AudioError {
 
 /// The game's side of the sound.
 pub struct Audio {
-    #[cfg(feature = "custom-fighters")]
+    #[cfg(feature = "package-audio")]
     packages: package::Bindings,
     pub(crate) store: Arc<mvs_store::Store>,
     pub(crate) init: Arc<InitBank>,
@@ -540,7 +540,7 @@ impl Audio {
         let media = Arc::new(decode::cache::MediaCache::new());
         let lazy = ctl::scope::Lazy::new(backend == Backend::Wasapi, media.clone());
         Ok(Audio {
-            #[cfg(feature = "custom-fighters")]
+            #[cfg(feature = "package-audio")]
             packages: Default::default(),
             store,
             init,
@@ -630,7 +630,7 @@ impl Audio {
     /// Makes a call by name (the glue's, a post tape's line): its names hashed, its keys and reverb volumes bound,
     /// a scope's or the music's media loaded.
     pub fn call(&mut self, line: &tape::post::Line) -> Result<(), AudioError> {
-        #[cfg(feature = "custom-fighters")]
+        #[cfg(feature = "package-audio")]
         if self.package_call(line) {
             return Ok(());
         }
@@ -936,7 +936,7 @@ mod tests {
         let lazy = ctl::scope::Lazy::new(false, media.clone());
         (
             Audio {
-                #[cfg(feature = "custom-fighters")]
+                #[cfg(feature = "package-audio")]
                 packages: Default::default(),
                 store,
                 init: Arc::new(init),

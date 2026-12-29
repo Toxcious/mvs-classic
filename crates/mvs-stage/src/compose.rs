@@ -50,6 +50,14 @@ pub struct ComposedStage {
 /// another stage than the base; its shapes' entries and rows, and its lights' reach.
 pub fn check(layout: &Layout) -> Result<(), LayoutError> {
     let invalid = |why: String| Err(LayoutError::Invalid(why));
+    if layout.blank {
+        if layout.base != crate::BLANK_BASE {
+            return invalid("omit base on a blank stage".into());
+        }
+        if layout.variant.is_some() || !layout.hide.is_empty() || !layout.blocks.is_empty() {
+            return invalid("a blank stage has no variant, hidden instances or inherited blocks".into());
+        }
+    }
     if layout.platforms.len() > MAX_PLATFORMS {
         return Err(LayoutError::TooManyPlatforms(layout.platforms.len()));
     }
@@ -84,6 +92,9 @@ pub fn check(layout: &Layout) -> Result<(), LayoutError> {
                 if m.path.is_empty() || m.materials.is_empty() {
                     return invalid(format!("the mesh piece {what} has no mesh path or no materials"));
                 }
+            }
+            None if layout.blank && (p.stage.is_none() || p.light != Light::Movable) => {
+                return invalid(format!("a blank stage needs a source stage and movable light for {}", p.instance));
             }
             None if p.instance.is_empty() => return invalid("a piece with no instance and no mesh".to_owned()),
             None => {}
@@ -175,6 +186,20 @@ pub fn compose_stage(
     check(layout)?;
     let mut d = base.clone();
     d.name = layout.stage_name();
+    if layout.blank {
+        // Keep the directional and ambient rig for fighters. Local lamps, shadows and
+        // atmospheric effects belong to the imported geometry, which isn't present.
+        d.meshes.clear();
+        d.materials.clear();
+        d.audio = None;
+        d.radial_lights = None;
+        d.tlv_shadow = None;
+        d.post_process.clear();
+        d.bloom_intensity = None;
+        d.fog = None;
+        d.atmosphere = None;
+    }
+    d.replay_package = layout.replay.clone().map(|p| p as _);
     let world_box =
         |spec: &BoxSpec, what: &str| -> Result<WorldBox, LayoutError> { box_of(layout, spec, bounds, what) };
     d.floor = match layout.floor.box_spec() {
@@ -303,8 +328,10 @@ pub fn compose_stage(
 pub fn starter(base: &StageData, base_areas: &[SpawnArea], key: &str, base_key: &str) -> Layout {
     let v3 = |v: &[f64]| [0, 1, 2].map(|i| v.get(i).copied().unwrap_or(0.0));
     Layout {
+        replay: None,
         key: key.to_owned(),
         base: base_key.to_owned(),
+        blank: false,
         variant: None,
         blocks: Vec::new(),
         hide: Vec::new(),

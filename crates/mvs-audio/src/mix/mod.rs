@@ -11,7 +11,7 @@
 pub(crate) mod auto;
 pub(crate) mod bus;
 mod ko_zoom;
-#[cfg(feature = "custom-fighters")]
+#[cfg(feature = "package-audio")]
 mod lab;
 pub(crate) mod media;
 pub(crate) mod stream;
@@ -97,7 +97,7 @@ pub struct Dsp {
     /// The port's output volume (linear), after the top buses.
     master: Auto,
     zoom: ko_zoom::Cue,
-    #[cfg(feature = "custom-fighters")]
+    #[cfg(feature = "package-audio")]
     lab: lab::Voices,
     gain: [f32; QUANTUM],
     bus_meters: Vec<(Id, f64)>,
@@ -128,7 +128,7 @@ impl Dsp {
             loose: Block::new(BUS_CHANNELS),
             master: Auto::new(1.0),
             zoom: ko_zoom::Cue::default(),
-            #[cfg(feature = "custom-fighters")]
+            #[cfg(feature = "package-audio")]
             lab: Default::default(),
             gain: [0.0; QUANTUM],
             bus_meters: Vec::with_capacity(256),
@@ -257,7 +257,7 @@ impl Dsp {
                 &mut self.meters,
             );
         }
-        #[cfg(feature = "custom-fighters")]
+        #[cfg(feature = "package-audio")]
         self.lab.mix(now, &mut self.buses, notes);
         self.bus_meters.clear();
         self.buses.run(now, &self.due, &mut self.out, &mut self.bus_meters);
@@ -442,7 +442,7 @@ impl Mixer {
     /// Takes a command: the media a scope, the music or a lazy event's post carries are held for the voices before
     /// the interpreter has it; the output volume is the mixer's own.
     fn take(&mut self, cmd: Cmd) {
-        #[cfg(feature = "custom-fighters")]
+        #[cfg(feature = "package-audio")]
         if let Cmd::LabSample(play) = cmd {
             // A package can be the first user of this bus. Initialize its
             // ancestor chain and the slider curves before the first sample.
@@ -648,11 +648,11 @@ impl Mixer {
                 self.take(s.cmd);
             }
             let mut o = Out { controls: &mut self.controls, notes: &mut self.notes };
-            #[cfg(feature = "custom-fighters")]
+            #[cfg(feature = "package-audio")]
             self.ctl.buses.package_peak(self.dsp.lab.peak(&self.ctl));
             self.ctl.quantum(self.now, &mut o);
             self.flush();
-            #[cfg(feature = "custom-fighters")]
+            #[cfg(feature = "package-audio")]
             self.dsp.lab.place(&self.ctl);
             self.dsp.render(q, ch, &mut self.notes);
             for k in 0..self.dsp.ended.len() {

@@ -4,9 +4,10 @@
 
 use std::collections::BTreeMap;
 
+use mvs_protocol::agreement::StageRef;
 use mvs_protocol::lobby_rules::{WheelOptions, wheel_rule};
 use mvs_protocol::online::{BadgeRef, CosmeticRef, PlayerCosmetics, QueueFoundMsg, QueueMode, QueuePlayer};
-use mvs_protocol::queue_rules::{QUEUE_MODES, QueueFound};
+use mvs_protocol::queue_rules::{QUEUE_MODES, QueueFound, map_index, seeded_random};
 use mvs_protocol::setup::MatchSetupWire;
 use mvs_ui::bundle::MenuData;
 use mvs_ui::menu::lobby::loadout::{BotLoadout, BotPool, random_bot_loadout, simulate_perk_unlock};
@@ -31,6 +32,8 @@ pub const QUEUE_BOT_LEVEL: i32 = 8;
 pub struct Tables {
     /// The queue's map pools by mode: the MapData names whose rotations hold the mode's and that have a stage.
     pub maps: BTreeMap<QueueMode, Vec<String>>,
+    /// Only the exact external rows agreed for this queue set. The stock pools never change.
+    pub(super) shared: Vec<StageRef>,
     pub pool: BotPool,
     /// A queue bot's perks by character (queueBotPerks; a lobby bot's are the same: lobbyBotPerks).
     pub perks: BTreeMap<String, Vec<String>>,
@@ -49,7 +52,11 @@ impl Tables {
             let pool: Vec<String> = menu
                 .maps
                 .iter()
-                .filter(|(name, m)| m.rotations.iter().any(|r| r == rot) && has_stage(name))
+                .filter(|(name, m)| {
+                    !mvs_protocol::agreement::package_map(name)
+                        && m.rotations.iter().any(|r| r == rot)
+                        && has_stage(name)
+                })
                 .map(|(name, _)| name.clone())
                 .collect();
             if pool.is_empty() {
@@ -61,7 +68,7 @@ impl Tables {
             .iter()
             .map(|c| ((*c).to_owned(), simulate_perk_unlock(menu, c, QUEUE_BOT_LEVEL)))
             .collect();
-        Tables { maps, pool, perks }
+        Tables { maps, pool, perks, shared: Vec::new() }
     }
 
     /// The map of game `game` (from 1) of a queue set, '' with an empty pool: the first game's is the mode's pool
@@ -69,23 +76,9 @@ impl Tables {
     /// comes again before every other one was played.
     /// Unverified: the build's rematch map is its backend's (RematchMapPath).
     pub fn queue_map(&self, mode: QueueMode, pick: u32, game: u32) -> String {
-        let mut left = self.maps.get(&mode).cloned().unwrap_or_default();
-        if left.is_empty() {
-            return String::new();
-        }
-        let first = left.remove(pick as usize % left.len());
-        let at = game.saturating_sub(1) as usize % (left.len() + 1);
-        if at == 0 {
-            return first;
-        }
-        let mut draw = seeded_random(pick);
-        for i in (1..left.len()).rev() {
-            // (a draw below 1 over a small count)
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
-            let j = (draw() * (i + 1) as f64) as usize;
-            left.swap(i, j);
-        }
-        left.swap_remove(at - 1)
+        let stock = self.maps.get(&mode).map(Vec::as_slice).unwrap_or_default();
+        let Some(i) = map_index(stock.len() + self.shared.len(), pick, game) else { return String::new() };
+        if i < stock.len() { stock[i].clone() } else { self.shared[i - stock.len()].map.clone() }
     }
 
     /// A bot's perks (queueBotPerksOf, lobbyBotPerksOf).
@@ -150,19 +143,6 @@ impl Tables {
     }
 }
 
-/// (the port's own) A draw in [0, 1) from a seed (mulberry32): the same sequence on
-/// every machine.
-pub fn seeded_random(seed: u32) -> impl FnMut() -> f64 {
-    let mut a = seed;
-    move || {
-        a = a.wrapping_add(0x6d2b_79f5);
-        let mut t = a;
-        t = (t ^ (t >> 15)).wrapping_mul(t | 1);
-        t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61));
-        f64::from(t ^ (t >> 14)) / 4_294_967_296.0
-    }
-}
-
 /// A drawn loadout as the pre-match carries it. Deviation: the asset names are '' (the bot pool keeps slugs: the
 /// screens read the slugs).
 pub fn cosmetics_of_loadout(l: &BotLoadout) -> PlayerCosmetics {
@@ -217,6 +197,24 @@ mod tests {
         assert_eq!([r(), r()], [0.6270739405881613, 0.002735721180215478]);
         let mut z = seeded_random(0);
         assert_eq!(z(), 0.26642920868471265);
+    }
+
+    #[test]
+    fn a_package_cannot_join_a_queue_by_claiming_its_rotation() {
+        let mut menu = MenuData::default();
+        let map = mvs_ui::bundle::MapData {
+            rotations: QUEUE_MODES.iter().map(|m| queue_rotation(*m).to_owned()).collect(),
+            ..Default::default()
+        };
+        menu.maps.insert("map_base".into(), map.clone());
+        menu.maps.insert("map_custom_moonbridge".into(), map.clone());
+        for i in 0..250 {
+            menu.maps.insert(format!("map_stage_{i}"), map.clone());
+        }
+        let tables = Tables::of(&menu, BotPool::default(), &|_| true);
+        for mode in QUEUE_MODES {
+            assert_eq!(tables.maps[&mode], ["map_base"]);
+        }
     }
 
     #[test]

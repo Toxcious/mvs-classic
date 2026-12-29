@@ -36,7 +36,7 @@ use crate::{Error, Result};
 /// The pictures' folder in the store's (the import's store cleaning touches only its own file names).
 pub const FOLDER: &str = "map-pictures";
 /// The shot's own version: a change to how it is taken (its camera, its size, its frames) makes every picture again.
-const SHOT_VERSION: u32 = 3;
+const SHOT_VERSION: u32 = 4;
 /// The frames the stage runs before the shot (60 a second): its scenery, its particles and the weather settled.
 const FRAMES: u32 = 90;
 /// The last frames drawn (the post chain's eye adaptation settles over its frames); the ones before only step.
@@ -50,6 +50,8 @@ const SEED: u32 = 1;
 const STEP: f64 = 1.0 / 60.0;
 /// The longest the maker runs beside the menus before it is ended as hung (it takes about 1 s a map).
 const LIVE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Limit both the command line and the work covered by one timeout.
+const PICTURES_PER_JOB: usize = 16;
 /// The longest a scripted run waits for it before it goes on with the base pictures.
 const SCRIPTED_TIMEOUT: Duration = Duration::from_secs(30);
 /// A temp file of another maker's older than this is left over from one that ended mid-write.
@@ -80,7 +82,12 @@ fn fnv(parts: &[&str]) -> u64 {
 /// The key of a picture made from `store`: its packs, `parts` (what else the shot is drawn from and how) and the
 /// program's version.
 pub fn store_key(store: &mvs_store::Store, parts: &[&str]) -> String {
-    let packs: Vec<String> = store.manifest().kinds.iter().map(|(k, r)| format!("{k}={}", r.file)).collect();
+    let mut packs: Vec<String> = store.manifest().kinds.iter().map(|(k, r)| format!("{k}={}", r.file)).collect();
+    // A cached picture must not keep showing cosmetics from another profile.
+    packs.push("layer".to_owned());
+    if let Some(layer) = store.mods_layer() {
+        packs.extend(layer.kinds.iter().map(|(k, r)| format!("{k}={}", r.file)));
+    }
     let packs = packs.join(",");
     let all: Vec<&str> = std::iter::once(packs.as_str()).chain(parts.iter().copied()).collect();
     format!("{:016x}", fnv(&[all.as_slice(), &[mvs_version::VERSION]].concat()))
@@ -89,10 +96,9 @@ pub fn store_key(store: &mvs_store::Store, parts: &[&str]) -> String {
 /// The key of a layout's picture made from `store`: what the shot is drawn from and how.
 pub fn key(store: &mvs_store::Store, layout: &mvs_stage::Layout) -> String {
     let mut shot = format!("{SHOT_VERSION} {SIZE} {FRAMES} {DRAWN} {ZOOM} {SEED}");
-    // Moonbridge also draws its own surfaces and look. Bump this revision
-    // when changing either or its fixed picture lens outside the layout.
-    if layout.key == "moonbridge" {
-        shot.push_str(" moonbridge-1");
+    if let Some(package) = mvs_stage::package::lookup(&layout.key) {
+        // The script can move visible scenery too.
+        shot.push_str(&package.digest);
     }
     let layout = serde_json::to_string(layout).unwrap_or_default();
     store_key(store, &[&layout, &shot])
@@ -112,7 +118,8 @@ pub fn file(store_dir: &Path, map: &str, key: &str) -> PathBuf {
 
 /// The mark of a maker that failed on the pictures `files` (their names hashed) in the store at `store_dir`.
 fn failed_mark(store_dir: &Path, files: &[PathBuf]) -> PathBuf {
-    let names: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
+    let mut names: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
+    names.sort_unstable();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     store_dir.join(FOLDER).join(format!("failed-{:016x}", fnv(&names)))
 }
@@ -135,6 +142,8 @@ struct Maker {
     /// Holds the child: the game's end ends it, as does `kill`.
     job: crate::import::job::Job,
     since: Instant,
+    /// Next index in the request list after this job completes.
+    through: usize,
 }
 
 impl Maker {
@@ -152,8 +161,12 @@ impl Maker {
 pub struct MapPictures {
     wanted: Vec<Wanted>,
     store_dir: PathBuf,
+    data: PathBuf,
     adapter: Option<String>,
     maker: Option<Maker>,
+    next: usize,
+    priority: Vec<String>,
+    changed: Option<Instant>,
     /// The maker was ended for a match: the next menu frame starts it again.
     resume: bool,
 }
@@ -162,7 +175,7 @@ impl MapPictures {
     /// The custom maps of `bundle` registered with `assets` (each its file when made, else its base map's picture)
     /// and the holidays' news picture (else the build's own holiday card's), and the maker started (on `adapter`)
     /// when a file is missing.
-    pub fn start(assets: &Assets, bundle: &mvs_ui::bundle::Bundle, adapter: Option<&str>) -> MapPictures {
+    pub fn start(assets: &Assets, bundle: &mvs_ui::bundle::Bundle, adapter: Option<&str>, data: &Path) -> MapPictures {
         let store = assets.store();
         let mut wanted: Vec<Wanted> = bundle
             .custom_map_pictures()
@@ -175,13 +188,17 @@ impl MapPictures {
             .collect();
         if let Some(base) = mvs_ui::menu::widgets::promo::holidays_base_picture(bundle) {
             let file = file(store.dir(), NEWS, &news_key(store));
-            wanted.push(Wanted { map: NEWS.to_string(), picture: NEWS_HOLIDAYS.to_string(), base, file });
+            wanted.insert(0, Wanted { map: NEWS.to_string(), picture: NEWS_HOLIDAYS.to_string(), base, file });
         }
         let mut p = MapPictures {
             wanted,
             store_dir: store.dir().to_path_buf(),
+            data: data.to_owned(),
             adapter: adapter.map(str::to_string),
             maker: None,
+            next: 0,
+            priority: Vec::new(),
+            changed: None,
             resume: false,
         };
         p.launch(assets);
@@ -194,7 +211,7 @@ impl MapPictures {
         if missing == 0 {
             return;
         }
-        let mark = failed_mark(&self.store_dir, &self.files());
+        let mark = failed_mark(&self.store_dir, &self.missing_files());
         if mark.is_file() {
             eprintln!(
                 "mvs: the custom maps' pictures: {missing} missing; the maker failed on them before ({}): not started",
@@ -202,18 +219,36 @@ impl MapPictures {
             );
             return;
         }
-        let maps: Vec<&str> = self.wanted.iter().map(|w| w.map.as_str()).collect();
-        match spawn(&self.store_dir, self.adapter.as_deref(), &maps) {
-            Ok(m) => {
+        if !self.priority.is_empty() {
+            self.wanted[self.next..]
+                .sort_by_cached_key(|w| self.priority.iter().position(|name| name == &w.map).unwrap_or(usize::MAX));
+        }
+        let batch: Vec<_> = self
+            .wanted
+            .iter()
+            .enumerate()
+            .skip(self.next)
+            .filter(|(_, w)| !w.file.is_file())
+            .take(PICTURES_PER_JOB)
+            .collect();
+        let Some(&(last, _)) = batch.last() else {
+            self.mark_failed();
+            return;
+        };
+        let maps: Vec<&str> = batch.iter().map(|(_, w)| w.map.as_str()).collect();
+        match spawn(&self.store_dir, &self.data, self.adapter.as_deref(), &maps) {
+            Ok(mut m) => {
                 eprintln!("mvs: the custom maps' pictures: {missing} to make");
+                m.through = last + 1;
                 self.maker = Some(m);
             }
             Err(e) => eprintln!("mvs: the custom maps' pictures: the maker did not start: {e}"),
         }
     }
 
-    fn files(&self) -> Vec<PathBuf> {
-        self.wanted.iter().map(|w| w.file.clone()).collect()
+    // A previous failure must not block recreating another stage's deleted thumbnail.
+    fn missing_files(&self) -> Vec<PathBuf> {
+        self.wanted.iter().filter(|w| !w.file.is_file()).map(|w| w.file.clone()).collect()
     }
 
     /// Each picture registered with its file when it is there; the count still missing.
@@ -229,7 +264,11 @@ impl MapPictures {
 
     /// A menu frame's look at the maker: once it has ended, the pictures it made registered; one ended for a match
     /// started again; one past its time ended as failed.
-    pub fn poll(&mut self, assets: &Assets) {
+    pub fn poll(&mut self, assets: &Assets, first: &[String]) {
+        if self.priority != first {
+            self.priority = first.to_vec();
+            self.changed = (!first.is_empty()).then(Instant::now);
+        }
         if self.resume && self.maker.is_none() {
             self.resume = false;
             self.launch(assets);
@@ -237,6 +276,17 @@ impl MapPictures {
         let Some(m) = &mut self.maker else { return };
         match m.child.try_wait() {
             Ok(None) if m.since.elapsed() > LIVE_TIMEOUT => self.timed_out(assets),
+            // Wait for scrolling to settle. If the first missing visible picture
+            // is outside this batch, reschedule without losing any completed files.
+            Ok(None) if self.changed.is_some_and(|t| t.elapsed() >= Duration::from_millis(500)) => {
+                self.changed = None;
+                if needs_restart(&self.wanted[self.next..], m.through - self.next, &self.priority)
+                    && let Some(m) = self.maker.take()
+                {
+                    m.kill();
+                    self.resume = true;
+                }
+            }
             Ok(None) => {}
             Ok(Some(status)) => {
                 m.job.reaped();
@@ -285,10 +335,11 @@ impl MapPictures {
     fn timed_out(&mut self, assets: &Assets) {
         let Some(m) = self.maker.take() else { return };
         let secs = m.since.elapsed().as_secs_f64();
+        self.next = m.through;
         m.kill();
         let missing = self.register(assets);
         eprintln!("mvs: the custom maps' pictures: the maker ended after {secs:.0} s, hung; {missing} missing");
-        self.mark_failed();
+        self.finish_batch(missing);
     }
 
     fn ended(&mut self, assets: &Assets, ok: bool) {
@@ -299,7 +350,14 @@ impl MapPictures {
             if ok { "" } else { " with an error" },
             m.since.elapsed().as_secs_f64()
         );
-        if missing > 0 {
+        self.next = m.through;
+        self.finish_batch(missing);
+    }
+
+    fn finish_batch(&mut self, missing: usize) {
+        if missing > 0 && self.next < self.wanted.len() {
+            self.resume = true;
+        } else if missing > 0 {
             self.mark_failed();
         } else {
             clear_failed(&self.store_dir);
@@ -308,12 +366,21 @@ impl MapPictures {
 
     /// The mark that the maker failed on the pictures wanted now: not started for them again.
     fn mark_failed(&self) {
-        let mark = failed_mark(&self.store_dir, &self.files());
-        let names: Vec<String> = self.files().iter().map(|f| f.display().to_string()).collect();
+        let files = self.missing_files();
+        let mark = failed_mark(&self.store_dir, &files);
+        let names: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
         if let Err(e) = mvs_store::manage::write_synced(&mark, names.join("\n").as_bytes()) {
             eprintln!("mvs: the custom maps' pictures: {e}");
         }
     }
+}
+
+fn needs_restart(todo: &[Wanted], through: usize, first: &[String]) -> bool {
+    if through >= todo.len() {
+        return false;
+    }
+    let next = first.iter().find_map(|name| todo.iter().position(|w| &w.map == name && !w.file.is_file()));
+    next.is_some_and(|i| i >= through)
 }
 
 /// Each mark of a failed maker in the store at `store_dir` removed (its pictures all made).
@@ -327,11 +394,11 @@ fn clear_failed(store_dir: &Path) {
 
 /// The maker started on the store at `store_dir` for the custom maps `maps`: this program with `--map-pictures`,
 /// below normal priority, in a job that ends it with the game.
-fn spawn(store_dir: &Path, adapter: Option<&str>, maps: &[&str]) -> Result<Maker> {
+fn spawn(store_dir: &Path, data: &Path, adapter: Option<&str>, maps: &[&str]) -> Result<Maker> {
     let exe = std::env::current_exe().map_err(|e| Error::Match(format!("the exe's path: {e}")))?;
     let job = crate::import::job::Job::new(crate::import::default_memory_cap())?;
     let mut cmd = crate::import::child_command(&job, &exe);
-    cmd.arg(FLAG).arg("--store").arg(store_dir);
+    cmd.arg(FLAG).arg("--data").arg(data).arg("--store").arg(store_dir);
     if let Some(a) = adapter {
         cmd.arg("--adapter").arg(a);
     }
@@ -351,14 +418,14 @@ fn spawn(store_dir: &Path, adapter: Option<&str>, maps: &[&str]) -> Result<Maker
         let _ = child.wait();
         return Err(e);
     }
-    Ok(Maker { child, job, since: Instant::now() })
+    Ok(Maker { child, job, since: Instant::now(), through: 0 })
 }
 
 /// The maker's process: `mvs --map-pictures --store <dir> [--adapter <text>] [--map <name>]... [--out <dir>]`
 /// makes the missing picture of each custom map named (each shipped one when none is) and of the news card (`--map
 /// news_holidays`, or none named); `--out` (dev) writes every one to that folder instead, made or not. The exit code: 0 when each was made, 1 when one failed, 2 on a bad
 /// command line.
-pub fn maker_main(args: impl Iterator<Item = String>) -> u8 {
+pub fn maker_main(args: impl Iterator<Item = String>, data: &Path) -> u8 {
     let mut args = args;
     let (mut store, mut adapter, mut out, mut maps) = (None, None, None, Vec::new());
     while let Some(a) = args.next() {
@@ -377,7 +444,7 @@ pub fn maker_main(args: impl Iterator<Item = String>) -> u8 {
         eprintln!("mvs: {FLAG}: no --store");
         return 2;
     };
-    match make(&store, adapter.as_deref(), out.as_deref(), &maps) {
+    match make(&store, data, adapter.as_deref(), out.as_deref(), &maps) {
         Ok(true) => 0,
         Ok(false) => 1,
         Err(e) => {
@@ -389,9 +456,9 @@ pub fn maker_main(args: impl Iterator<Item = String>) -> u8 {
 
 /// Each named custom map's picture made that is missing (each shipped one when `maps` is empty; all of them to
 /// `out`); false when one failed (logged).
-fn make(store_dir: &Path, adapter: Option<&str>, out: Option<&Path>, maps: &[String]) -> Result<bool> {
-    let store = mvs_store::Store::open(store_dir)?;
-    let mut todo: Vec<(String, Option<mvs_stage::Layout>, PathBuf)> = mvs_stage::shipped()
+fn make(store_dir: &Path, data: &Path, adapter: Option<&str>, out: Option<&Path>, maps: &[String]) -> Result<bool> {
+    let store = crate::import::cosmetics::open(store_dir, data)?;
+    let mut todo: Vec<(String, Option<mvs_stage::Layout>, PathBuf)> = mvs_ui::bundle::selectable_layouts()
         .into_iter()
         .map(|l| (mvs_stage::map_name(&l.key), l))
         .filter(|(map, _)| maps.is_empty() || maps.contains(map))
@@ -603,5 +670,17 @@ mod tests {
         let b = failed_mark(Path::new("s"), &[PathBuf::from("x-2.png")]);
         assert_ne!(a, b, "a new key is tried again");
         assert!(a.starts_with(Path::new("s").join(FOLDER)));
+        assert_eq!(failed_mark(Path::new("s"), &[a.clone(), b.clone()]), failed_mark(Path::new("s"), &[b, a]));
+    }
+
+    #[test]
+    fn a_new_focus_only_restarts_work_if_its_picture_is_missing_and_outside_the_batch() {
+        let wanted = |map: &str, file| Wanted { map: map.into(), picture: String::new(), base: String::new(), file };
+        let ready = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let batch = [wanted("one", PathBuf::new()), wanted("two", ready), wanted("three", PathBuf::new())];
+        assert!(!needs_restart(&batch, 1, &["one".into(), "three".into()]));
+        assert!(!needs_restart(&batch, 1, &["two".into()]));
+        assert!(needs_restart(&batch, 1, &["two".into(), "three".into()]));
+        assert!(!needs_restart(&batch, 3, &["three".into()]));
     }
 }

@@ -10,19 +10,31 @@ and the core's own deadlines run in `Core::pump`. That is why the same core runs
 hosting player's net thread, and inside a LAN host (see `crates/mvs-protocol/README.md`, "Who talks to whom").
 `mvs-relay` and `mvs-net` own cores; `mvs-protocol` supplies every message shape.
 
-Custom fighters are opt-in. The host freezes the full list of enabled fighter ids and gameplay hashes at lobby
-creation or the first join of each queue ticket. A returning member, spectator or party member must match it.
-The open queue keeps separate pools by build and this list. Names, links and version labels are for display only.
-The same list governs picks and rematches. Even if everyone picks a beta fighter, a nonempty list marks the match
-record as modded and excludes it from career progress. See `tests/lobby_fighters.rs`.
+Custom fighters are opt-in. A custom lobby freezes the enabled fighter IDs and gameplay hashes at creation.
+Every member, including a returning player or spectator, must match that list. Names, links and version labels
+are for display only.
+
+Protocol 45 pairs queue tickets by build, mode, party size and connection quality. Each party member sends their
+own enabled fighters and eligible external stages. Once the slots fill, the host keeps the IDs and revisions
+shared by all the players for the chosen mode. The same list governs picks and rematches. An empty intersection
+plays the base game. For 10 seconds after the last party member joins, a group must support
+each custom pick that the party itself can play. The one-way allowance above a measured
+fallback grows from 10 to 15 ms during this window, within the ordinary latency limit.
+Then the host keeps the 15 ms preference and allows backups. Each missing pick uses its
+player's original backup before perks.
+Only a missing pick without a backup from an older client reopens selection for everyone. See [the queue messages](../mvs-protocol/README.md#queue-content) and `tests/lobby_fighters.rs`.
+
+History uses the actual stage and locked fighter IDs. A queue result gives lifetime credit to finishers.
+In both queues and custom lobbies, only a human-only match with an agreed report contributes to finishers'
+trackers.
 
 ## Where to start reading
 1. `lib.rs`: `SessionKind`, `HostOptions` (how a session is made), `HostTimes`, `HostEvent`.
 2. `link.rs`: `Connection` (a player's link: `send`, `close`) and `MatchReferee` (the way out to the referee).
 3. `core.rs`: `Core` and its entry points: `connect`, `message`, `closed`, `gone` / `away` / `back` (a match's
    humans), `pump`, `next_due`, `take_events`. `Core::handle` is the table of message names; `HANDLERS` lists them.
-4. `lobby.rs`: the custom lobby: every `lobby.*` message, `option_value` (a setting's key and value as a member sends
-   it), `setup_wire` (the lobby's `MatchSetupWire`).
+4. `lobby.rs`: the custom lobby, `option_value` (a setting's key and value as a member sends it), `setup_wire`
+   (the lobby's `MatchSetupWire`). `agreement.rs` checks the proposed rotation and active rules.
 5. `queue.rs`, `prematch.rs`, `play.rs`: the queue, the pre-match and set, a match from start to end and chat.
 6. `path.rs`: choosing who referees a match (the rule is in `mvs-protocol`'s `path.rs`); `ways.rs`: the ways in order,
    a match opened on another server, and the next way when one fails.
@@ -40,6 +52,25 @@ record as modded and excludes it from career progress. See `tests/lobby_fighters
 4. When a match is to start the core calls `MatchReferee::start` and tells every human where to send packets. It
    learns of a human's leaving from the referee (`gone`, `away`, `back`) and ends the match.
 5. What the owner must do (a session ended, a match over) comes back as `HostEvent`s from `take_events`.
+
+## Checking a custom rotation
+
+Only the leader can propose stages and rules between sets. The host stamps the
+[proposal](../mvs-protocol/README.md#custom-stage-and-rule-agreement) with a new generation when a member,
+connection, leader, seat, bot, gameplay option, rule or stage changes. A Ready click or weather edit keeps
+the current answers. Weather follows the last accepted proposal in message order. On a rapid return to the
+lobby screen the host can defer a repeat snapshot. It retries after two seconds unless a newer snapshot
+has already reached the client.
+
+Before any seed or map draw, every seated human must have confirmed every row, including a seated leader.
+A spectator checks the same proposal but needs only the actual draw and all selected rules. Filter spectator
+IDs and links together before assigning watcher indexes. A pending watcher may check later and catch up
+through `watch_late`. A watcher withdrawing approval before the match leaves the pre-match. A returning
+connection cannot reuse its old answers.
+
+The proposal stays pinned across rematches. Winner Stays On waits for the next pair to answer before starting.
+The host can check only the answers. Each game must verify its own files against the reveal and start.
+A selected custom rule applies to the whole set. See `tests/lobby_fighters.rs` and `tests/lobby_rotation.rs`.
 
 ## How to ...
 - **Add a lobby option or a message:** the full list of places is in `crates/mvs-protocol/README.md`. Here that is the

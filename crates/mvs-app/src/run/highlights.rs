@@ -137,13 +137,21 @@ impl MatchLoop {
         let i = id.and_then(|h| usize::try_from(h).ok());
         let key = i
             .and_then(|i| self.world.players.get(i))
-            .map(|&f| self.world.names.str(self.world.fighter(f).ch).to_owned())
+            .map(|&f| {
+                #[cfg(feature = "custom-fighters")]
+                let key = mvs_sim::package::roster_key(&self.world, f);
+                #[cfg(not(feature = "custom-fighters"))]
+                let key = self.world.names.str(self.world.fighter(f).ch);
+                key.to_owned()
+            })
             .unwrap_or_default();
         let fighters = crate::lab_setup::fighters_of(sh);
         let fighter = match fighters.get(&key) {
             Some(f) if !f.display_name.is_empty() => f.display_name.clone(),
             _ => mvs_protocol::lobby_rules::bot_name(&key),
         };
+        #[cfg(feature = "custom-fighters")]
+        let fighter = self.packages.roster().into_iter().find(|f| f.slug == key).map_or(fighter, |f| f.display_name);
         let combo = moment.map(|m| (m.damage, m.ko.is_some()));
         let color = i.and_then(|i| self.ui.as_ref().and_then(|u| u.hud.player_color(i)));
         let color = color.unwrap_or([0.12, 0.44, 0.88, 1.0]);
@@ -282,6 +290,11 @@ impl MatchLoop {
             }
         }
         self.poser.place(&self.world);
+        #[cfg(feature = "custom-fighters")]
+        if self.packages.active() {
+            // Draw the timeline flash from the re-run. Highlights are muted.
+            let _ = self.pulses.live(&self.world);
+        }
         let mut intro_sounds = Vec::new();
         self.poser.intro_sounds(&mut intro_sounds);
         self.poser.set_camera(self.cam.rig.root, self.cam.rig.pov.up);
@@ -317,6 +330,9 @@ impl MatchLoop {
         self.fx_again(sh, seed)?;
         self.world = h.live_world;
         self.bots = h.live_bots;
+        if self.world.data.stage_key == self.stage_key {
+            sh.renderer.as_mut().expect(NO_STORE).scenery_platforms(&self.world);
+        }
         self.fighters.clear();
         self.actors.clear();
         self.events.clear();

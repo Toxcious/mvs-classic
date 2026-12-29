@@ -44,7 +44,9 @@
 /// 43: the Chaos Wheel pool adds bits 37 to 41 for Revenge, Overload, Combo Breaker, Pickpocket and Seventh Heaven.
 /// 44: the Chaos Wheel pool adds bits 42 to 46 for Showoff, Pressure Cooker, High Roller, Buy Now, Pay Later
 /// and Trick Shot.
-pub const PROTOCOL: u32 = 44;
+/// 45: custom lobbies agree on rotations and rules. Queue tickets include stages and backup fighters.
+/// queue.found identifies the shared mods and resolved picks. match.record drops its redundant modded field.
+pub const PROTOCOL: u32 = 45;
 
 /// The version of what a server needs to know to referee another server's match (`crate::match_server`): a match's
 /// packets, the referee's rules and the match requests. Bumped by hand by a change to any of them, apart from

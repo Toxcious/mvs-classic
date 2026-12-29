@@ -301,6 +301,10 @@ fn hit_boxes_on(w: &mut World, f: FighterId, n: NotifyRef, idx: i32, over: Optio
     if let Some(cp) = prev {
         h.copy_pose = Some(cp);
     }
+    #[cfg(feature = "custom-fighters")]
+    if over.is_none() {
+        h.p = crate::package::variant::hit(w, f, n);
+    }
     w.fighter_mut(f).montages.active_hits.insert(idx, h);
     if let Some(p) = over {
         set_active_hit_props(w, f, idx, p);

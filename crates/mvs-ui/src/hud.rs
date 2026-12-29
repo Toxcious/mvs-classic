@@ -33,6 +33,7 @@ mod pop;
 mod portrait;
 pub mod replay_bar;
 mod replay_ui;
+mod rule_markers;
 mod skill_shot;
 mod victory;
 mod wheel;
@@ -558,6 +559,7 @@ struct Queued {
 /// The match's HUD.
 #[derive(Debug)]
 pub struct Hud {
+    rule_markers: rule_markers::Markers,
     res: Res,
     texts: Texts,
     /// The hud bundle's Game target strings (a graph's pop text's key).
@@ -902,7 +904,7 @@ impl Hud {
         // Update Team Colors: Broker.SetColorForTeam(0 / 1, Color for Team(i)).
         let sb = ScoreboardSetup {
             mode: setup.mode,
-            max_score: setup.max_score,
+            max_score: w.custom_rules.mode().map_or(setup.max_score, |(_, target)| target),
             team_colors: [team_colors[0], team_colors[1]],
             stocks: setup.stocks,
             names: names.clone(),
@@ -942,6 +944,9 @@ impl Hud {
             } else if style == 1 && (sizes[0] != sizes[1] || sizes[0] > 2) {
                 c.set_sides(text, sizes);
             }
+            if let Some((name, target)) = w.custom_rules.mode() {
+                c.set_win_line(&custom_text::rule_target(name, target), setup.wheel.is_some());
+            }
             c
         });
         // UI_Game MatchEnded: EnemyWin = not a spectator, not local play, my team is not the winner, and
@@ -968,6 +973,7 @@ impl Hud {
         let texts = Texts::new(text);
         let chars = CharHud::for_match(b, setup, &players, &texts);
         Ok(Hud {
+            rule_markers: Default::default(),
             res,
             pawns: (0..n).map(|i| i32::try_from(i).ok()).collect(),
             slot_of: (0..n).collect(),
@@ -1044,7 +1050,7 @@ impl Hud {
         std::mem::take(&mut self.sounds)
     }
 
-    /// (the port's own) The scoreboard clock's typeface and colours for the Gauntlet.
+    /// (the port's own) The scoreboard clock's typeface and colours for the Gauntlet and rule markers.
     pub fn clock_style(&self) -> replay_bar::BarStyle {
         let (clock, _) = self.scoreboard.text_styles();
         replay_bar::BarStyle {
@@ -1251,6 +1257,7 @@ impl Hud {
 
     /// After each World step: the step's events and the fighters' state at the HUD's game time and the real time.
     pub fn observe(&mut self, w: &World, events: &[Event], hud_time: f64, real: f64) {
+        self.rule_markers.observe(w, &self.team_colors);
         let now = hud_time;
         let n = self.players.len();
         // (a mode pawn the World no longer holds is detached; so is one whose id another fighter took since, as the
@@ -2357,6 +2364,9 @@ impl Hud {
         let cam = f.camera;
         let proj = |p: [f64; 3]| project(cam, size, p);
         self.drawn.clear();
+        if self.rule_markers.visible() {
+            self.rule_markers.draw(f, &self.clock_style(), fonts, out);
+        }
         // World-space widget components, beneath the screen layer (Finn's shops, Tom's pointer).
         for (c, h) in self.chars.iter_mut().enumerate() {
             self.drawn.extend(h.draw_world(fonts, out, dpi, &proj).into_iter().map(|r| Part::Char(c, r)));

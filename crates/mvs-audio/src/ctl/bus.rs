@@ -147,7 +147,7 @@ pub struct BusCtl {
     order: Vec<Id>,
     /// The audio clock time (s) of the last HDR tick.
     hdr_last: f64,
-    #[cfg(feature = "custom-fighters")]
+    #[cfg(feature = "package-audio")]
     package_level: Option<(Id, f64)>,
 }
 
@@ -200,14 +200,14 @@ impl BusCtl {
             order: Vec::with_capacity(nodes.len()),
             nodes,
             hdr_last: 0.0,
-            #[cfg(feature = "custom-fighters")]
+            #[cfg(feature = "package-audio")]
             package_level: None,
         }
     }
 
     // Both fighter sound effects routes feed the same combat HDR bus.
     // Resolve through the store so a missing parent stays silent.
-    #[cfg(feature = "custom-fighters")]
+    #[cfg(feature = "package-audio")]
     pub(crate) fn package_peak(&mut self, peak: Option<f64>) {
         self.package_level = None;
         if let Some(level) = peak {
@@ -369,7 +369,7 @@ impl BusCtl {
         for &b in &self.order {
             if let Some(h) = &mut self.nodes.get_mut(&b).expect("a bus in use").hdr {
                 h.max = h.thr;
-                #[cfg(feature = "custom-fighters")]
+                #[cfg(feature = "package-audio")]
                 if let Some((id, level)) = self.package_level
                     && id == b
                 {

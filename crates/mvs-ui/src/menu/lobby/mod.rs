@@ -69,6 +69,7 @@ pub enum LobbyEvent {
     MatchStarting,
     // ---- an online lobby's listeners, which the local lobby never calls ----
     ReadyPlayersUpdated,
+    AgreementUpdated,
     NewLeader(String),
     PlayerKicked(LobbyPlayer),
     /// This player was kicked: the lobby is over.
@@ -84,6 +85,8 @@ pub enum LobbyEvent {
 /// What a lobby's error says, before it is worded (net.rs `note_text`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LobbyNote {
+    StageLimit,
+    InvalidContent,
     /// lobby.refused: the lobby's invitedOnly option kept this player out.
     InvitedOnlyRefused,
     /// The local library failed before the host was asked.
@@ -91,7 +94,10 @@ pub enum LobbyNote {
     /// The required fighter set when a join failed.
     Fighters(Vec<mvs_protocol::fighters::LobbyFighter>),
     /// lobby.error.
-    Lobby { why: mvs_protocol::messages::LobbyErrorWhy, name: Option<String> },
+    Lobby {
+        why: mvs_protocol::messages::LobbyErrorWhy,
+        name: Option<String>,
+    },
     /// The session could not open or ended before the lobby's first answer.
     Closed(mvs_net::service::api::ClosedWhy),
 }
@@ -143,6 +149,8 @@ pub struct SetupSource<'a> {
 #[derive(Clone, Debug)]
 pub struct LocalLobby {
     pub(crate) rules: LobbyRules,
+    /// Keep a local custom game's chosen rules through its match and the return to this lobby.
+    pub custom_rules: Vec<mvs_protocol::agreement::RuleRef>,
     /// The widget showing the lobby is up: the echoes have somebody to reach.
     attached: bool,
     echoes: Vec<Echo>,
@@ -158,7 +166,14 @@ impl LocalLobby {
         let mut rules = LobbyRules::new();
         rules.add_player(Self::LOCAL_ID, username, "");
         rules.ready = vec![Self::LOCAL_ID.to_string()];
-        LocalLobby { rules, attached: true, echoes: Vec::new(), starting: None, start_maps: Vec::new() }
+        LocalLobby {
+            rules,
+            custom_rules: Vec::new(),
+            attached: true,
+            echoes: Vec::new(),
+            starting: None,
+            start_maps: Vec::new(),
+        }
     }
 
     /// A kept lobby under a new widget.

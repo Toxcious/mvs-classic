@@ -36,7 +36,7 @@ const THIN_AT: usize = 4096;
 /// A command waiting for room on the ring (a post with the time it was sent, live), or the place of a bank merge not
 /// done yet.
 #[cfg_attr(
-    feature = "custom-fighters",
+    feature = "package-audio",
     expect(clippy::large_enum_variant, reason = "queue commands inline without allocating for every pending post")
 )]
 enum Queued {
@@ -236,7 +236,7 @@ impl Sender {
             }
             at = self.live.then(Instant::now);
         }
-        #[cfg(feature = "custom-fighters")]
+        #[cfg(feature = "package-audio")]
         if matches!(cmd, Cmd::LabSample(_)) {
             if self.backlog.len() >= BACKLOG {
                 self.dropped += 1;
@@ -386,7 +386,7 @@ impl Sender {
                         }
                     }
                     None if matches!(s.cmd, Cmd::Post(_) | Cmd::Music(_)) => seen.clear(),
-                    #[cfg(feature = "custom-fighters")]
+                    #[cfg(feature = "package-audio")]
                     None if matches!(s.cmd, Cmd::LabSample(_)) => seen.clear(),
                     None => {}
                 }

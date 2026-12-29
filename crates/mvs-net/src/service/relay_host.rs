@@ -727,6 +727,8 @@ mod tests {
 
     #[test]
     fn a_join_carries_its_round_trip_last() {
+        use crate::backend::P2P_MAX_PACKET;
+        use mvs_protocol::p2p_frame::{MAX_JOINED, MAX_PIECES, MessageJoiner, Taken, split_message};
         assert_eq!(
             with_rtt(r#"{"t":"queue.join","modes":["1v1"]}"#, 41.6),
             r#"{"t":"queue.join","modes":["1v1"],"rtt":42}"#
@@ -734,6 +736,23 @@ mod tests {
         assert_eq!(with_rtt("{}", 3.2), r#"{"rtt":3}"#);
         assert_eq!(with_rtt("[1]", 3.0), "[1]");
         assert_eq!(with_rtt("{\"t\":1}", 1e12), "{\"t\":1}");
+
+        // The large-join allowance depends on the leading tag. Leave room
+        // for even the longest RTT when the catalogs fill the channel.
+        let body = r#"{"t":"queue.join","modes":["1v1"],"fighters":[],"stages":[]"#;
+        let suffix = r#","rtt":4294967295}"#;
+        let pad = " ".repeat(MAX_JOINED - body.len() - suffix.len());
+        let text = with_rtt(&format!("{body}{pad}}}"), f64::from(u32::MAX));
+        assert_eq!(text.len(), MAX_JOINED);
+        assert!(text.starts_with(body) && text.ends_with(suffix));
+        let packets = split_message(text.as_bytes(), P2P_MAX_PACKET);
+        assert!(packets.len() <= MAX_PIECES);
+        let mut join = MessageJoiner::new();
+        let (last, rest) = packets.split_last().unwrap();
+        for packet in rest {
+            assert_eq!(join.take(packet), Taken::Part);
+        }
+        assert_eq!(join.take(last), Taken::Message(text.into_bytes()));
     }
 
     #[test]

@@ -456,6 +456,7 @@ fn the_chat_sends_in_the_lobby_come_back_to_after_a_match() {
     assert_eq!(l.chat_sent(), ["one"]);
     // the match starts: the page hands the lobby on, kept for the menu after the match
     let pm = PmBegin {
+        content: None,
         id: "pm1".into(),
         kind: PmKind::Lobby,
         mode: None,
@@ -818,6 +819,7 @@ impl Lobby {
                     assert_eq!(weathers.len(), maps.len(), "a weather for each map");
                     Some(maps.into_iter().zip(weathers).collect())
                 }
+                ClientMessage::LobbyPropose(p) => Some(p.stages.into_iter().map(|s| (s.map, s.weather)).collect()),
                 _ => None,
             },
             _ => None,
@@ -869,6 +871,59 @@ fn the_stage_select_screen_ticks_the_lobbys_rotation() {
     l.frames(10, &[]);
     assert!(!l.up("mapSelector"), "Confirm closes the screen");
     assert_eq!(l.maps_sent(), [want], "the picks to the lobby, each with its stage's weather");
+}
+
+#[test]
+fn a_ready_guests_missing_stage_can_be_removed_without_changing_their_library() {
+    use mvs_protocol::agreement::{Agreement, Check, Proposal, Reply, StageRef};
+    let Some(e) = env() else { return };
+    let guest = LobbyPlayer { account_id: "guest".into(), username: "Sam".into(), ..me() };
+    let mut r = LobbyRules::new();
+    r.leader_id = "local".into();
+    r.teams = vec![vec![me()], vec![guest]];
+    r.ready = vec!["local".into(), "guest".into()];
+    let shared = r.enabled_maps[0].clone();
+    let missing = StageRef {
+        map: "map_stage_landing".into(),
+        name: "Landing".into(),
+        revision: Some("a".repeat(64)),
+        weather: Weather::DEFAULT,
+    };
+    r.set_maps(&[shared.clone(), missing.map.clone()]);
+    let event = |m| OnlineEvent::Server(Box::new(m));
+    let proposal =
+        Proposal { stages: vec![StageRef { map: shared.clone(), ..Default::default() }, missing], rules: vec![] };
+    let checked = |id: &str, status| {
+        event(ServerMessage::LobbyChecked {
+            id: id.into(),
+            reply: Reply { generation: 1, stages: vec![Check::Available, status], rules: vec![], mode: false },
+        })
+    };
+    let events = vec![
+        OnlineEvent::Opened,
+        event(ServerMessage::LobbyState { id: "L1".into(), ev: "started".into(), data: r.data(), who: None }),
+        event(ServerMessage::LobbyAgreement(Agreement {
+            generation: 1,
+            proposal,
+            players: r.ready.clone(),
+            teams: vec![0, 1],
+            shape: r.match_shape(),
+        })),
+        checked("local", Check::Available),
+        checked("guest", Check::Missing),
+    ];
+    let mut l = Lobby::open(e, 0.0, events);
+    assert!(!l.start_on());
+    let reason = l.error_line().expect("a missing stage is visible");
+    assert!(reason.contains("Sam") && reason.contains("landing"), "{reason}");
+    let _ = l.maps_sent();
+    let button = l.find("customGame", "SelectMapsButton");
+    l.click(button);
+    l.frames(45, &[]);
+    let dialog = l.screen.view.manager.dialog_stack.last().expect("the leader's choice").0;
+    let keep = l.screen.view.tree().find_in(dialog, "buttonMiddle");
+    l.click(keep);
+    assert_eq!(l.maps_sent(), [vec![(shared, Weather::DEFAULT)]]);
 }
 
 /// (the port's own) The stage select screen's Back keeps the lobby's rotation, stages ticked or none: nothing is sent
@@ -934,6 +989,16 @@ fn the_lobby_takes_the_kept_weather_of_its_maps() {
     l.key("Escape");
     l.frames(10, &[]);
     assert!(l.maps_sent().is_empty(), "nothing changed: nothing sent");
+    l.env.prefs.weather.set(&stage, pick);
+    let mut returning = started();
+    if let OnlineEvent::Server(message) = &mut returning
+        && let ServerMessage::LobbyState { data, .. } = message.as_mut()
+    {
+        data.proposal = true;
+    }
+    l.screen.view.session.online.events = vec![returning];
+    l.frames(3, &[]);
+    assert!(l.maps_sent().is_empty(), "wait for the active rules before changing weather");
 }
 
 /// (the port's own) The stage select screen drawn to a PNG for a look (`STAGE_SELECT_SHOT=<file.png> cargo test
@@ -1000,6 +1065,48 @@ impl Lobby {
         mvs_render::image::write_png(std::path::Path::new(out), w, h, &px).unwrap();
         eprintln!("{} elements, {out}", self.out.elements.len());
     }
+}
+
+#[test]
+fn the_rule_checklist_proposes_exact_sorted_references() {
+    use mvs_protocol::agreement::RuleRef;
+    use mvs_ui::menu::widgets::custom_settings::RuleChoice;
+
+    let Some(mut l) = Lobby::new(env()) else { return };
+    let snow = RuleRef { id: "snow".into(), revision: "a".repeat(64), settings: vec![30] };
+    let clear = RuleRef { id: "clear".into(), revision: "b".repeat(64), settings: vec![42] };
+    for (name, reference) in [("Snow", snow.clone()), ("Bright", clear.clone())] {
+        l.screen.view.rule_library.choices.push(RuleChoice { name: name.into(), reference, mode: false, zone: None });
+    }
+    let button = l.find("customGame", "ResetToDefaultsButton");
+    l.click(button);
+    l.frames(30, &[]);
+    let row = l.find("customGameExperimental", "Option_CustomRules");
+    let open = l.screen.view.tree().find_in(row, "mainInteractor");
+    l.click(open);
+    l.frames(30, &[]);
+    let _ = l.screen.view.take_online_cmds();
+    let mut sent = Vec::new();
+    for name in ["Snow", "Bright"] {
+        let button = {
+            let t = l.screen.view.tree();
+            t.ids()
+                .filter(|&w| t.user_class(w) == Some("UI_ContextButton") && t.widget(w).parent.is_some())
+                .find(|&w| t.widget(t.find_in(w, "label")).text.ends_with(name))
+                .expect("the rule is visible")
+        };
+        l.click(button);
+        l.frames(20, &[]);
+        for cmd in l.screen.view.take_online_cmds() {
+            if let OnlineCmd::Send(m) = cmd
+                && let ClientMessage::LobbyPropose(p) = *m
+            {
+                assert!(p.valid());
+                sent.push(p.rules);
+            }
+        }
+    }
+    assert_eq!(sent, [vec![snow.clone()], vec![clear, snow]]);
 }
 
 /// The experimental page's Mutators row is a checklist: each click on a row of its list asks the lobby for the set

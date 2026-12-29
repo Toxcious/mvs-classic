@@ -72,8 +72,18 @@ pub struct LauncherSettings {
     /// (the port's own) When the newest crash report Home has shown was last written, ms since 1970; 0: none. A
     /// newer one is shown once at the launcher's start.
     pub crash_shown: u64,
-    /// Reopen the Mod Library on cosmetics instead of custom fighters.
-    pub cosmetic_tab: bool,
+    /// Last category opened in the Mod Library.
+    pub mod_tab: ModTab,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModTab {
+    #[default]
+    Fighters,
+    Cosmetics,
+    Stages,
+    Rules,
 }
 
 /// The window's modes (the build's EWindowMode less its exclusive full screen).
@@ -327,11 +337,13 @@ impl Settings {
         let root = v.as_object().unwrap_or(&empty);
         let d = Settings::default();
         let s = section(root, "launcher", &empty);
+        // The two-tab launcher only remembered whether Cosmetics was selected.
+        let previous = if take(s, "cosmetic_tab", false, any) { ModTab::Cosmetics } else { ModTab::Fighters };
         let launcher = LauncherSettings {
             data_root: take(s, "data_root", d.launcher.data_root, any),
             beta_dir: take(s, "beta_dir", d.launcher.beta_dir, any),
             crash_shown: take(s, "crash_shown", d.launcher.crash_shown, any),
-            cosmetic_tab: take(s, "cosmetic_tab", d.launcher.cosmetic_tab, any),
+            mod_tab: take(s, "mod_tab", previous, any),
         };
         let s = section(root, "window", &empty);
         let window = WindowSettings {
@@ -555,7 +567,14 @@ mod tests {
                         let n = n.as_f64().unwrap();
                         vec![json!(n + 1.0), json!(n - 1.0), json!(n / 2.0), json!(1), json!(2), json!(30), json!(60)]
                     }
-                    _ => vec![json!("x"), json!("windowed_fullscreen"), json!("windowed"), json!(1), json!(true)],
+                    _ => vec![
+                        json!("x"),
+                        json!("windowed_fullscreen"),
+                        json!("windowed"),
+                        json!("stages"),
+                        json!(1),
+                        json!(true),
+                    ],
                 };
                 let kept = tries.iter().any(|t| {
                     let mut v = defaults.clone();
@@ -591,6 +610,15 @@ mod tests {
         assert_eq!(s.launcher.crash_shown, 0);
         let s = Settings::from_value(&json!({ "launcher": { "crash_shown": 1_766_149_402_123_u64 } }));
         assert_eq!(s.launcher.crash_shown, 1_766_149_402_123);
+    }
+
+    #[test]
+    fn mod_tabs_keep_the_old_library_selection_until_a_new_choice() {
+        let read = |fields: Value| Settings::from_value(&json!({ "launcher": fields })).launcher.mod_tab;
+        assert_eq!(read(json!({ "cosmetic_tab": true })), ModTab::Cosmetics);
+        assert_eq!(read(json!({ "cosmetic_tab": false })), ModTab::Fighters);
+        assert_eq!(read(json!({ "mod_tab": "rules", "cosmetic_tab": true })), ModTab::Rules);
+        assert_eq!(read(json!({ "mod_tab": "unknown" })), ModTab::default());
     }
 
     #[test]
@@ -647,7 +675,7 @@ mod tests {
         s.launcher.data_root = Some(PathBuf::from("D:/MVS Classic"));
         s.launcher.beta_dir = Some(PathBuf::from("E:/beta"));
         s.launcher.crash_shown = 1_766_149_402_123;
-        s.launcher.cosmetic_tab = true;
+        s.launcher.mod_tab = ModTab::Stages;
         s.window = WindowSettings {
             mode: WindowMode::WindowedFullscreen,
             width: 1600,

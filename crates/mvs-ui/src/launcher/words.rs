@@ -2,6 +2,8 @@
 
 use super::import_view::{CheckWhy, GroupName, Say, Why};
 
+pub mod library;
+
 pub const TAGLINE: &str = "The 2023 Open Beta, playable again from your own copy.";
 pub const FOOT: &str =
     "MVS Classic is an unofficial fan project. It includes no game files and uses your own copy of the Open Beta.";
@@ -624,8 +626,56 @@ pub const OPEN_MODS_FOLDER: &str = "Open mods folder";
 pub const MOD_LOCAL: &str = "Only you see and hear these changes.";
 pub const MOD_EMPTY: &str = "No cosmetic mods installed.";
 pub const MOD_TIP: &str = "TIP";
-pub const COSMETIC_TIP: &str =
-    "Copy the .pak file or its folder into mods/cosmetics/ or drag the ZIP onto the launcher.";
+pub const STAGE_MASTER: &str = "Use custom stages";
+pub const STAGE_WHERE: &str = "Use custom stages in the Lab, Local Play and custom lobbies. \
+    Matchmaking can add up to 64 downloaded stages everyone has enabled. Career credit and replays work as usual.";
+pub const STAGE_EMPTY: &str = "No custom stages installed.";
+pub const STAGE_TIP: &str = "Drop a stage folder or ZIP here. The game saves a copy for replays.";
+pub const RULE_MASTER: &str = "Use custom rules";
+pub const RULE_WHERE: &str = "Pick a mode or mutator in a custom game. Everyone needs the same rule files. \
+    Career credit and replays work as usual.";
+pub const RULE_EMPTY: &str = "No custom rules installed.";
+pub const RULE_TIP: &str = "Put each mode or mutator in its own folder inside mods.";
+pub const CHECKING_MOD: &str = "Checking files…";
+pub fn included(detail: &str) -> String {
+    if detail.is_empty() { "Included".into() } else { format!("Included  ·  {detail}") }
+}
+pub const REPLACE_MOD: &str = "Replace";
+pub const BACK_UP_MOD: &str = "Move to backup";
+pub const INSTALL_ARCHIVE: &str = "Install (I)";
+pub const SKIP_ARCHIVE: &str = "Skip (S)";
+pub fn offer_archive(file: &str) -> String {
+    format!("Install {file}?")
+}
+pub const FIGHTER_BACKUP: &str = "The previous copy stays in mods/.fighter-install.";
+pub const MOD_BACKUP: &str = "The previous copy stays in mods/.mod-install.";
+pub const REPLAY_WARNING: &str = "The game keeps this stage version on your PC as long as a saved replay needs it.";
+pub const CONFIRM_KEYS: &str = "Shift + Enter to confirm   ·   Esc to cancel";
+pub const MOD_KEYS: &str = "Left / Right for tabs   ·   Up / Down for rows   ·   Enter to switch   ·   O for folder";
+pub const COSMETIC_KEYS: &str = "Ctrl + Up / Down to reorder   ·   Enter to switch   ·   Delete to remove";
+pub const MOD_DELETE_KEYS: &str = "Delete to remove";
+pub fn tab_name(tab: mvs_settings::ModTab) -> &'static str {
+    use mvs_settings::ModTab;
+    match tab {
+        ModTab::Fighters => "Fighters",
+        ModTab::Cosmetics => "Cosmetics",
+        ModTab::Stages => "Stages",
+        ModTab::Rules => "Rules",
+    }
+}
+pub const COSMETIC_TIP: &str = "Drag a .pak or ZIP here. If files clash, the lower mod wins.";
+pub fn loose_manifest(file: &str) -> String {
+    format!("Put {file} and its files together in a folder inside mods.")
+}
+pub fn ambiguous_manifest(folder: &str) -> String {
+    format!("{folder} contains several manifests. Give each mod its own folder.")
+}
+pub fn unsupported_manifest(folder: &str, kind: &str) -> String {
+    format!("{folder} uses {kind}, which this version of Classic can’t load.")
+}
+pub fn cosmetic_conflict(a: &str, b: &str) -> String {
+    format!("The saved switch matches both {a} and {b}. Keep one copy and check its switch.")
+}
 pub fn move_failed(path: &str, why: &str) -> String {
     format!("Couldn’t move {path}. {why}")
 }
@@ -636,6 +686,7 @@ pub const REMOVE_FAILED: &str = "Couldn’t move this mod. Check the mods folder
 pub const MOD_2024: &str = "This mod is for the 2024 game, not the beta. It cannot be used.";
 pub const PLAY_WITHOUT_MODS: &str = "Play without cosmetics";
 pub const MODS_CURRENT: &str = "Applied";
+pub const MODS_CHANGED: &str = "The enabled cosmetic files changed. Try Play again.";
 pub fn mods_failed(why: &str) -> String {
     format!("The mods could not be applied: {why}")
 }
@@ -872,37 +923,30 @@ pub const ONLINE_RESTORED: &str = "Default online settings restored";
 pub const FIGHTER_CHECK: &str = "Checking the fighter files…";
 #[cfg(feature = "custom-fighters")]
 pub mod fighters {
-    pub const TITLE: &str = "Custom fighters";
     pub const MASTER: &str = "Use custom fighters";
-    pub const DIRECTORY: &str = "Fighters folder";
     pub const EMPTY: &str = "No custom fighters installed.";
-    pub const TIP: &str = "Copy the fighter’s folder into mods/fighters/ or drag the ZIP onto the launcher.";
-    pub const MISSING: &str = "Turn off this fighter or reinstall it to play online.";
+    pub const TIP: &str = "Copy the fighter’s folder into the mods folder or drag its ZIP here.";
+    pub const MISSING: &str = "Reinstall this fighter or turn it off.";
     pub fn version(v: u32) -> String {
         format!("Version {v}")
     }
-    pub const REPLACE: &str = "Replace";
-    pub const CANCEL: &str = "Cancel";
-    pub const WHERE: &str = "Online players need the same custom fighters enabled with matching gameplay files. \
-        With any enabled, you get no career credit, replays, KO Cam or Play of the Match, even with an original pick.";
+    pub const WHERE: &str = "Use custom fighters in the Lab and Local Play. Matchmaking offers only fighters everyone \
+        has enabled. Custom lobbies need matching rosters. Career credit and replays work as usual.";
     pub const WRONG_ZIP: &str = "Drop one fighter ZIP at a time onto the launcher.";
-    pub const DELETE: &str = "Delete files";
-    pub const REMOVE_HINT: &str = "This deletes the installed copy, including local edits.";
-    pub const MODS: &str = "Cosmetic mods";
     pub const UNAVAILABLE: &str = "Unavailable";
-    pub const INSTALLED: &str = "Installed";
-    pub const NEW: &str = "New";
     pub const DAMAGED: &str =
         "Your custom fighter settings were damaged and have been reset. Turn your fighters on again.";
-    /// `Installed: Rivet, version 2, by Alex`.
-    pub fn named(label: &str, f: &crate::launcher::FighterName) -> String {
-        let mut out = format!("{label}: {}", f.name);
-        if f.version > 0 {
-            out += &format!(", version {}", f.version);
-        }
-        if !f.creator.is_empty() {
-            out += &format!(", by {}", f.creator);
-        }
-        out
+}
+
+pub const INSTALLED_MOD: &str = "Installed";
+pub const NEW_MOD: &str = "New";
+pub fn named_mod(label: &str, f: &crate::launcher::FighterName) -> String {
+    let mut out = format!("{label}  ·  {}", f.name);
+    if f.version > 0 {
+        out += &format!(", version {}", f.version);
     }
+    if !f.creator.is_empty() {
+        out += &format!(", by {}", f.creator);
+    }
+    out
 }

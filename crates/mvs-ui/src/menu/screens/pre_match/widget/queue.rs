@@ -6,6 +6,49 @@ use super::*;
 impl PreMatch {
     // ---------- the queue ----------
 
+    /// Only the final confirmation locks a pick. The backup uses the same grid and skin controls,
+    /// with the original roster, and belongs only to this search.
+    pub(super) fn confirm_queue_pick(&mut self, cx: &mut Cx<'_>, c: &RosterEntry, skin: &str) -> bool {
+        let Some(pick) = Self::net_pick(c, skin) else { return false };
+        if let Some(primary) = self.pending_primary.take() {
+            if !cx.view.roster().iter().any(|r| r.fighter.as_deref() == Some(pick.character.as_str())) {
+                self.kick_back_to_main_menu(cx, custom_text::FIGHTER_QUEUE_ERROR);
+                return false;
+            }
+            if !self.display_primary(cx, &primary, true) {
+                return false;
+            }
+            self.hook(cx, PreMatchCmd::QueueLocked { primary, backup: pick });
+            return true;
+        }
+        if !mvs_data::is_package_key(&pick.character) {
+            self.lock(cx, self.setup.me, c, skin);
+            return true;
+        }
+        // The last pick and the current focus can both be custom. Seed a legal preview before
+        // the grid takes focus, including when a mouse is active and the focus event won't fire.
+        let Some(first) = cx.view.roster().iter().find(|r| r.fighter.is_some()).cloned() else {
+            self.kick_back_to_main_menu(cx, custom_text::FIGHTER_QUEUE_ERROR);
+            return false;
+        };
+        self.pending_primary = Some(pick);
+        self.on_character_focused(cx, Some(&first));
+        self.set_state(cx, CHOOSING_CHARACTER);
+        false
+    }
+
+    /// Restore the exact fighter and skin when leaving the backup grid or coming back from the Lab.
+    pub(super) fn display_primary(&mut self, cx: &mut Cx<'_>, pick: &NetPick, locked: bool) -> bool {
+        let Some(c) = self.roster_of(cx, &pick.character) else {
+            self.kick_back_to_main_menu(cx, custom_text::FIGHTER_QUEUE_ERROR);
+            return false;
+        };
+        self.display_pick(cx, &c, &pick.skin);
+        self.me_mut().skin.clone_from(&pick.skin);
+        self.me_mut().locked = locked;
+        true
+    }
+
     /// HandleSelectionsUnlock for the local pick: the character select manager lets go of it.
     pub(super) fn unlock_mine(&mut self, cx: &mut Cx<'_>) {
         if !self.me().locked {
@@ -112,6 +155,23 @@ impl PreMatch {
         self.transition_hook(cx, "CancelMatchmaking");
     }
 
+    /// The host has kept the match and opened fighter select for everyone. Reopen this level on that
+    /// pre-match so neither a saved lock nor the queue's wider grid carries over, even on a return from the Lab.
+    pub(super) fn repick(&mut self, cx: &mut Cx<'_>) {
+        if !self.queue() || self.match_found || self.kicked {
+            return;
+        }
+        self.match_found = true;
+        self.can_back = false;
+        self.cancel_timer += 1;
+        self.requested_cancel = false;
+        Manager::set_waiting(cx, false, "", false, 0.0);
+        Manager::dismiss_all_modals(cx);
+        Manager::dismiss_all_dialogs(cx);
+        Manager::dismiss_all_notifications(cx);
+        Manager::transition(cx, TransitionParams { next_level: "PreMatch".into(), kind: 3, ..Default::default() });
+    }
+
     /// Native Handle All Players Registered PM@113900 (OnAllPlayersRegistered): MapPlayersToWidgets(Selections, true)
     /// at once, then PM@80421: MatchFound, CanBack false, the wait and the cancel timer ended, PlayersFound,
     /// CancelMM_Ghost and UI_PM_BoostInfo Collapsed, DismissModals. players[i] is fighter slot i, me the local one's;
@@ -123,8 +183,34 @@ impl PreMatch {
         }
         // (the return from the Lab, a find inside state 0's 1.5 s: the build's Selections already hold the local lock)
         self.restore_pick(cx);
+        if self.kicked {
+            return;
+        }
         let mut mine = self.me().clone();
         mine.player = reg.me;
+        let Some(row) = reg.players.get(reg.me) else {
+            return self.kick_back_to_main_menu(cx, custom_text::FIGHTER_QUEUE_ERROR);
+        };
+        // The host can have chosen our backup. Use the registered skin too. Keep the primary as
+        // the last chosen fighter even for a party member who skipped STARTING_MATCHMAKING.
+        let mut changed = None;
+        if let Some(key) = row.character.as_deref()
+            && (mine.character.as_ref().and_then(|c| c.fighter.as_deref()) != Some(key) || mine.skin != row.skin)
+        {
+            let Some(c) = self.roster_of(cx, key) else {
+                return self.kick_back_to_main_menu(cx, custom_text::FIGHTER_QUEUE_ERROR);
+            };
+            if let Some(primary) = mine.character.as_ref()
+                && primary.fighter.as_deref().is_some_and(mvs_data::is_package_key)
+                && !mvs_data::is_package_key(key)
+            {
+                self.used_backup = true;
+                set_last_chosen(cx.prefs, primary.slug.clone());
+            }
+            mine.character = Some(c.clone());
+            mine.skin.clone_from(&row.skin);
+            changed = Some(c);
+        }
         self.setup.players = reg.players.clone();
         self.setup.me = reg.me;
         self.setup.map = Some(reg.map.clone()).filter(|m| !m.is_empty());
@@ -135,8 +221,19 @@ impl PreMatch {
             self.update_header_layout(cx);
         }
         self.sels.clear();
-        // the local pick stays; the others' as the queue sent them, all locked
+        // Map the new slots before updating the preview so it gets the found match's team.
         self.map_players_keep(cx, true, Some(mine));
+        if let Some(c) = changed {
+            self.display_pick(cx, &c, &row.skin);
+            // An editor opened while searching may still have the primary's perks. The perk
+            // phase will open it with the resolved fighter's own loadout.
+            if self.equipper_bound {
+                let eq = self.equipper(cx);
+                if shown(cx, eq) {
+                    cx.visit::<PerksEquipper, _>(eq, |e, cx| e.exit(cx));
+                }
+            }
+        }
         for s in &mut self.sels {
             s.locked = true;
         }
@@ -164,7 +261,7 @@ impl PreMatch {
         self.restore_pick(cx);
         let si = Self::state_info(cx);
         wd(cx, si).vis = Vis::SelfHitTestInvisible;
-        if self.match_found {
+        if self.match_found || self.kicked {
             return;
         }
         let Some(reg) = cx.view.session.online.pre_match.as_ref().and_then(|p| p.registered.clone()) else {
@@ -189,17 +286,8 @@ impl PreMatch {
             return;
         }
         let Some(pick) = pick else { return };
-        let Some(c) = self.roster_of(cx, &pick.character) else { return };
-        self.on_character_focused(cx, Some(&c));
-        if !pick.skin.is_empty() && pick.skin != self.previewed_skin {
-            self.previewed_skin = pick.skin.clone();
-            self.last_valid_skin = pick.skin.clone();
-            let team = self.team_of(self.me());
-            self.change_fighter(cx, self.preview_index(0), &c, &pick.skin, team);
-        }
-        // (the lock the queue holds: no OnConfirmP0, no sound, no matchmaking start)
-        let at = self.setup.me;
-        self.lock(cx, at, &c, &pick.skin);
+        // Display only. The queue holds the original lock, including any backup.
+        self.display_primary(cx, &pick, true);
     }
 
     /// BPI_TransitionToTraining PGI@488 (the click PM@115633 and OnSubmit3's PM@110788): DismissAllModals,

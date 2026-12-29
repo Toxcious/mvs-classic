@@ -465,7 +465,9 @@ pub struct PMStateInfo {
     arcade_continues: i32,
     /// The queue's modes (PreMatchSetup.queue): the screen runs the matchmaking path.
     queue: Option<Vec<mvs_protocol::online::QueueMode>>,
-    /// Custom fighters are enabled for the online match, even if nobody picks one.
+    /// A shared roster pick on the rematch path, before the first game of a set.
+    repick: bool,
+    /// A custom fighter or an external stage was selected for this match.
     modded: bool,
     /// (the port's own) A single-player mode's title (PreMatchSetup.solo): the mode label's mode.
     solo_title: Option<String>,
@@ -509,7 +511,8 @@ impl PMStateInfo {
             arcade_round: 0,
             arcade_continues: 0,
             queue: setup.as_ref().and_then(|s| s.net.as_ref()).and_then(|n| n.queue.as_ref()).map(|q| q.modes.clone()),
-            modded: setup.as_ref().is_some_and(|s| s.net.is_some() && !s.fighters.is_empty()),
+            repick: setup.as_ref().is_some_and(|s| s.repick),
+            modded: false,
             solo_title: setup.as_ref().and_then(|s| s.solo.as_ref()).map(|m| m.title.clone()),
         })
     }
@@ -562,16 +565,7 @@ impl PMStateInfo {
             set_vis(cx, "SizeBox_1", Vis::SelfHitTestInvisible);
             return;
         }
-        // (a queue set's rematch, on the rematch path with its set score, is a matchmade match too: not custom)
-        let normal = self.queue.is_some() || self.set_score.is_some();
-        // Deviation (the port's solo layout): a single-player mode's own title in place of "Custom"
-        let m = match &self.solo_title {
-            Some(t) => t.clone(),
-            None if self.modded => custom_text::MODDED_MODE.to_owned(),
-            None => cx.view.game_text(if normal { NORMAL_MODE } else { CUSTOM_MODE }).to_string(),
-        };
-        let mode = cx.view.game_text(MODE_TEXT).replace("{mode}", &m);
-        set_text(cx, "ModeLabel", &mode);
+        self.update_mode(cx);
         set_vis(cx, "PlaylistLabel", Vis::Collapsed);
         set_vis(cx, "ScoreContainer", Vis::Collapsed);
         set_vis(cx, "StateContainer", Vis::SelfHitTestInvisible);
@@ -592,6 +586,23 @@ impl PMStateInfo {
                 .collect();
             set_text(cx, "QueueLabel", &list.join(", "));
         }
+    }
+
+    fn update_mode(&self, cx: &mut Cx<'_>) {
+        let normal = self.queue.is_some() || self.repick || self.set_score.is_some();
+        // Deviation (the port's solo layout): a single-player mode's own title in place of "Custom"
+        let label = match self.solo_title.as_deref() {
+            Some(title) => title,
+            None if self.modded => custom_text::MODDED_MODE,
+            None => cx.view.game_text(if normal { NORMAL_MODE } else { CUSTOM_MODE }),
+        };
+        let mode = cx.view.game_text(MODE_TEXT).replace("{mode}", label);
+        set_text(cx, "ModeLabel", &mode);
+    }
+
+    pub(super) fn show_modded(&mut self, cx: &mut Cx<'_>) {
+        self.modded = true;
+        self.update_mode(cx);
     }
 
     /// SetInfo @3601 (the callers of a custom game pass threshold 10 and no dialogue).
@@ -644,7 +655,8 @@ impl PMStateInfo {
         let text = cx.view.game_text(row.state_text).to_string();
         let same = self.current_state.as_deref() == Some(text.as_str());
         let limit = if same { remaining } else { row.time_limit };
-        self.set_info(cx, &text, limit, row.count_up, row.warning_threshold, false, "");
+        let hint = if self.repick { custom_text::PICK_AGAIN } else { "" };
+        self.set_info(cx, &text, limit, row.count_up, row.warning_threshold, false, hint);
     }
 
     /// SetState @13683.

@@ -250,13 +250,15 @@ pub struct Waypoint {
 
 /// `waypoints(c)`: the level's BotWaypoint actors (GetAllActorsOfClass), in the stage data's order.
 pub fn waypoints(w: &World) -> impl Iterator<Item = Waypoint> + '_ {
-    w.data.stage.waypoints.iter().map(|p| Waypoint {
+    let mut authored = w.data.stage.waypoints.iter().map(|p| Waypoint {
         x: crate::math::narrow(p.loc[0]),
         y: crate::math::narrow(p.loc[1]),
         z: crate::math::narrow(p.loc[2]),
         edge: p.edge,
         recovery: crate::math::narrow(p.recovery),
-    })
+    });
+    let live = if super::support::external(w) { super::support::waypoints(w, authored.by_ref()) } else { Vec::new() };
+    authored.chain(live)
 }
 
 /// A property's EActionDirection / Enum_InputDirection8Way number as a [`Dir`] (`p.InputDirection ?? 0`).

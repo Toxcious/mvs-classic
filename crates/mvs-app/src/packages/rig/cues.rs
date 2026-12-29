@@ -464,6 +464,26 @@ impl Samples {
         }
     }
 
+    /// Only a user seek discards heard cues. Rollback and highlights still
+    /// use the live match clock. Leave paused audio held until live resumes.
+    pub(crate) fn seek(&mut self, audio: &mut mvs_audio::Audio, tick: u32) {
+        let recording = self.recording;
+        self.clear_for_seek(|slot, layer| stop(audio, recording, tick, slot, layer));
+    }
+
+    fn clear_for_seek(&mut self, mut stop_loop: impl FnMut(usize, usize)) {
+        for (&slot, active) in &self.played {
+            for layer in 0..CUES {
+                if active.loops & (1 << layer) != 0 {
+                    stop_loop(slot, layer);
+                }
+            }
+        }
+        self.played.clear();
+        self.replaced.clear();
+        self.high = None;
+    }
+
     // Movement poses use the world clock for rendering. Their entry cues have
     // their own clock, so entering crouch mid-cycle won't play every earlier cue.
     pub(super) fn take(&mut self, slot: usize, tick: i32, p: &Pose<'_>) -> u16 {
@@ -705,6 +725,12 @@ mod tests {
         assert_eq!(take(0, 7, 5, Some(4)), 0b1111);
         assert_eq!(take(0, 3, 4, Some(3)), 0);
         assert_eq!(take(0, 8, 4, Some(4)), 0);
+        // A deliberate replay seek starts listening again at the new tick.
+        played.high = Some(8);
+        played.paused = true;
+        played.clear_for_seek(|_, _| panic!("the clip has no loops"));
+        assert!(played.high.is_none() && played.paused);
+        assert_eq!(played.take(0, 3, &Pose { clip: &clip, frame: 4, uid: Some(3), form: 0 }), 0b1111);
     }
 
     #[test]
@@ -722,6 +748,9 @@ mod tests {
             assert_eq!(samples.take(0, i32::try_from(tick).unwrap(), &pose), expected);
             assert_eq!(samples.played[&0].loops, expected & 2);
         }
+        let mut stopped = Vec::new();
+        samples.clear_for_seek(|slot, layer| stopped.push((slot, layer)));
+        assert_eq!(stopped, [(0, 1)]);
         c.sounds[1].until = Some(1);
         assert!(!valid(&c, 3, 1, false));
     }

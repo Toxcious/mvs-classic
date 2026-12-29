@@ -432,13 +432,17 @@ fn map_picture_texture(gpu: &Gpu, file: &std::path::Path, name: &str) -> Result<
 
 /// A PNG as an sRGB RGBA8 texture with its mips (a custom map's picture, one of the port's own pictures).
 pub(crate) fn png_texture(gpu: &Gpu, bytes: &[u8], name: &str) -> Result<Texture> {
+    png_texture_as(gpu, bytes, name, true)
+}
+
+pub(crate) fn png_texture_as(gpu: &Gpu, bytes: &[u8], name: &str, srgb: bool) -> Result<Texture> {
     let (w, h, rgba) = png_rgba(bytes, name)?;
-    let below = crate::map_pictures::mips(&rgba, w, h);
+    let below = crate::map_pictures::rgba_mips(&rgba, w, h, srgb);
     let desc = TexDesc {
         kind: TexKind::D2,
         size: [w, h, 1],
         mips: 1 + below.len() as u32,
-        format: DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+        format: if srgb { DXGI_FORMAT_R8G8B8A8_UNORM_SRGB } else { DXGI_FORMAT_R8G8B8A8_UNORM },
         views: TexViews { srv: true, ..Default::default() },
     };
     let mut subs = vec![Subresource { data: &rgba, row_pitch: w * 4, slice_pitch: 0 }];
@@ -449,6 +453,8 @@ pub(crate) fn png_texture(gpu: &Gpu, bytes: &[u8], name: &str) -> Result<Texture
 /// A PNG's size and its pixels as RGBA8, rows top first.
 fn png_rgba(bytes: &[u8], path: &str) -> Result<(u32, u32, Vec<u8>)> {
     let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
+    dec.set_ignore_text_chunk(true);
+    dec.set_ignore_iccp_chunk(true);
     dec.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = dec.read_info().map_err(|e| bad(path, e.to_string()))?;
     let mut buf = vec![0; reader.output_buffer_size().ok_or_else(|| bad(path, "an image too large".into()))?];

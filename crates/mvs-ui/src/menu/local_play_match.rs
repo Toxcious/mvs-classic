@@ -497,10 +497,16 @@ pub fn begin_local_lineup(
     let mut names: Vec<&String> = prefs
         .maps
         .iter()
-        .filter_map(|slug| maps.iter().find(|(_, m)| m.slug == *slug).map(|(n, _)| n))
+        .filter_map(|slug| {
+            if mvs_stage::is_custom_map(slug) {
+                maps.get_key_value(slug).map(|(name, _)| name)
+            } else {
+                maps.iter().find(|(_, m)| m.slug == *slug).map(|(n, _)| n)
+            }
+        })
         .filter(plays)
         .collect();
-    if names.is_empty() && big {
+    if names.is_empty() && big && !prefs.maps.iter().any(|slug| mvs_stage::is_custom_map(slug)) {
         names = view.offline_maps().iter().filter(plays).collect();
     }
     if names.is_empty() {
@@ -650,6 +656,10 @@ mod tests {
         settings.local_play.maps = vec!["s_small".to_owned()];
         let start = full(&settings, 0.0);
         assert_eq!(start.map, "map_big");
+        // A disabled or missing package never silently becomes a different map.
+        settings.local_play.maps = vec!["map_stage_missing".to_owned()];
+        assert!(begin_local_lineup(&view, &settings, &devices, &[0, 1, 2, 3], &mut || 0.0).is_none());
+        settings.local_play.maps = vec!["s_small".to_owned()];
         // four seats play on the selected one
         settings.local_play.players.truncate(4);
         let start = full(&settings, 0.0);

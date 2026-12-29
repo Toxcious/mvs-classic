@@ -1,9 +1,9 @@
 //! The online queue (SessionTarget Queue; the plan of it: pairing by the games
 //! themselves through lobby search). The session starts on a host core of kind Queue in this process (home), so the
 //! page's hello is answered at once. The page's texts are read only as far as the session needs: its last hello and
-//! its last queue.join, kept to be replayed to the next core it moves to (the join with `waited`, the time it has
-//! searched; the next core's `server`, the welcome of the hello and the queue.state of the join are not passed to the
-//! page again). The core's queue.state { on: true } starts the search (its start the lobbies' `at`), and from then on
+//! its last queue.join with its full fighter and stage lists, replayed to the next core it moves to. The next
+//! core's `server`, the welcome of the hello and the queue.state of the join are not passed to the page again.
+//! The core's queue.state { on: true } starts the search (its start the lobbies' `at`), and from then on
 //! the session is in one place at a time:
 //!   home  its own core, and one listed lobby per mode it queues for (queue_bucket, queue_size places), every member
 //!         linked to that one core (Hosting);
@@ -15,7 +15,7 @@
 //!      one: the next), then lets its own core and lobbies go (a member that came meanwhile is told and searches
 //!      again).
 //!   2. The owner's side that ends the link before a found match (its bye, the lobby closed, the owner gone, a
-//!      replayed hello or join it refused) sends it home, searching again with `waited`; a lobby whose core refused
+//!      replayed hello or join it refused) sends it home, searching again. A lobby whose core refused
 //!      the replay is not joined again in this session. A queue.cancel while away goes home, with no lobby, and the
 //!      home core answers it.
 //!   3. A found match at home (the core's Found) takes the lobbies with a human of the match out of the searches,
@@ -38,7 +38,6 @@
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 use mvs_host::SessionKind;
 use mvs_protocol::messages::QueueWhy;
@@ -59,30 +58,6 @@ use crate::service::{NetService, SEARCH_EVERY_MS, SEARCH_LIMIT, lock, queue_buck
 /// the owner's first message. A core that answered holds its members until a match is found or they cancel: a queue
 /// never fills with bots, so there is no time after which a match is due. Unverified: the port's own margin.
 const QUEUE_STATE_WAIT_MS: f64 = 10000.0;
-
-/// Search only where a join can succeed. Use the same sorted gameplay identity as the core, ignoring
-/// presentation and installation order. Keep the original id on the wire and the full rows on every
-/// replayed join. Discovery is a hint, admission always checks the rows themselves.
-fn search_id(join: &Value) -> String {
-    let compat = compat_of(join.get("compat").unwrap_or(&Value::Null));
-    let Some(rows) = mvs_protocol::fighters::admission(join.get("fighters")) else {
-        return String::new();
-    };
-    if compat.is_empty() || rows.is_empty() {
-        return compat;
-    }
-    let mut hash = Sha256::new();
-    // Admission bounds each id at 64 bytes and the gameplay digest is exactly 64 bytes.
-    hash.update([u8::try_from(compat.len()).expect("validated compatibility id")]);
-    hash.update(compat.as_bytes());
-    for row in rows {
-        hash.update([u8::try_from(row.id.len()).expect("validated fighter id")]);
-        hash.update(row.id.as_bytes());
-        hash.update(row.play.as_bytes());
-    }
-    // A colon is never in an ordinary compatibility id.
-    format!("mods:{:x}", hash.finalize())
-}
 
 /// A JSON value that keeps its objects' key order (the page's queue.join is replayed with its keys in that order).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -184,7 +159,9 @@ pub struct QueueSession {
     hello: String,
     join: Option<IndexMap<String, Json>>,
     join_v: Value,
-    search_id: String,
+    /// Only the base game determines discovery. The queue core checks the
+    /// full lists on each replayed join and intersects them once matched.
+    compat: String,
     /// The search's start (wall clock ms; 0: not searching).
     at: f64,
     searching: bool,
@@ -227,7 +204,7 @@ impl QueueSession {
             hello: String::new(),
             join: None,
             join_v: Value::Null,
-            search_id: String::new(),
+            compat: String::new(),
             at: 0.0,
             searching: false,
             found: false,
@@ -388,7 +365,8 @@ impl QueueSession {
             None => self.modes(),
         };
         let mut m = self.join.clone().unwrap_or_default();
-        m.insert("t".into(), Json::Str("queue.join".into()));
+        // The core reads the leading tag before accepting a message over 4096 bytes.
+        m.shift_insert(0, "t".into(), Json::Str("queue.join".into()));
         m.insert("modes".into(), Json::Arr(modes.iter().map(|x| Json::Str(x.id().into())).collect()));
         serde_json::to_string(&m).unwrap_or_default()
     }
@@ -481,13 +459,13 @@ impl QueueSession {
             self.hello = text.to_string();
         }
         if t == "queue.join" {
-            let id = search_id(&m);
-            let changed = self.join.is_some() && self.search_id != id;
+            let compat = compat_of(&m["compat"]);
+            let changed = self.join.is_some() && self.compat != compat;
             self.join = serde_json::from_str(text).ok();
-            self.search_id = id;
+            self.compat = compat;
             self.join_v = m;
             // Start fresh after a match or a change of search bucket. A listing held over from
-            // the previous search would keep drawing players with the wrong gameplay set.
+            // the previous search would keep drawing players with the wrong base game.
             if self.found || changed {
                 self.found = false;
                 self.searching = false;
@@ -711,7 +689,7 @@ impl QueueSession {
             return;
         }
         self.looking = true;
-        if self.can_merge(pn) && !self.search_id.is_empty() {
+        if self.can_merge(pn) && !self.compat.is_empty() {
             let modes = self.modes();
             return self.merge_modes(svc, pn, modes, now);
         }
@@ -731,7 +709,7 @@ impl QueueSession {
         while !modes.is_empty() {
             let mode = modes.remove(0);
             let via = self.via();
-            let bucket = queue_bucket(mode, &self.search_id);
+            let bucket = queue_bucket(mode, &self.compat);
             if let Some(b) = self.base.eos(svc) {
                 let ask = lock(&b).search_lobbies(&bucket, SEARCH_LIMIT, false);
                 self.asks.push((via, ask, QueueAsk::Search { pn, mode, rest: modes }));
@@ -866,7 +844,7 @@ impl QueueSession {
 
     // the own lobbies of the modes that have none, listed with the search's start
     fn ensure_lobbies(&mut self, svc: &mut NetService, pn: u64, _now: f64) {
-        if self.search_id.is_empty() {
+        if self.compat.is_empty() {
             return;
         }
         for mode in self.modes() {
@@ -879,8 +857,7 @@ impl QueueSession {
             h.making.insert(mode);
             let Some(b) = self.base.eos(svc) else { continue };
             let listed = Listed { at, info: None, code: None };
-            let ask =
-                lock(&b).create_lobby(&queue_bucket(mode, &self.search_id), queue_size(mode) as u32, Some(listed));
+            let ask = lock(&b).create_lobby(&queue_bucket(mode, &self.compat), queue_size(mode) as u32, Some(listed));
             self.asks.push((via, ask, QueueAsk::Create { pn, mode, at }));
         }
     }
@@ -1377,34 +1354,5 @@ impl QueueSession {
             SessionNote::Unfollowed(lobby) => self.unfollowed(svc, &lobby, now),
             SessionNote::Followed(f) => self.followed = f,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn search_buckets_follow_gameplay_only() {
-        let join = |rows| json!({"compat":"base", "fighters":rows});
-        let a = json!({"id":"mod.test.a", "play":"a".repeat(64), "name":"A", "version":1});
-        let b = json!({"id":"mod.test.b", "play":"b".repeat(64), "name":"B", "version":1});
-        let mut other = a.clone();
-        other["version"] = json!(2);
-        other["name"] = json!("New look");
-        other["page"] = json!("https://example.org/");
-        let vanilla = search_id(&json!({"compat":"base"}));
-        assert_eq!(vanilla, "base");
-        assert_eq!(vanilla, search_id(&join(json!([]))));
-        let id = search_id(&join(json!([a, b])));
-        assert!(id.starts_with("mods:"));
-        assert_eq!(id, search_id(&join(json!([b, other]))));
-        assert_ne!(id, search_id(&join(json!([a]))));
-        assert_ne!(id, search_id(&json!({"compat":"other", "fighters":[a,b]})));
-        other["play"] = json!("c".repeat(64));
-        assert_ne!(id, search_id(&join(json!([other, b]))));
-        assert_eq!(search_id(&join(json!([a, a]))), "");
-        assert_eq!(search_id(&json!({"fighters":[a]})), "");
     }
 }

@@ -66,6 +66,31 @@ fn a_layer_is_current_until_a_mod_or_the_base_changes() {
     std::fs::create_dir_all(&store).unwrap();
     store_with_layer(&store, &[a.clone(), b.clone()]);
     assert!(mods_current(&store, &[a.clone(), b.clone()]));
+    let opened = mvs_store::Store::open(&store).unwrap();
+    assert!(matches_open_store(&opened, &[a.clone(), b.clone()]));
+    assert!(!matches_open_store(&opened, &[]));
+    // Two folders can provide paks with the same leaf name, length and archive timestamp.
+    let other = dir.join("a_P.pak");
+    std::fs::write(&other, b"other mod").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&other)
+        .unwrap()
+        .set_modified(a.metadata().unwrap().modified().unwrap())
+        .unwrap();
+    assert!(!mods_current(&store, &[other.clone(), b.clone()]));
+    assert!(!matches_open_store(&opened, &[other, b.clone()]));
+    std::fs::write(b.with_extension("utoc"), []).unwrap();
+    assert!(!mods_current(&store, &[a.clone(), b.clone()]));
+    std::fs::remove_file(b.with_extension("utoc")).unwrap();
+    // A previous layer is checked against its own manifest. A fresh open must reject a missing layer pack.
+    let mut broken = read_layer(&layer_dir(&store)).unwrap().unwrap();
+    broken.kinds.insert("probe".into(), record("missing.pack"));
+    write_layer(&layer_dir(&store), &broken).unwrap();
+    assert!(!mods_current(&store, &[a.clone(), b.clone()]));
+    assert!(!matches_open_store(&mvs_store::Store::open(&store).unwrap(), &[a.clone(), b.clone()]));
+    assert!(matches_open_store(&opened, &[a.clone(), b.clone()]));
+    store_with_layer(&store, &[a.clone(), b.clone()]);
     // another order, another set
     assert!(!mods_current(&store, &[b.clone(), a.clone()]));
     assert!(!mods_current(&store, std::slice::from_ref(&a)));

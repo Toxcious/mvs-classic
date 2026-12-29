@@ -150,6 +150,26 @@ fn found_of(p: &Player) -> Option<String> {
 }
 
 #[test]
+fn custom_stage_and_rule_messages_have_no_effect_on_queue_games() {
+    let mut r = Run::open();
+    let (a, b) = (r.player(0), r.player(1));
+    let stage = json!({"map":"map_stage_landing","revision":"a".repeat(64)});
+    let rule = json!({"id":"meteor","revision":"b".repeat(64),"settings":[1]});
+    r.send(&a, &json!({"t":"lobby.propose","stages":[stage],"rules":[rule]}));
+    r.send(&b, &json!({"t":"lobby.check","generation":1,"stages":["available"],"rules":["available"]}));
+    r.join(&a, "1v1", None);
+    r.join(&b, "1v1", None);
+    r.play(&[&a, &b]);
+    for peer in [&a, &b] {
+        assert!(peer.of("lobby.agreement").is_empty() && peer.of("lobby.checked").is_empty());
+        let start = &peer.of("match.start")[0];
+        assert!(start.get("content").is_none());
+        assert_eq!(start["map"], "");
+        assert!(start["mapPick"].as_u64().is_some_and(|n| n > 0));
+    }
+}
+
+#[test]
 fn many_groups_find_their_matches_at_once() {
     let mut r = Run::open();
     let ps: Vec<Player> = (0..8).map(|n| r.player(n)).collect();
@@ -346,6 +366,117 @@ fn tickets_pair_by_ping() {
     assert!(found_of(&a).is_none() && found_of(&c).is_none(), "the slow member and any other: 31 ms");
     r.advance(250.0);
     assert!(found_of(&a).is_some() && found_of(&a) == found_of(&d), "31 ms at 4 s");
+}
+
+/// Hold the referee until all candidates are waiting. RTT differences are twice the
+/// one-way cost. The two opponents are too far apart to match each other during the window.
+#[test]
+fn the_selected_fighter_allowance_grows_inside_the_normal_limit() {
+    let fox = "mod.ann.fox";
+    let row = |play: char| json!({"id":fox, "name":"Fox", "version":1, "play":play.to_string().repeat(64)});
+    for (mode, base, extra, wait, pick, expected) in [
+        ("1v1", 14, Some(20), 250., fox, Some(true)),  // +10 ms
+        ("1v1", 14, Some(21), 250., fox, None),        // +10.5 ms is too soon
+        ("1v1", 14, Some(25), 5000., fox, Some(true)), // +12.5 ms
+        ("1v1", 14, Some(26), 5000., fox, None),
+        ("1v1", 14, Some(30), 10_000., fox, Some(true)), // +15 ms
+        ("1v1", 14, Some(31), 10_000., fox, Some(false)),
+        ("1v1", 14, Some(31), 20_000., fox, Some(false)),
+        ("1v1", 22, Some(8), 250., fox, None), // 26 ms exceeds the normal limit
+        ("1v1", 22, Some(8), 1000., fox, Some(true)),
+        ("1v1", 18, None, 10_000., fox, Some(false)),
+        ("1v1", 18, Some(6), 250., "shaggy", Some(false)), // enabled but not selected
+        ("2v2", 14, Some(20), 250., fox, Some(true)),
+        ("2v2", 14, Some(21), 250., fox, None),
+        ("2v2", 14, Some(31), 10_000., fox, Some(false)),
+    ] {
+        let mut r = Run::open();
+        r.seen.full.store(true, Ordering::Relaxed);
+        let mut join = |i, character: &str, play, rtt: Option<i32>| {
+            let p = r.player(i);
+            let mut msg = json!({"t":"queue.join","modes":[mode],"compat":"c1","skin":"",
+                "rtt":rtt,"character":character,"fighters":[row(play)]});
+            if mode == "2v2" && i <= 1 {
+                msg["party"] = json!({"members":["p0","p1"]});
+            }
+            r.send(&p, &msg);
+            p
+        };
+        let anchor = join(0, pick, 'a', Some(2));
+        let team = (mode == "2v2").then(|| [join(1, "jake", 'a', Some(2)), join(2, "taz", 'a', Some(2))]);
+        let near = 2 * base - 2;
+        let fast = join(3, "jake", 'b', Some(near)); // same ID, incompatible gameplay
+        let shared = join(4, "jake", 'a', extra.map(|ms| near + ms));
+        r.advance(wait - 250.);
+        r.seen.full.store(false, Ordering::Relaxed);
+        r.advance(250.);
+        let Some(prefer) = expected else {
+            assert!(found_of(&anchor).is_none(), "{mode} {base} {extra:?} {wait}");
+            continue;
+        };
+        let game = found_of(&anchor).expect("the group matched");
+        let (chosen, other) = if prefer { (&shared, &fast) } else { (&fast, &shared) };
+        assert_eq!(found_of(chosen).as_ref(), Some(&game), "{mode} {base} {extra:?} {wait} {pick}");
+        assert_eq!(found_of(other), None);
+        for p in team.iter().flatten() {
+            assert_eq!(found_of(p).as_ref(), Some(&game));
+        }
+    }
+}
+
+/// A slightly slower fourth player can keep all three primary choices. The intermediate
+/// candidate would save Fox by losing both Owls. With two partners we may save only one.
+#[test]
+fn the_queue_prefers_shared_picks_without_losing_other_primaries() {
+    let (fox, owl) = ("mod.ann.fox", "mod.ann.owl");
+    for party in [false, true] {
+        let mut r = Run::open();
+        r.seen.full.store(true, Ordering::Relaxed);
+        let mut players = Vec::new();
+        let mut join = |character: &str, ids: &[&str], rtt| {
+            let i = players.len();
+            let p = r.player(i);
+            let rows: Vec<_> =
+                ids.iter().map(|id| json!({"id":id,"name":"A","play":"a".repeat(64),"version":1})).collect();
+            let mut msg = json!({"t":"queue.join","modes":["2v2"],"character":character,"compat":"c1",
+                "fighters":rows,"skin":"","rtt":rtt});
+            if character != "shaggy" {
+                msg["backup"] = json!({"character":"taz","skin":""});
+            }
+            if party && i < 2 {
+                msg["party"] = json!({"members":["p0","p1"]});
+            }
+            r.send(&p, &msg);
+            players.push(p);
+        };
+        join(fox, &[fox, owl], 18);
+        join(owl, &[fox, owl], 18);
+        if party {
+            join("shaggy", &[fox], 18);
+            join("shaggy", &[], 18);
+            join("shaggy", &[fox], 24);
+        } else {
+            join(owl, &[fox, owl], 18);
+            join("shaggy", &[owl], 18);
+            join("shaggy", &[fox], 24);
+            join("shaggy", &[fox, owl], 26);
+        }
+        r.seen.full.store(false, Ordering::Relaxed);
+        r.advance(250.);
+        if party {
+            // Both picks work within the party. Use one backup only after the full window.
+            assert!(found_of(&players[0]).is_none());
+            r.advance(9750.);
+        }
+        let game = found_of(&players[0]).expect("the group matched");
+        assert_eq!(found_of(players.last().unwrap()), Some(game));
+        let found = &players[0].of("queue.found")[0];
+        let choices: Vec<_> =
+            found["players"].as_array().unwrap().iter().map(|p| p["character"].as_str().unwrap()).collect();
+        assert_eq!(choices.iter().filter(|&&c| c == fox).count(), 1);
+        assert_eq!(choices.iter().filter(|&&c| c == owl).count(), if party { 0 } else { 2 });
+        assert_eq!(choices.contains(&"taz"), party);
+    }
 }
 
 /// A solo two parties would both rather have keeps them from each other no longer than one look.

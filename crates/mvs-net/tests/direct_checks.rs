@@ -414,14 +414,10 @@ fn lan_until(ps: &mut [LanPlayer], epoch: Instant, cond: impl Fn(&[LanPlayer]) -
     true
 }
 
-#[test]
-fn a_lan_custom_lobby_is_hosted_by_the_direct_hosts_relay() {
-    let dir = Dir::new("lan-custom");
+fn lan_before_join(dir: &Dir) -> (Instant, Vec<LanPlayer>, String) {
     let epoch = Instant::now();
-    let mut ps = vec![
-        LanPlayer::new(&dir, "host.key", free_port(), epoch),
-        LanPlayer::new(&dir, "guest.key", free_port(), epoch),
-    ];
+    let mut ps =
+        vec![LanPlayer::new(dir, "host.key", free_port(), epoch), LanPlayer::new(dir, "guest.key", free_port(), epoch)];
     let hello = |name: &str| json!({ "t": "hello", "proto": PROTOCOL, "app": "test", "name": name });
 
     // the maker: the direct host started, the lobby's core on it, the maker its member
@@ -445,6 +441,11 @@ fn a_lan_custom_lobby_is_hosted_by_the_direct_hosts_relay() {
     assert!(lan_until(&mut ps, epoch, |ps| !ps[1].msgs("server").is_empty()), "the guest's server: {:?}", ps[1].events);
     ps[1].say(hello("Fred"), epoch);
     assert!(lan_until(&mut ps, epoch, |ps| !ps[1].msgs("welcome").is_empty()), "the guest's welcome");
+    (epoch, ps, code)
+}
+
+fn lan_pair(dir: &Dir) -> (Instant, Vec<LanPlayer>) {
+    let (epoch, mut ps, code) = lan_before_join(dir);
     // (the page's join names the code, as a pasted code; the service tells the core its lobby id)
     ps[1].say(json!({ "t": "lobby.join", "lobby": code, "compat": "ctest.1" }), epoch);
     let joined = lan_until(&mut ps, epoch, |ps| ps[1].msgs("lobby.state").iter().any(|m| m["ev"] == "started"));
@@ -460,9 +461,134 @@ fn a_lan_custom_lobby_is_hosted_by_the_direct_hosts_relay() {
     let both =
         lan_until(&mut ps, epoch, |ps| ps[0].msgs("lobby.state").iter().any(|m| m["data"].to_string().contains(&g)));
     assert!(both, "the maker told of the guest: {:?}", ps[0].msgs("lobby.state").last());
+    (epoch, ps)
+}
+
+#[test]
+fn a_direct_lobby_still_requires_the_hosts_fighter_list() {
+    use mvs_protocol::fighters::{FighterRow, MAX_FIGHTERS};
+    use mvs_protocol::messages::{ClientMessage, LobbyErrorWhy, ServerMessage};
+    let dir = Dir::new("lan-fighters");
+    let (epoch, mut ps, code) = lan_before_join(&dir);
+    let fighters = (0..MAX_FIGHTERS)
+        .map(|i| FighterRow {
+            id: format!("mod.test.fighter{i}"),
+            name: format!("Player{i}"),
+            version: 1,
+            play: "a".repeat(64),
+            ..FighterRow::default()
+        })
+        .collect();
+    let join = ClientMessage::LobbyJoin { lobby: code, compat: "ctest.1".into(), fighters }.text();
+    assert!(join.len() > 4096);
+    ps[1].post(NetRequest::Msg(join), epoch);
+    assert!(lan_until(&mut ps, epoch, |ps| !ps[1].msgs("lobby.error").is_empty()));
+    assert_eq!(
+        ps[1].msgs("lobby.error")[0],
+        json!(ServerMessage::LobbyError { why: LobbyErrorWhy::Fighters, name: None })
+    );
+    assert_eq!(ps[1].msgs("lobby.fighterList")[0]["fighters"], json!([]));
+    assert!(ps[1].msgs("lobby.state").is_empty());
+    for p in &mut ps {
+        p.post(NetRequest::Close, epoch);
+    }
+}
+
+#[test]
+fn a_lan_custom_lobby_is_hosted_by_the_direct_hosts_relay() {
+    let dir = Dir::new("lan-custom");
+    let (epoch, mut ps) = lan_pair(&dir);
 
     // the maker leaves: its direct host ends, the guest's session with it
     ps[0].post(NetRequest::Close, epoch);
     let over = lan_until(&mut ps, epoch, |ps| ps[1].events.iter().any(|e| matches!(e, NetEvent::Closed(_))));
     assert!(over, "the guest's session over");
+}
+
+/// Exercise the actual service's packet splitting and the guest's return path. A join has a
+/// separate wire limit and would not catch a large proposal or a large reply dropped in transit.
+#[test]
+fn a_full_rotation_survives_loopback_and_the_players_start_on_their_shared_stage() {
+    use mvs_protocol::agreement::{
+        Agreement, Check, MAX_RULES, MAX_STAGES, MatchContent, Proposal, Reply, RuleRef, StageRef,
+    };
+    use mvs_protocol::messages::{ClientMessage, ServerMessage};
+    use mvs_protocol::weather::{SkyPick, TimePick, Weather};
+    let dir = Dir::new("lan-rotation");
+    let (epoch, mut ps) = lan_pair(&dir);
+    let mut proposal = Proposal {
+        stages: (0..MAX_STAGES)
+            .map(|i| StageRef {
+                map: format!("map_stage_{i:064}"),
+                revision: Some("a".repeat(64)),
+                name: "\"".repeat(96),
+                weather: Weather::new(TimePick::Random, SkyPick::Thunder),
+            })
+            .collect(),
+        rules: (0..MAX_RULES)
+            .map(|i| RuleRef { id: format!("{i:064}"), revision: "c".repeat(64), settings: vec![i32::MIN; 8] })
+            .collect(),
+    };
+    let propose = |ps: &mut [LanPlayer], p: &Proposal| -> Agreement {
+        let text = ClientMessage::LobbyPropose(p.clone()).text();
+        ps[0].post(NetRequest::Msg(text), epoch);
+        let agreed = lan_until(ps, epoch, |ps| {
+            ps.iter().all(|member| member.msgs("lobby.agreement").last().is_some_and(|m| m["proposal"] == json!(p)))
+        });
+        assert!(agreed, "both clients received the entire rotation and rule settings");
+        let message = ps[1].msgs("lobby.agreement").pop().unwrap();
+        let ServerMessage::LobbyAgreement(a) = serde_json::from_value(message).unwrap() else { panic!() };
+        a
+    };
+    let answer = |p: &mut LanPlayer, reply: Reply| {
+        p.post(NetRequest::Msg(ClientMessage::LobbyCheck(reply).text()), epoch);
+    };
+    let a = propose(&mut ps, &proposal);
+    let mut reply = Reply {
+        generation: a.generation,
+        stages: vec![Check::Available; MAX_STAGES],
+        rules: vec![Check::Available; MAX_RULES],
+        mode: false,
+    };
+    answer(&mut ps[0], reply.clone());
+    reply.stages[1..].fill(Check::Different("b".repeat(64)));
+    answer(&mut ps[1], reply.clone());
+    assert!(lan_until(&mut ps, epoch, |ps| ps[0].msgs("lobby.checked").iter().any(|m| m["reply"] == json!(reply))));
+    proposal.stages.truncate(1);
+    let shared = propose(&mut ps, &proposal);
+    assert!(shared.generation > a.generation);
+    reply.stages.truncate(1);
+    reply.generation = shared.generation;
+    for p in &mut ps {
+        answer(p, reply.clone());
+        p.say(json!({ "t": "lobby.setReady", "on": true }), epoch);
+    }
+    assert!(lan_until(&mut ps, epoch, |ps| {
+        ps[0].msgs("lobby.checked").iter().filter(|m| m["reply"] == json!(reply)).count() == 2
+            && ps[0]
+                .msgs("lobby.state")
+                .last()
+                .is_some_and(|m| m["data"]["ready"].as_array().is_some_and(|r| r.len() == 2))
+    }));
+    ps[0].say(json!({ "t": "lobby.startMatch" }), epoch);
+    assert!(lan_until(&mut ps, epoch, |ps| ps.iter().all(|p| !p.msgs("pm.begin").is_empty())));
+    for p in &mut ps {
+        assert!(p.msgs("pm.begin")[0]["content"].is_null(), "keep the draw hidden until the reveal");
+        p.say(json!({ "t": "pm.lock", "character": "shaggy", "skin": "" }), epoch);
+    }
+    let content = json!(MatchContent { stage: proposal.stages.remove(0), rules: proposal.rules });
+    for t in ["pm.all", "match.start"] {
+        assert!(
+            lan_until(&mut ps, epoch, |ps| ps.iter().all(|p| p.msgs(t).iter().any(|m| m["content"] == content))),
+            "{t}"
+        );
+        if t == "pm.all" {
+            for p in &mut ps {
+                p.say(json!({ "t": "pm.perks", "perks": [] }), epoch);
+            }
+        }
+    }
+    for p in &mut ps {
+        p.post(NetRequest::Close, epoch);
+    }
 }

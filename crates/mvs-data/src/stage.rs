@@ -10,6 +10,10 @@ use crate::value::Props;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StageData {
+    /// Only a playing replay may attach a locally approved stage revision. The owning stage crate
+    /// depends on this data model and supplies the concrete type during composition.
+    #[serde(skip)]
+    pub replay_package: Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
     pub name: String,
     /// The level's unit scale (the bind's world units).
     pub units: String,

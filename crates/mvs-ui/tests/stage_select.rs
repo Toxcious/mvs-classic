@@ -396,6 +396,54 @@ fn the_first_confirm_after_mouse_input_picks_the_highlighted_stage() {
 }
 
 #[test]
+fn a_large_stage_library_keeps_pad_focus_selection_and_filter_separate() {
+    let Some(mut env) = env() else { return };
+    let data = Arc::get_mut(&mut env.bundle).unwrap().menu.as_mut().unwrap();
+    let mut maps = vec!["map_custom_moonbridge".to_owned()];
+    let base = data.maps.get(&maps[0]).unwrap().clone();
+    for i in 1..=310 {
+        let mut stage = base.clone();
+        stage.display_name = if matches!(i, 255 | 256) { "Étoile".to_owned() } else { format!("Test {i}") };
+        stage.slug = format!("map_stage_test{i}");
+        maps.push(stage.slug.clone());
+        data.maps.insert(stage.slug.clone(), stage);
+    }
+    let mut m = menu(env);
+    m.screen.with_cx(&mut m.env.run(), |cx| {
+        let picked = vec![maps[255].clone()];
+        stage_select::open(cx, StageSpec { maps, picked, multi: true, max_picks: Some(64), ..StageSpec::default() })
+    });
+    m.frames(30, &[]);
+    assert!(interactors(&mut m).cards.len() < 64);
+    assert_eq!(m.board(|b| b.focus), 256);
+    m.key("Gamepad_DPad_Right");
+    m.key("Gamepad_DPad_Left");
+    m.key("Gamepad_DPad_Right");
+    m.key("Gamepad_FaceButton_Bottom");
+    assert_eq!(m.board(|b| b.picks()), ["map_stage_test255", "map_stage_test256"]);
+    m.key("X");
+    assert_eq!(m.board(|b| b.places.len()), 310);
+    assert_eq!(m.board(|b| b.focus), 256);
+    m.key("F");
+    assert_eq!(m.board(|b| b.picks()), ["map_stage_test255", "map_stage_test256"]);
+    m.key("X");
+    assert_eq!(m.board(|b| b.places.len()), 311);
+    let panel = m.screen.view.manager.get_modal("mapSelector").unwrap();
+    let tree = m.screen.view.tree();
+    let search = tree.post_order(panel).into_iter().find(|&w| tree.user_class(w) == Some("UI_TextInput")).unwrap();
+    let field = tree.find_in(search, "TextBox");
+    click(&mut m, field);
+    m.frames(8, &[]); // TextInput ignores the opening key for 0.1 s.
+    assert!(m.screen.view.has_keyboard_focus(field));
+    m.frames(2, &"TEST 310".chars().map(MenuInput::Char).collect::<Vec<_>>());
+    assert_eq!(m.board(|b| b.places.len()), 1);
+    m.key("Enter");
+    assert_eq!(m.board(|b| b.picks()), ["map_stage_test255", "map_stage_test256"]);
+    m.key("F");
+    assert_eq!(m.board(|b| b.picks()), ["map_stage_test255", "map_stage_test256", "map_stage_test310"]);
+}
+
+#[test]
 fn a_rotation_toggles_selects_all_and_backs_out() {
     let Some(env) = env() else { return };
     let mut m = menu(env);

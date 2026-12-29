@@ -200,6 +200,7 @@ pub fn plants() -> Vec<(&'static str, Entry, &'static str)> {
     inner.extend_from_slice(&[1, 2, 3]);
     vec![
         ("a game data file", file("planted.wem", b"x".to_vec()), "a game data file (.wem)"),
+        ("a player's mod", file("data/mods/arena/stage.toml", b"x".to_vec()), "data/mods/arena/stage.toml: not one"),
         (
             "the key as mixed-case hex",
             file(LICENSE, format!("a line, then {} in it", mixed_hex(&FAKE_KEY)).into_bytes()),
@@ -467,6 +468,13 @@ fn walk(o: &CheckOptions, s: &Path) -> Result<(), String> {
     let planted = [
         (data.join("planted.txt"), b"the player's own file\n".to_vec()),
         (data.join("store/store.json"), read(&o.store.join("store.json"))?),
+        (data.join("mods.json"), br#"{"use_mods":false,"mods":[{"file":"skin.pak","on":false}]}"#.to_vec()),
+        (data.join("mods/skin.pak"), b"disabled cosmetic".to_vec()),
+        (
+            data.join("mods/hero/fighter.toml"),
+            b"format=2\nid='mod.test.hero'\nversion=1\nname='Hero'\nspeed=1400\n".to_vec(),
+        ),
+        (data.join("mods/hero/private.pak"), b"private asset".to_vec()),
     ];
     for (p, d) in &planted {
         write(p, d)?;

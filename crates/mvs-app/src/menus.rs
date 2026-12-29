@@ -126,6 +126,7 @@ pub struct MenuHost {
     partner: PartyPartner,
     /// (the port's own) The stage select screen's stage drawn in the level's place.
     backdrop: BackdropHost,
+    replay_list: crate::replay::list::Pending,
 }
 
 /// PreMatch's OnPartyChanged on the main menu (@22253-26421), on the leader's game and the member's alike: the
@@ -320,6 +321,18 @@ fn make_menu_view(
     let ui = shell.ui.as_mut().ok_or_else(|| Error::Match(NO_UI.into()))?;
     let mut view = MenuView::new(ui.menu.clone(), ui.text.clone(), shell.swap.size);
     view.session = std::mem::take(&mut shell.session);
+    view.rule_library.choices = crate::rules::catalog()
+        .entries
+        .iter()
+        .filter(|entry| entry.enabled && entry.error.is_none())
+        .map(|entry| mvs_ui::menu::widgets::custom_settings::RuleChoice {
+            reference: entry.reference(),
+            name: entry.name.clone(),
+            mode: entry.mode,
+            zone: entry.zone.clone(),
+        })
+        .collect();
+    view.rule_library.supports = |rules, map| crate::rules::catalog().supports(rules, map);
     #[cfg(feature = "custom-fighters")]
     {
         let cache = crate::packages::menu_view(&shell.data, false, ui, &mut view);
@@ -382,6 +395,7 @@ impl MenuHost {
             equip: AnnouncerEquip::default(),
             partner: PartyPartner::default(),
             backdrop: BackdropHost::default(),
+            replay_list: Default::default(),
         })
     }
 
@@ -414,6 +428,7 @@ impl MenuHost {
             equip: AnnouncerEquip::default(),
             partner: PartyPartner::default(),
             backdrop: BackdropHost::default(),
+            replay_list: Default::default(),
         };
         if let Some(r) = shell.renderer.as_mut() {
             host.open_main_menu(r, player1);
@@ -630,6 +645,7 @@ impl MenuHost {
             equip: AnnouncerEquip::default(),
             partner: PartyPartner::default(),
             backdrop: BackdropHost::default(),
+            replay_list: Default::default(),
         })
     }
 
@@ -736,7 +752,13 @@ impl MenuHost {
             if waits_loads {
                 shell.map_pictures.wait(r.assets());
             } else {
-                shell.map_pictures.poll(r.assets());
+                let view = &mut self.screen.view;
+                let first = view
+                    .manager
+                    .get_modal("mapSelector")
+                    .and_then(|id| view.controller::<mvs_ui::menu::screens::stage_select::StageSelect>(id))
+                    .map_or(&[][..], |s| s.thumbnail_order());
+                shell.map_pictures.poll(r.assets(), first);
             }
         }
         let Shell {
@@ -913,7 +935,7 @@ impl MenuHost {
         {
             let replays = &mut self.screen.view.session.replays;
             if replays.wanted || !replays.cmds.is_empty() {
-                crate::replay::list::serve(replays, &shell.data);
+                self.replay_list.serve(replays, &shell.data, waits_loads);
             }
         }
         if let Some(h) = online.as_ref() {
@@ -959,6 +981,16 @@ impl MenuHost {
             let mine = online.as_ref().and_then(|h| h.borrow().lab_queue().and_then(|q| q.mine.clone()));
             let store = renderer.as_ref().map(|r| r.assets().store());
             go = Self::go_of(&mut self.screen.view, exit, settings, &fighters, roster, mine.as_ref(), store);
+            if let Go::Load(start) = &mut go
+                && let MatchKind::Custom { lobby } = &start.kind
+                && !lobby.custom_rules.is_empty()
+            {
+                let catalog = crate::rules::catalog();
+                if !start.map.as_deref().is_some_and(|map| catalog.supports(&lobby.custom_rules, map)) {
+                    return Err(Error::Match(mvs_ui::menu::custom_text::RULE_MAP_REQUIRES.into()));
+                }
+                start.custom_rules = catalog.resolve(&lobby.custom_rules).map_err(Error::Match)?;
+            }
         }
         // (the Collection's announcer equip line, its pack read from the store)
         self.equip.frame(renderer.as_ref().map(|r| r.assets().store()), audio, music.tick, self.clock);
@@ -1184,18 +1216,8 @@ impl MenuHost {
                         Go::Load(Box::new(start))
                     }
                     "New_MainMenu" => Go::Menu(MenuReturn::default()),
-                    // (the port's own) the Replays screen's Watch: the replay at `options` played back; the main
-                    // menu, which opens the list again, when it cannot play
-                    REPLAY_LEVEL => {
-                        let content = store.map(|s| crate::online::glue::replay_id(s.manifest())).unwrap_or_default();
-                        match crate::replay::play::start_of(std::path::Path::new(&options), &content) {
-                            Ok(start) => Go::Load(Box::new(start)),
-                            Err(e) => {
-                                eprintln!("mvs: replay: {e}");
-                                Go::Menu(MenuReturn::default())
-                            }
-                        }
-                    }
+                    // The loading screen checks the file and its packages on a worker.
+                    REPLAY_LEVEL => Go::Watch(options.into()),
                     // A tutorial's OpenLevel (UI_MainMenu BPI_LaunchTutorial): Map_TrophyRoom_Tutorial, whose
                     // WorldSettings' DefaultGameMode is TutorialGameMode_C, runs the game instance's tutorial actor
                     // (Intro when none was set). Without its data the main menu opens again.
@@ -1348,17 +1370,17 @@ fn run_do(
             lp.lineup = std::iter::once(0).chain(mvs_settings::LOCAL_PLAY_PADS..lp.players.len()).map(Some).collect();
             run.prefs.local_play = lp;
         }
-        // (the port's own, dev) the stage select screen over the menus on the offline maps, its live backdrop drawn;
-        // args ["multi"]: a rotation's toggles; ["start"] / ["confirm"]: a rotation with that accept button
+        // (the port's own, dev) the single picker uses the solo list. Rotations include
+        // installed stages, as they do in Local Play and custom lobbies.
         "stageSelect" => screen.with_cx(run, |cx| {
             use mvs_ui::menu::screens::stage_select::{self, StageSpec};
-            let maps = cx.view.offline_maps().to_vec();
             let accept = match s(0).as_str() {
                 "start" => Some(mvs_ui::menu::custom_text::START_WORD),
                 "confirm" => Some(mvs_ui::menu::custom_text::CONFIRM_WORD),
                 _ => None,
             };
             let multi = accept.is_some() || s(0) == "multi";
+            let maps = if multi { cx.view.multiplayer_maps() } else { cx.view.offline_maps().to_vec() };
             let weather = s(1) == "weather";
             stage_select::open(cx, StageSpec { maps, multi, accept, backdrop: true, weather, ..StageSpec::default() });
         }),

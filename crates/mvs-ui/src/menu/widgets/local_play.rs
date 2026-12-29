@@ -1311,11 +1311,11 @@ impl LocalPlay {
         let prefs = &cx.prefs.local_play;
         let ids = self.board.humans();
         let big = crate::menu::local_play_match::lineup_seats(prefs, &ids) > mvs_settings::LOCAL_PLAY_PADS;
-        let soft = if big { cx.view.offline_maps() } else { cx.view.offline_maps_local() }.to_vec();
+        let soft = if big { cx.view.multiplayer_maps() } else { cx.view.offline_maps_local().to_vec() };
         let plays = |n: &&String| crate::menu::local_play_match::lineup_map_plays(&cx.view.bundle, prefs, &ids, n);
         let closed = soft.iter().filter(|n| !plays(n)).cloned().collect();
         // MapSlugsToData: the soft maps whose slug was saved
-        let saved = cx.prefs.local_play.maps.clone();
+        let saved: indexmap::IndexSet<_> = cx.prefs.local_play.maps.iter().collect();
         let selected: Vec<String> =
             soft.iter().filter(|n| cx.view.map(n).is_some_and(|m| saved.contains(&m.data.slug))).cloned().collect();
         let spec = StageSpec {
@@ -1324,6 +1324,7 @@ impl LocalPlay {
             closed,
             picked: selected,
             multi: true,
+            max_picks: None,
             accept: Some(custom_text::START_WORD),
             stay_open: true,
             rules: if style_of(cx) == 1 { self.teams_line(cx) } else { custom_text::RULES_FFA.to_string() },

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src file:">
+<title>Stage preview · @frame@</title>
+<style>
+  :root { background:#0f151f; color:#e7edf5; font:15px system-ui,sans-serif; }
+  body { margin:0; height:100vh; display:grid; grid-template-rows:auto minmax(0,1fr) auto; }
+  header,footer { display:flex; flex-wrap:wrap; align-items:center; gap:1.2em; padding:1em 1.5em; }
+  header { border-bottom:1px solid #293349; }
+  main { display:grid; place-items:center; background:#080d14; padding:1rem; }
+  img { position:absolute; max-height:100%; max-width:100%; }
+  main { position:relative; }
+  code { color:#80d2ff; }
+  button { margin-left:auto; background:#263248; border:none; border-radius:.4em; padding:.6em 1em;
+           color:inherit; cursor:pointer; font:inherit; }
+  button:hover,button:focus { background:#385074; }
+  footer { justify-content:center; font-size:.9em; }
+  span::before { content:""; display:inline-block; width:.7em; height:.7em; margin-right:.45em;
+                 border-radius:50%; background:var(--ink); }
+</style>
+<header><strong>Stage preview</strong><code>@frame@</code><button>Pause refresh</button></header>
+<main><p>Waiting for the first valid frame</p></main>
+<footer>
+  <span style="--ink:#32e5ff">Solids</span>
+  <span style="--ink:#ffc747">Platforms</span>
+  <span style="--ink:#65ff8c">Starts</span>
+  <span style="--ink:#d28dff">Respawns</span>
+  <span style="--ink:#fff">Waypoints and paths</span>
+  <span style="--ink:#ff9052">Sensors</span>
+  <span style="--ink:#ff4557">Blast bounds</span>
+</footer>
+<script>
+  const frame=document.querySelector('main'), button=document.querySelector('button');
+  let paused=false, pending=false;
+  function refresh(){
+    if (paused || pending || document.hidden) return;
+    const image=new Image();
+    pending=true;
+    image.alt='Stage preview at @frame@';
+    image.onload=()=>{pending=false; if (!paused) frame.replaceChildren(image);};
+    image.onerror=()=>{pending=false;};
+    image.src='./@frame@.png?v='+Date.now();
+  }
+  button.onclick=()=>{
+    paused=!paused;
+    button.textContent=paused?'Resume refresh':'Pause refresh';
+    refresh();
+  };
+  refresh();
+  setInterval(refresh,1400);
+</script>
+</html>

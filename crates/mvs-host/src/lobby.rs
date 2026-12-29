@@ -2,6 +2,7 @@
 //! handlers). The messages are named after the native calls of the build's lobby: "lobby.<call>". Every change goes
 //! to all members as "lobby.state" { id, ev, data }: the whole lobby and the event it stands for.
 
+use mvs_protocol::agreement::{MAX_STAGES, package_map};
 use mvs_protocol::fighters::{FighterRow, LobbyFighter, admission, same_gameplay};
 use mvs_protocol::lobby_rules::{
     BLOCKER_NOT_READY, BOT_DIFFICULTY_EXPERT, BOT_DIFFICULTY_MIN, DodgeOptions, LobbyPlayer, LobbyRules, LobbyStyle,
@@ -213,6 +214,10 @@ impl Core {
         if ended && (ev != "options" || only.is_some()) {
             self.send_lobby_state("options", None, None);
         }
+        // A join's states go out one at a time. Publish only after the last of those.
+        if !matches!(ev, "started" | "joined") {
+            self.publish_checks(None);
+        }
         // (the port's own) a change past Winner Stays On's stop (a seat filled again, a screen up): its next game
         if self.lobby.as_ref().is_some_and(|l| l.rules.stop.is_some() && l.stop_timer.is_none()) {
             self.rotation_try();
@@ -225,7 +230,9 @@ impl Core {
         if l.up.contains(&leader) && !l.rules.ready.contains(&leader) {
             l.rules.ready.push(leader);
         }
-        let msg = ServerMessage::LobbyState { id: l.id.clone(), ev: ev.to_string(), data: l.rules.data(), who };
+        let mut data = l.rules.data();
+        data.proposal = l.checks.proposal != Default::default();
+        let msg = ServerMessage::LobbyState { id: l.id.clone(), ev: ev.to_string(), data, who };
         let to: Vec<ConnKey> = match only {
             Some(k) => vec![k],
             None => l.members.values().copied().collect(),
@@ -313,6 +320,7 @@ impl Core {
         for m in others {
             self.lobby_state("joined", None, Some(m));
         }
+        self.publish_checks(Some(k));
         if !self.lobby_ref().fighters.is_empty() {
             self.tell_fighters(k);
         }
@@ -323,7 +331,7 @@ impl Core {
     }
 
     /// A leader's request on a lobby that is not in a match, its pre-match or (the port's own) its rematch vote.
-    fn leader_of(&self, k: ConnKey) -> bool {
+    pub(crate) fn leader_of(&self, k: ConnKey) -> bool {
         let c = self.c(k);
         c.in_lobby
             && self
@@ -465,6 +473,7 @@ impl Core {
                 stop_timer: None,
                 stop_at: 0.0,
                 fighters,
+                checks: Default::default(),
             });
             self.join_lobby(k);
         }
@@ -565,17 +574,20 @@ impl Core {
         self.lobby_state("allowHazards", None, None);
     }
 
-    /// SetMaps { maps }: MapData names (a game without a stage for the match's map plays on the default one).
+    /// SetMaps { maps }: plain MapData names. A package name requires a proposal with its revision.
     /// (the port's own) `weathers`: the weather pick of each map (the rule is `LobbySetMaps`'s doc).
     pub(crate) fn on_lobby_set_maps(&mut self, k: ConnKey, m: &Map<String, Value>) {
-        if !self.leader_of(k) {
+        if !self.can_propose(k) {
             return;
         }
         let sent: Option<&Vec<Value>> = m.get("weathers").and_then(Value::as_array);
         let mut maps: Vec<String> = Vec::new();
         let mut weathers: Vec<Weather> = Vec::new();
         if let Some(Value::Array(a)) = m.get("maps") {
-            for (i, v) in a.iter().take(64).enumerate() {
+            if a.len() > MAX_STAGES || a.iter().any(|v| v.as_str().is_some_and(package_map)) {
+                return self.send(k, &ServerMessage::LobbyStartFailed);
+            }
+            for (i, v) in a.iter().enumerate() {
                 let Some(map) = map_name(v) else { continue };
                 let kept = self.lobby_ref().rules.weather_of(&map);
                 let pick = match sent {
@@ -587,6 +599,7 @@ impl Core {
             }
         }
         self.lobby_mut().rules.set_maps_with(&maps, &weathers);
+        self.lobby_mut().checks.proposal = Default::default();
         self.lobby_state("enabledMaps", None, None);
     }
 
@@ -816,7 +829,15 @@ impl Core {
         }
         let maps: Vec<String> = match m.get("maps") {
             Some(Value::Array(a)) => {
-                let sent: Vec<String> = a.iter().take(64).filter_map(map_name).collect();
+                if a.len() > MAX_STAGES {
+                    return self.send(k, &ServerMessage::LobbyStartFailed);
+                }
+                let sent: Vec<String> = a.iter().filter_map(map_name).collect();
+                // Every member checked the complete ordered proposal. A stale
+                // start request must not silently narrow the set's rotation.
+                if l.checks.proposal != Default::default() && (sent.len() != a.len() || sent != r.enabled_maps) {
+                    return self.send(k, &ServerMessage::LobbyStartFailed);
+                }
                 r.enabled_maps.iter().filter(|x| sent.contains(x)).cloned().collect()
             }
             _ if r.is_big() => Vec::new(),
@@ -830,6 +851,10 @@ impl Core {
     /// The lobby's match goes to its pre-match on `maps` (on_lobby_start's, from its watchers on); false: refused,
     /// nothing changed (no human player, or one busy).
     fn lobby_go(&mut self, maps: Vec<String>) -> bool {
+        // Check before assigning a slot or consuming even a bot's seed.
+        if !self.lobby_ref().agreed() {
+            return false;
+        }
         let watching = self.lobby_watching();
         let r = &self.lobby_ref().rules;
         let (setup, usernames, ids) = setup_wire(r, &watching);
@@ -902,7 +927,7 @@ impl Core {
         }
         let l = self.lobby_mut();
         l.rules.ready.clear();
-        l.up.clear();
+        l.up.retain(|id| watching.contains(id));
         let mut base = setup;
         for (slot, p) in base.players.iter_mut().enumerate() {
             if players[slot].bot {
@@ -912,9 +937,19 @@ impl Core {
         let team_style = base.team_style;
         // (Deviation, the backend's rule is not in the build: any of the enabled maps, each as likely; told at pm.all,
         // the build's reveal)
-        let watchers: Vec<ConnKey> =
-            watching.iter().filter_map(|id| self.lobby_ref().members.get(id).copied()).collect();
         let pm = self.new_pre_match(PmKind::Lobby, None, true, team_style, Some(&maps), players, base, &peers, None);
+        // Filter the names and links together. A pending watcher stays on the lobby screen.
+        let l = self.lobby_ref();
+        let watchers: Vec<_> = watching
+            .iter()
+            .filter_map(|id| l.members.get(id).copied())
+            .filter(|&k| l.can_watch(k, &self.pm(pm).map))
+            .collect();
+        let ids: Vec<_> = watchers.iter().map(|&k| self.c(k).id.clone()).collect();
+        self.pm_mut(pm).setup.spectators.retain(|s| ids.contains(&s.account_id));
+        let l = self.lobby_mut();
+        l.up.retain(|id| !ids.contains(id));
+        l.checks.pinned = !l.checks.proposal.stages.is_empty();
         // (the port's own) the maps a rematch draws from: those the start held to the match's shape
         self.lobby_mut().start_maps.clone_from(&maps);
         let fighters = self.lobby_ref().fighters.clone();
@@ -982,8 +1017,13 @@ impl Core {
             p.maps_played.push(map.clone());
             p.map = map;
         }
-        let watching = self.lobby_watching();
-        let r = &self.lobby_ref().rules;
+        let l = self.lobby_ref();
+        let watching: Vec<_> = self
+            .lobby_watching()
+            .into_iter()
+            .filter(|id| l.members.get(id).is_some_and(|&k| l.can_watch(k, &self.pm(pm).map)))
+            .collect();
+        let r = &l.rules;
         let weather = r.weather_of(&self.pm(pm).map);
         let spectators: Vec<SpectatorWire> = watching
             .iter()
@@ -1106,11 +1146,17 @@ impl Core {
                     c.pm.is_none() && c.match_id.is_none() && c.watch_pm.is_none() && c.watching.is_none()
                 })
         };
-        if seats.len() < 2 || !seats.iter().all(free) {
+        if seats.len() < 2 || !seats.iter().all(free) || !l.agreed() {
             return false;
         }
         let r = &l.rules;
-        let maps: Vec<String> = l.start_maps.iter().filter(|m| r.enabled_maps.contains(m)).cloned().collect();
+        let maps = if l.checks.proposal == Default::default() {
+            l.start_maps.iter().filter(|m| r.enabled_maps.contains(m)).cloned().collect()
+        } else {
+            // The leader may have replaced an unavailable stage in the stop.
+            // The new pair already checked every row for this exact split.
+            r.enabled_maps.clone()
+        };
         let blocked = r.get_start_match_blockers().iter().any(|b| *b != BLOCKER_NOT_READY);
         self.lobby_mut().rules.stop = None;
         // (the port's own) a start that cannot go (a blocker, no map, no room for a match on this core's referee, a

@@ -24,6 +24,9 @@ pub struct DesyncReport {
     pub seed: u32,
     pub map: String,
     pub stage: String,
+    /// The agreed stage revision and rule settings. Never include a local folder or mod contents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<mvs_protocol::agreement::MatchContent>,
     /// This player's slot.
     pub me: usize,
     /// The confirmed ticks the two hashes are of (mvs_net::session::Desync), the other peer's slot, and the hashes.
@@ -98,8 +101,16 @@ mod tests {
             compat: "c1".into(),
             setup: MatchSetupWire::default(),
             seed: 7,
-            map: "m".into(),
+            map: "map_stage_landing".into(),
             stage: "s".into(),
+            content: Some(mvs_protocol::agreement::MatchContent {
+                stage: mvs_protocol::agreement::StageRef {
+                    map: "map_stage_landing".into(),
+                    revision: Some("a".repeat(64)),
+                    ..Default::default()
+                },
+                rules: Vec::new(),
+            }),
             me: 0,
             tick: 120,
             slot: 1,

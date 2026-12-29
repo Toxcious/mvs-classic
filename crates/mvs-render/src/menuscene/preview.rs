@@ -526,7 +526,7 @@ impl PreviewSet {
             s.rel = [0.; 3];
             s.scale = [1.; 3];
             s.rig = None;
-            s.package = Some((super::package::Preview::load(store, &key, &spec.skin), 0.));
+            s.package = Some((super::package::Preview::for_picker(store, &key, &spec.skin), 0.));
             return Ok(());
         }
         let asset = match preview_asset(store, &key, &spec.skin) {
@@ -589,8 +589,8 @@ impl PreviewSet {
         s.loading = None;
         s.ready = None;
         #[cfg(feature = "custom-fighters")]
-        {
-            s.package = None;
+        if s.package.take().is_some() {
+            s.rig = None;
         }
         if s.fighter.is_some() {
             s.clearing = true;
@@ -686,6 +686,8 @@ impl PreviewSet {
                     self.slots[i].package = None;
                     self.assets[i] = Some(model.entry);
                     self.loaded(i, model.view.key.clone(), Ok((model.view, None)), Some(events));
+                } else if let Some(entry) = preview.picker.take() {
+                    self.show_rig(i, *entry);
                 }
             }
             self.tick_slot(i, assets.store(), vfx.as_deref_mut(), events, dt);
@@ -725,7 +727,8 @@ impl PreviewSet {
             }
             #[cfg(feature = "custom-fighters")]
             if let Some((view, t)) = &mut s.package
-                && let Some(pose) = view.pose("idle", *t, &world, i as u32)
+                && let Some(pose) =
+                    view.pose("idle", *t, &rig_world(add(s.anchor, s.rel), s.scale, s.facing_left), i as u32)
             {
                 out.fighters.push((pose, channel));
             }
@@ -1016,8 +1019,8 @@ impl PreviewSet {
     fn remove_fighter(&mut self, slot: usize) {
         let s = &mut self.slots[slot];
         #[cfg(feature = "custom-fighters")]
-        {
-            s.package = None;
+        if s.package.take().is_some() {
+            s.rig = None;
         }
         if let Some(mut f) = s.fighter.take() {
             self.kills.extend(f.fx.drain());
@@ -1025,6 +1028,24 @@ impl PreviewSet {
         s.clearing = false;
         s.montage = None;
         s.active.clear();
+    }
+
+    /// A short package keeps its own pose callback instead of a PreviewView.
+    /// Apply its lights and any pending sizing transition once it is ready.
+    #[cfg(feature = "custom-fighters")]
+    fn show_rig(&mut self, slot: usize, entry: PreviewEntry) {
+        let s = &mut self.slots[slot];
+        s.fit_k = 1.;
+        s.fit_lift = 0.;
+        s.rig = Some(Rig {
+            lights: entry.lights.iter().take(RIG_SPOTS).cloned().collect(),
+            flip: s.facing_left == (entry.mirror_when == MirrorWhen::Left),
+        });
+        self.assets[slot] = Some(entry);
+        self.place(slot);
+        if let Some((from, to, alpha)) = self.slots[slot].lerp.take() {
+            self.lerp_sizing(slot, from, to, alpha);
+        }
     }
 
     fn tick_slot(
@@ -1239,6 +1260,19 @@ pub(super) fn mesh_world(loc: [f64; 3], scale: [f64; 3], facing_left: bool) -> M
         [0.0, 0.0, scale[2], 0.0],
         [loc[0], loc[1], loc[2], 1.0],
     ]
+}
+
+/// A short rig's idle faces along local -Y. Turn it toward the
+/// selection camera on +X, retaining a slight angle toward the other player.
+#[cfg(feature = "custom-fighters")]
+fn rig_world(loc: [f64; 3], scale: [f64; 3], facing_left: bool) -> M4 {
+    let mut world = transform(loc, [0., 72., 0.], scale);
+    if facing_left {
+        for axis in &mut world[..3] {
+            axis[1] = -axis[1];
+        }
+    }
+    world
 }
 
 /// A rig light at the actor's place `w`: Y x -1 when flipped and under the Lights
@@ -1716,6 +1750,29 @@ mod tests {
         let mut out = MenuFrame::default();
         set.frame(&mut out);
         assert_eq!(out.spots.len(), 1);
+    }
+
+    #[cfg(feature = "custom-fighters")]
+    #[test]
+    fn a_short_rig_uses_its_light_and_finishes_a_pending_picker_transition() {
+        let mut set = layout();
+        set.state = PreviewState::CharSelect;
+        set.slots[0].skin = Some(String::new());
+        set.lerp_sizing(0, PreviewState::CharSelect, PreviewState::FaceOff, 0.5);
+        let mut asset = entry();
+        asset.lights.push(hover_light([0.; 3], 15.));
+        set.show_rig(0, asset);
+        assert_eq!(set.location(0), [1., 40., 5.]);
+        assert_eq!(set.slots[0].scale, [1.5; 3]);
+        let mut out = MenuFrame::default();
+        set.frame(&mut out);
+        assert_eq!(out.spots.len(), 1);
+        assert_eq!(out.spots[0].0, channel_of(0));
+        let right = rig_world(set.location(0), [1.; 3], false);
+        let left = rig_world(set.location(0), [1.; 3], true);
+        assert!(right[1][0] < -0.9 && left[1][0] < -0.9);
+        assert_eq!(right[1][1], -left[1][1]);
+        assert_eq!(right[3], left[3]);
     }
 
     /// A notify state is listed over the steps it spans; one no longer listed is taken out.

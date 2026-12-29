@@ -14,7 +14,7 @@ picture to a texture the caller gives (the swap chain's back buffer); the UI (`m
 The Direct3D names come through `mvs-d3d`, the material data through `mvs-material`.
 
 A comment marked "(the port's own)" is a feature of this port that the beta does not have (the weather, the
-Christmas decorations, the looks of the custom rules, Moonbridge's own stonework and look). Everything else
+Christmas decorations, the looks of the custom rules and player stage scenes). Everything else
 mirrors the build.
 
 ## Where to start reading
@@ -35,6 +35,17 @@ mirrors the build.
 [Package effects](src/fx/package.rs) validate templates and install actor trails before
 the first tick. [Menu models](src/menuscene/package.rs) keep the selected revision mounted
 while the preview or podium uses its clips and lights.
+
+[Stage scenes](../../docs/stage-scenes.md) are prepared in
+[`renderer/surfaces.rs`](src/renderer/surfaces.rs). The active selection pins its uploaded
+meshes and material images. [Native materials](src/renderer/pbr.rs) bind PNG maps and
+joint weights. The [opaque pass](src/renderer/pbr.hlsl) writes depth and the six G-buffer
+targets before deferred lighting. [Stage particles](src/renderer/program/particles.rs)
+use the opaque depth and absolute stage time. Stage objects follow `scenery_platforms` on a tick or a seek.
+[`renderer/program.rs`](src/renderer/program.rs) fills the fixed constant buffer for
+[`look/scene.hlsl`](src/look/scene.hlsl). Keep its row order, register numbers and operation
+codes in sync with the stage reader. Only the engine supplies shader code. The scene pass
+uses opaque depth and draws before translucent fighter effects and ringouts.
 
 ## How a frame flows
 The game's frame loop is `mvs-app` `src/run.rs`. For one frame:

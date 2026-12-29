@@ -1,0 +1,9 @@
+format = 1
+id = "hold_the_line"
+name = "Hold the Line"
+version = "1.0"
+author = "Classic examples"
+
+zone = "switch"
+hold = 180
+target = 5

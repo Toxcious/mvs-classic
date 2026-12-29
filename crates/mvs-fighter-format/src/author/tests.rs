@@ -91,6 +91,19 @@ fn discovery_defers_moves_and_never_coerces_nonfinite_values_to_null() {
 }
 
 #[test]
+fn variant_only_accepts_the_authors_changes() {
+    let text = "format=2\n[variant]\nbase='original'\n";
+    let header: serde_json::Value = serde_json::from_slice(&header_text(text).unwrap()).unwrap();
+    assert_eq!(header["variant"]["base"], "original");
+    assert_eq!(header["moves"], false);
+    for (field, value) in [("moves", "[]"), ("speed", "600"), ("simulation", "1"), ("script", "{}")] {
+        let bad = text.replace("[variant]", &format!("{field}={value}\n[variant]"));
+        let why = header_text(&bad).unwrap_err();
+        assert!(why.contains(field) && why.contains("variant"), "{why}");
+    }
+}
+
+#[test]
 fn simulation_owns_the_gameplay_fields() {
     let text = "format=2\nid='mod.test.full'\nversion=1\nname='Test'\nsimulation=1\n";
     let value: serde_json::Value = serde_json::from_slice(&header_text(text).unwrap()).unwrap();

@@ -8,12 +8,13 @@
 //!
 //! Game objects: fighters by their id, minions from 100 (their own ids), the game state -1, the pooled components of
 //! the hit sounds 1000 + n, the ships 2000 + the owner, the scenery's objects 3000 + n, the components the sim spawns
-//! for one sound 4000 + n.
+//! for one sound 4000 + n, weather and match rules from 5000, stage package emitters 5020 through 5043 and
+//! the stage sample bank and music on 5100.
 
+mod ambience;
 mod hole;
 mod jake;
 mod lava;
-mod moonbridge;
 #[cfg(feature = "custom-fighters")]
 pub(crate) mod package;
 pub mod posted;
@@ -49,6 +50,8 @@ type V3 = [f64; 3];
 
 /// The stage's ambience: its voices' key, which a Lab reset's stop-all leaves.
 const STAGE_AMBIENCE: &str = "stageAmbience";
+/// Stage samples outlive the roster on a Lab respawn or fighter change.
+pub(crate) const STAGE_BANK: i32 = 5100;
 
 /// The Audio screen's music volume (apply.rs `VOLUME_RTPCS`): the music bus's parent's volume, 0 silent, 1 at 0 dB.
 const MUSIC_SLIDER: &str = "menu_slider_mus";
@@ -282,7 +285,7 @@ pub struct MatchAudio {
     #[cfg(feature = "custom-fighters")]
     pub(crate) costume_audio: CostumeAudio,
     music: Music,
-    valley: Option<moonbridge::Valley>,
+    stage_sound: Option<ambience::StageSound>,
     /// The default announcer pack's event (lower case) to its alias (lower case).
     aliases: HashMap<String, String>,
     /// This machine's announcer pack, read at the match's start (PandaGameState ReceiveBeginPlay's
@@ -425,8 +428,11 @@ impl MatchAudio {
     /// The music flow of the match before a Lab restart that keeps the level, on a glue begun with another
     /// (`BeginOpts::kept`: the begin's calls do not read it).
     pub(crate) fn resume_music(&mut self, k: &LabMusic) {
-        let k = k.clone();
-        self.music = Music { t: k.t, state: k.state, timer: k.timer, match_point: k.match_point, skin: k.skin };
+        if let Some(stage) = &mut self.stage_sound {
+            stage.resume(k);
+        }
+        self.music =
+            Music { t: k.t, state: k.state.clone(), timer: k.timer, match_point: k.match_point, skin: k.skin.clone() };
     }
 
     /// [`MatchAudio::begin`] with the event index given (the build's InitBank events) and no scenery sink.
@@ -444,9 +450,19 @@ impl MatchAudio {
     pub fn with_opts(world: &World, known: Index, out: &mut Vec<Line>, opts: BeginOpts) -> MatchAudio {
         let BeginOpts { kept, music_skin, net_me, scenery_events, me, announcer, podium, weather } = opts;
         let lab = !world.setup.flow;
-        let bridge = moonbridge::selected(world);
-        let skin = music_skin.unwrap_or_else(|| if bridge { "mus_base".into() } else { Self::draw_music_skin(world) });
-        let own = if bridge { moonbridge::BEDS.map(String::from).to_vec() } else { Self::stage_own_events(world) };
+        let stage_sound = ambience::StageSound::selected(world, kept.is_some());
+        let profile = stage_sound.as_ref().map(|s| &s.profile);
+        let skin = music_skin.unwrap_or_else(|| {
+            if stage_sound.as_ref().is_some_and(|s| s.silent_map || s.profile.music_map.is_some()) {
+                "mus_base".into()
+            } else {
+                Self::draw_music_skin(world)
+            }
+        });
+        let mut own = if profile.is_some_and(|p| p.replace) { Vec::new() } else { Self::stage_own_events(world) };
+        if let Some(p) = profile {
+            own.extend(p.layers.iter().filter_map(|s| s.event.clone()));
+        }
         let mut m = MatchAudio {
             kept: kept.is_some(),
             scene: SceneQueue::default(),
@@ -474,7 +490,7 @@ impl MatchAudio {
             water: water::Flood::default(),
             sea: sea::Sea::default(),
             winter: winter::Winter::default(),
-            valley: bridge.then(|| moonbridge::Valley::new(kept.is_some())),
+            stage_sound,
             weather: weather::WeatherSound::new(weather::Level::Match, own),
             weather_frame: weather::Frame::default(),
             weather_scoped: weather,
@@ -484,7 +500,7 @@ impl MatchAudio {
             podium: podium.unwrap_or_default(),
         };
         if let Some(k) = kept {
-            m.music = Music { t: k.t, state: k.state, timer: k.timer, match_point: k.match_point, skin: k.skin };
+            m.resume_music(&k);
         }
         m.bind_skins(world);
         let tick = u32::try_from(world.flow.tick).unwrap_or(0);
@@ -551,42 +567,16 @@ impl MatchAudio {
                 })
                 .unwrap_or_default(),
         });
-        // The music: the level's map and skin and the states its flow takes.
-        let map = self.music_map(world).to_owned();
-        let mut values = vec![map, self.music.skin.clone()];
-        values.extend(["mus_intro", "mus_main_a", "mus_main_b", "mus_nocombat"].map(String::from));
-        // TutorialGameMode Start Tutorial (5065)'s switch: mus to mus_tutorial (modes/tutorial/run.rs start).
-        // Deviation: the stage music's scope leaves it out, so a tutorial's music had nothing decoded; it is added
-        // here.
-        if matches!(world.setup.mode, Some(mvs_sim::setup::MatchMode::Tutorial { .. })) {
-            values.push("mus_tutorial".into());
-        }
-        if !self.lab {
-            values.push("mus_victory".into());
-        }
-        // (the Lab's states follow one another in a fixed order: only the playing one and the next stay decoded)
-        let flow = self.lab.then(|| FlowArg {
-            group: "mus_map_state".into(),
-            start: "mus_intro".into(),
-            next: [
-                ("mus_intro", vec!["mus_main_a"]),
-                ("mus_main_a", vec!["mus_nocombat"]),
-                ("mus_nocombat", vec!["mus_main_b"]),
-                ("mus_main_b", vec!["mus_nocombat"]),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.into_iter().map(String::from).collect()))
-            .collect(),
-        });
-        c.push(Call::ScopeMusic { ev: "mus_play".into(), values, flow });
+        self.scope_music(world, c);
         self.begin_match_calls(world, c);
         let skin = self.music.skin.clone();
         c.switch("mus_skin", &skin, -1);
         c.scope("items", self.item_events(world), Vec::new());
         // The Env_Audio_Emit actors post their events on their own AkComponents at BeginPlay unless IsManualStart.
         c.push(Call::StopKey { key: STAGE_AMBIENCE.into(), fade: 0.0, curve: None });
-        // Moonbridge starts its own emitters once the listener has a position.
-        for e in audio.filter(|_| self.valley.is_none()).into_iter().flat_map(|a| &a.emitters) {
+        // A stage's replacement layers start once the listener has a position.
+        let replace = self.stage_sound.as_ref().is_some_and(|s| s.profile.replace);
+        for e in audio.filter(|_| !replace).into_iter().flat_map(|a| &a.emitters) {
             // (an emitter whose event the build does not ship, Throne Room's eleven (ledger "Throne Room audio"), posts
             // a null event: nothing, and no warning)
             if let Some(ev) =
@@ -606,8 +596,8 @@ impl MatchAudio {
     /// The scopes a match's fighters and the stage bring (the level's music and ambience are `begin_calls`').
     fn begin_match_calls(&mut self, world: &World, c: &mut Calls) {
         let mut stage = self.stage_lists(world);
-        if self.valley.is_some() {
-            for ev in moonbridge::EVENTS {
+        if let Some(sound) = &self.stage_sound {
+            for ev in sound.profile.sources().filter_map(|s| s.event.as_deref()) {
                 if self.known.has(ev) && !stage.keep.iter().chain(&stage.lazy).any(|s| s == ev) {
                     stage.keep.push(ev.into());
                 }
@@ -657,7 +647,18 @@ impl MatchAudio {
     /// The music flow, for a Lab restart that keeps the level.
     pub fn music_flow(&self) -> LabMusic {
         let m = &self.music;
-        LabMusic { t: m.t, state: m.state.clone(), timer: m.timer, match_point: m.match_point, skin: m.skin.clone() }
+        let mut flow = LabMusic {
+            t: m.t,
+            state: m.state.clone(),
+            timer: m.timer,
+            match_point: m.match_point,
+            skin: m.skin.clone(),
+            ..LabMusic::default()
+        };
+        if let Some(stage) = &self.stage_sound {
+            stage.carry(&mut flow);
+        }
+        flow
     }
 
     /// (the port's own) A Lab map load's cover came up: the level's music fades out under it (its bus's volume
@@ -666,6 +667,9 @@ impl MatchAudio {
         let mut c = Calls { tick: u32::try_from(tick).unwrap_or(0), out };
         c.rtpc(MUSIC_SLIDER, 0.0, -1, COVER_MUSIC_OUT_MS);
         c.push(Call::StopKey { key: STAGE_AMBIENCE.into(), fade: COVER_MUSIC_OUT_MS / 1000.0, curve: None });
+        if let Some(stage) = &self.stage_sound {
+            stage.cover(&mut c, COVER_MUSIC_OUT_MS / 1000.0);
+        }
     }
 
     /// (the port's own) The match after a Lab map load begins: the music fades back in to the Audio screen's
@@ -1087,6 +1091,9 @@ impl MatchAudio {
         views: &mut dyn Views,
         out: &mut Vec<Line>,
     ) {
+        if let Some(stage) = &mut self.stage_sound {
+            stage.update(world);
+        }
         #[cfg(feature = "custom-fighters")]
         if let Some(last) = &mut self.last_posted {
             if world.flow.tick <= *last {
@@ -1490,12 +1497,53 @@ impl MatchAudio {
 
     // ---- the music
 
-    fn music_map<'a>(&self, world: &'a World) -> &'a str {
-        if self.valley.is_some() {
-            moonbridge::MUSIC
-        } else {
-            world.data.stage.audio.as_ref().map_or("mus_map_lionwatch", |a| a.music.map.as_str())
+    /// The level's map and skin and the states its flow takes.
+    fn scope_music(&self, world: &World, c: &mut Calls) {
+        let Some(map) = self.music_map(world).map(str::to_owned) else {
+            // mus_play spans the menus and every level. Select its empty
+            // playlist and release the preceding map's decoded tracks.
+            c.switch("mus", "z_mus_none", -1);
+            c.push(Call::ScopeMusic { ev: "mus_play".into(), values: Vec::new(), flow: None });
+            return;
+        };
+        let mut values = vec![map, self.music.skin.clone()];
+        values.extend(["mus_intro", "mus_main_a", "mus_main_b", "mus_nocombat"].map(String::from));
+        // TutorialGameMode Start Tutorial (5065)'s switch: mus to mus_tutorial (modes/tutorial/run.rs start).
+        // Deviation: the stage music's scope leaves it out, so a tutorial's music had nothing decoded; it is added
+        // here.
+        if matches!(world.setup.mode, Some(mvs_sim::setup::MatchMode::Tutorial { .. })) {
+            values.push("mus_tutorial".into());
         }
+        if !self.lab {
+            values.push("mus_victory".into());
+        }
+        // (the Lab's states follow one another in a fixed order: only the playing one and the next stay decoded)
+        let flow = self.lab.then(|| FlowArg {
+            group: "mus_map_state".into(),
+            start: "mus_intro".into(),
+            next: [
+                ("mus_intro", vec!["mus_main_a"]),
+                ("mus_main_a", vec!["mus_nocombat"]),
+                ("mus_nocombat", vec!["mus_main_b"]),
+                ("mus_main_b", vec!["mus_nocombat"]),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.into_iter().map(String::from).collect()))
+            .collect(),
+        });
+        c.push(Call::ScopeMusic { ev: "mus_play".into(), values, flow });
+    }
+
+    fn music_map<'a>(&'a self, world: &'a World) -> Option<&'a str> {
+        if let Some(stage) = &self.stage_sound {
+            if stage.silent_map {
+                return None;
+            }
+            if let Some(map) = stage.profile.music_map.as_deref() {
+                return Some(map);
+            }
+        }
+        Some(world.data.stage.audio.as_ref().map_or("mus_map_lionwatch", |a| a.music.map.as_str()))
     }
 
     fn music_state(&mut self, s: &str, c: &mut Calls) {
@@ -1524,7 +1572,7 @@ impl MatchAudio {
         let at = |t: f64| was < t && now >= t;
         if at(0.1) {
             c.state("state_gameflow", "state_gameflow_map");
-            let map = self.music_map(world);
+            let map = self.music_map(world).unwrap_or("z_mus_none");
             c.switch("mus", map, -1);
             let skin = self.music.skin.clone();
             c.switch("mus_skin", &skin, -1);
@@ -1594,15 +1642,28 @@ impl MatchAudio {
         self.water.place(pov.pos, &mut c);
         self.sea.place(pov.pos, &mut c);
         self.winter.place(pov.pos, &mut c);
-        if let Some(valley) = &mut self.valley {
+        if let Some(stage) = &mut self.stage_sound {
             let quiet = !self.music.match_point && self.music.state != "outro" && self.music.timer <= 23.5;
-            valley.frame(pov, &self.known, quiet, &mut c);
+            stage.frame(pov, &self.known, quiet, &mut c);
         }
         let mut calls = Vec::new();
         let known = &self.known;
         self.weather.frame(self.weather_frame, pov.pos, pov.right, pov.front, &|e| known.has(e), &mut calls);
         calls.into_iter().for_each(|call| c.push(call));
         c.push(Call::SetListener { pos: pov.pos, right: pov.right, up: pov.up, front: pov.front });
+    }
+
+    /// Once the roster banks are bound, add the stage's own samples.
+    pub(crate) fn bind_stage(&self, audio: &mut mvs_audio::Audio) {
+        if let Some(stage) = &self.stage_sound {
+            stage.bind(audio);
+        }
+    }
+
+    pub(crate) fn stage_seek(&mut self, world: &World, audio: &mut mvs_audio::Audio) {
+        if let Some(stage) = &mut self.stage_sound {
+            stage.seek(world, audio);
+        }
     }
 
     /// The match left: its sounds stopped, its scopes let go.

@@ -33,6 +33,13 @@ selected variant's trim before sending it. The mixer applies the listener,
 attenuation, filters, sends and per-emitter limits. Effects with a level
 envelope contribute to the same combat dynamics window as native voices.
 
+The app enables `package-audio` for stage samples even when custom fighters are
+off. [Stage ambience](../mvs-app/src/audio/ambience.rs) attaches its own bank
+after the roster. Every looping sample has an independent key in the stage
+ambience group. A custom stage track instead uses the music bus and its own
+intro and loop range in PCM frames. A replay seek resets the stage's cue clock. A rollback keeps
+the clock so a signal already heard cannot trigger a second time.
+
 ## How a sound flows
 1. The sim raises an event (`Event::Sound`, `Event::SoundStart`, `Event::SoundStop` ...) in `world.events`.
 2. In `mvs-app`, `MatchAudio::tick_with` (`src/audio.rs`) places the fighters' game objects, reads the step's

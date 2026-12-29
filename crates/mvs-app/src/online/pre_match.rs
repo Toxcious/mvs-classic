@@ -53,11 +53,7 @@ pub fn read_begin(m: &PmBegin, tables: &Tables) -> Option<PreMatchBegin> {
     Some(PreMatchBegin {
         id: m.id.clone(),
         kind: m.kind,
-        mode: if m.kind == PmKind::Queue {
-            m.mode.filter(|q| matches!(q, QueueMode::OneVOne | QueueMode::TwoVTwo))
-        } else {
-            None
-        },
+        mode: if m.kind == PmKind::Queue { m.mode } else { None },
         team_style: m.team_style,
         map: m.map.clone(),
         // (a bot's cosmetics and ring-out: drawn here from its seed, a whole number over 0)
@@ -118,6 +114,7 @@ pub fn screen_setup(
         level: b.map.clone(),
         set_score,
         fighters: b.fighters.iter().map(|r| r.id.clone()).collect(),
+        repick: b.kind == PmKind::Queue && b.rematch.is_none(),
         net: Some(mvs_ui::menu::online::PreMatchNet { queue: None }),
         ..PreMatchSetup::default()
     }
@@ -126,6 +123,7 @@ pub fn screen_setup(
 /// match.start of the pre-match: the set-up as the server sent it with the bots' tables, each slot's four perks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreMatchStarted {
+    pub content: Option<mvs_protocol::agreement::MatchContent>,
     pub seed: u32,
     pub setup: MatchSetupWire,
     pub slot: u32,
@@ -237,7 +235,12 @@ impl NetPreMatch {
                 // (the bots' ring-out, banner and perks, which the server leaves to the games)
                 let sent = s.perks.clone().unwrap_or_default();
                 let (setup, perks) = tables.with_bot_tables(&s.setup, &sent, &self.begin.players);
+                let setup = match self.begin.mode {
+                    Some(mode) => super::tables::with_mode_rules(&setup, mode),
+                    None => setup,
+                };
                 let start = PreMatchStarted {
+                    content: s.content.clone(),
                     seed: s.seed,
                     setup,
                     slot: s.slot,
@@ -533,6 +536,7 @@ mod tests {
             json!({ "banner": { "slug": "", "asset": "" }, "badges": [], "icon": { "slug": "", "asset": "" } });
         pm.take(
             &ServerMessage::PmAll(mvs_protocol::messages::PmAll {
+                content: None,
                 picks: ["taz", "batman", "shaggy", "taz"]
                     .iter()
                     .map(|c| Some(PmPick { character: (*c).into(), skin: String::new() }))
@@ -556,6 +560,7 @@ mod tests {
         pm.detach();
         let start = |id: &str| {
             ServerMessage::MatchStart(MatchStartMsg {
+                content: None,
                 seed: 5,
                 setup: serde_json::from_value(
                     json!({ "teamStyle": 1, "players": [{ "bot": false }, { "bot": false }, { "bot": false },

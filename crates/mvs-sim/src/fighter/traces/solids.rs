@@ -49,7 +49,7 @@ pub struct KinematicOfOut {
 /// `StageSolidPoly`: a solid whose section is any other convex polygon: `poly`'s xs / ys
 /// its corners counter-clockwise at the data place, moved by its `StageSolid`'s dx / dy. Its object type
 /// (`POLY_TYPE`) is its data's `object_type`, read there; its Platform members `dead`, `dx`, `dy`, `vx`, `vy` are
-/// constant (false, 0). A fighter meets it as `PlatformRef::Poly`.
+/// constant (false, 0) except for a player stage's turning box. A fighter meets it as `PlatformRef::Poly`.
 #[derive(Clone, Debug)]
 pub struct StageSolidPoly {
     /// Its `StageState::solids` index.
@@ -100,6 +100,19 @@ impl Solid {
 pub struct Solids {
     pub all: Vec<Solid>,
     pub fighters: Vec<StageSolidPoly>,
+    angles: Vec<Option<i32>>,
+}
+
+/// Snapshot loads retain the destination's scratch. A bot can query the stage
+/// before its next tick, so verify the shape here, even for read-only queries.
+pub(crate) fn cached(w: &World) -> Option<&std::sync::Arc<Solids>> {
+    let geometry = w.scratch.solids.as_ref()?;
+    if w.stage_logic.bound()
+        && !geometry.angles.iter().copied().eq(w.stage_run.as_ref()?.solids.iter().map(|s| s.rotation.angle))
+    {
+        return None;
+    }
+    Some(geometry)
 }
 
 // ---- solid mark
@@ -178,7 +191,7 @@ pub fn statics_among(w: &World, list: &[Ground], out: &mut Vec<Ground>) {
     let run = w.stage_run.as_ref();
     let has_solids = run.is_some_and(|r| !r.solids.is_empty());
     let made;
-    let all = match &w.scratch.solids {
+    let all = match cached(w) {
         Some(s) => Some(&**s),
         None if has_solids => {
             made = solids_of(w);
@@ -252,7 +265,7 @@ pub fn sphere_static(w: &World, g: Ground) -> mvs_collision::rigid_sphere::Stati
         }
         if !run.solids.is_empty() {
             let made;
-            let all = match &w.scratch.solids {
+            let all = match cached(w) {
                 Some(s) => s,
                 None => {
                     made = solids_of(w);
@@ -335,6 +348,9 @@ fn solids_of(w: &World) -> Solids {
     if run.solids.is_empty() {
         return s;
     }
+    if w.stage_logic.bound() {
+        s.angles.extend(run.solids.iter().map(|s| s.rotation.angle));
+    }
     let data = w.data.stage.solids.as_deref().unwrap_or(&[]);
     for (i, st) in run.solids.iter().enumerate() {
         let i = u32::try_from(i).expect("a solid index");
@@ -347,7 +363,14 @@ fn solids_of(w: &World) -> Solids {
         if d.flags & !SOLID_STEP == 0 {
             continue;
         }
-        let Some(x) = section(d) else { continue };
+        let Some(mut x) = section(d) else { continue };
+        if let Some(angle) = st.rotation.angle
+            && let Some(bounds) = x.box_.take()
+        {
+            let poly = crate::world::rotation::section(bounds, angle);
+            x.xs = poly.xs;
+            x.ys = poly.ys;
+        }
         if let Some(bx) = x.box_ {
             // the fighters' one (StageState::boxes), else one for the queries alone
             let own = run.boxes.iter().position(|b| b.solid == i).map(|b| u32::try_from(b).expect("a box index"));
@@ -381,7 +404,7 @@ fn solids_of(w: &World) -> Solids {
 // Deviation: the boxes are marked at every call (not once as the list is made): a state loaded from
 // before the first call is marked again.
 pub fn stage_solids(w: &mut World) -> std::sync::Arc<Solids> {
-    let s = match &w.scratch.solids {
+    let s = match cached(w) {
         Some(s) => std::sync::Arc::clone(s),
         None => {
             let s = std::sync::Arc::new(solids_of(w));
@@ -642,7 +665,7 @@ impl PolyBlock {
 }
 
 /// The polygon solid `p` where it stands, as a [`PolyBlock`].
-fn poly_block(w: &World, p: &StageSolidPoly) -> PolyBlock {
+pub(crate) fn poly_block(w: &World, p: &StageSolidPoly) -> PolyBlock {
     let (ox, oy) = solid_off(w, p.solid);
     let is_static = solid_object_type(w, p.solid) == Some("WorldStatic");
     PolyBlock { solid: p.solid, poly: std::sync::Arc::clone(&p.poly), ox, oy, is_static }
@@ -861,8 +884,8 @@ pub fn section(d: &StageSolidData) -> Option<Section> {
 
 /// The world's solids as kept (`Scratch::solids`), made here when the World holds none yet (a state loaded from a
 /// frame).
-fn with_solids<R>(w: &World, f: impl FnOnce(&Solids) -> R) -> R {
-    match &w.scratch.solids {
+pub(crate) fn with_solids<R>(w: &World, f: impl FnOnce(&Solids) -> R) -> R {
+    match cached(w) {
         Some(s) => f(s),
         None => f(&solids_of(w)),
     }
@@ -991,20 +1014,29 @@ fn out_of_polys(w: &mut World, f: FighterId, hitstun: bool, walking: bool) -> bo
         let pr = w.fighter(f).platforms.platforms[k];
         k += 1;
         let PlatformRef::Poly(i) = pr else { continue };
-        if !w.stage_run.as_ref().expect("the stage's run").solids[i as usize].enabled {
+        let state = &w.stage_run.as_ref().expect("the stage's run").solids[i as usize];
+        if !state.enabled {
             continue;
         }
         let mut last = Out { depth: 0.0, nx: 0.0, ny: 0.0, cy: 0.0 };
         let (fx, fy) = (w.fighter(f).body.x, w.fighter(f).body.y);
         let depth = out_of(w, i, (fx, fy), r, hs, &mut last);
-        if depth < 0.0 {
-            continue;
-        }
         let (mut nx, mut ny, mut cy) = (last.nx, last.ny, last.cy);
         let xe = fx; // the move's end
         let (x0, y0) = (w.fighter(f).body.prev_x, w.fighter(f).body.prev_y);
-        let started = out_of(w, i, (x0, y0), r, hs, &mut last) >= 0.0;
-        if started {
+        let started = depth >= 0.0 && out_of(w, i, (x0, y0), r, hs, &mut last) >= 0.0;
+        if depth < 0.0 {
+            // A fast move can enter and leave a thin turning deck in one tick.
+            if state.rotation.angle.is_none() {
+                continue;
+            }
+            let hit = with_poly(w, i, |p| poly_block(w, p).sweep(x0, y0, fx - x0, fy - y0, 0., hs, r));
+            let Some(hit) = hit.filter(|h| !h.initial) else { continue };
+            (nx, ny, cy) = (hit.nx, hit.ny, hit.iy);
+            let b = &mut w.fighter_mut(f).body;
+            b.x = crate::math::narrow(hit.x);
+            b.y = crate::math::narrow(hit.y);
+        } else if started {
             // inside at the move's start: the resolve along the MTD
             let k = crate::math::min(depth + 0.125, MAX_DEPENETRATION);
             let b = &mut w.fighter_mut(f).body;

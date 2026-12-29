@@ -31,6 +31,7 @@ impl PreMatch {
                 PreMatchEvent::Kick(note) => self.kick_back_to_main_menu(cx, &kick_text(&note)),
                 PreMatchEvent::MatchmakingStarted => self.on_matchmaking_started(cx),
                 PreMatchEvent::MatchmakingCancel => self.on_matchmaking_cancel(cx),
+                PreMatchEvent::Repick => self.repick(cx),
                 PreMatchEvent::AllRegistered(reg) => {
                     self.on_all_players_registered(cx, &reg);
                     if let Some(perks) = reg.perks {

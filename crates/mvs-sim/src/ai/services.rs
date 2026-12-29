@@ -349,6 +349,12 @@ impl Svc for UpdateRecoveryPoint {
     }
 
     fn tick(&mut self, cx: &mut Cx, _dt: Real) {
+        if super::support::external(cx.w) {
+            let g = super::support::nearest(cx.w, cx.me);
+            let key = cx.key("RecoveryPoint");
+            let y = crate::math::narrow(-(g.left + g.right) * 0.5);
+            cx.set(key, BbVal::Vec(BbVec { x: 0., y, z: crate::math::narrow(g.top) }));
+        }
         let d = vec(cx, "RecoveryPoint").y - loc_y(cx.w, Some(ActorRef::Fighter(cx.me)));
         cx.bot.pad.set_x(if d < -50.0 {
             1.0

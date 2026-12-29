@@ -151,7 +151,7 @@ fn run(calls: &[post::Line], rng: Rng, store: &Arc<mvs_store::Store>, init: &Arc
     let media = Arc::new(crate::decode::cache::MediaCache::new());
     let lazy = crate::ctl::scope::Lazy::new(false, media.clone());
     let mut audio = Audio {
-        #[cfg(feature = "custom-fighters")]
+        #[cfg(feature = "package-audio")]
         packages: Default::default(),
         store: store.clone(),
         init: init.clone(),

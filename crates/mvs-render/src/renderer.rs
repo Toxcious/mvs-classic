@@ -1,12 +1,13 @@
 //! The renderer: one frame from a FrameInput, offscreen into the scene targets and out to a texture, with its CPU
 //! and GPU times.
 
+pub(crate) mod pbr;
 mod surfaces;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
-pub(crate) use surfaces::SurfacePrep;
-mod moonbridge_geometry;
+pub(crate) use surfaces::{SurfaceCache, SurfacePrep};
+mod program;
 
 use mvs_d3d::Direct3D11::*;
 use mvs_d3d::Dxgi::Common::*;
@@ -242,9 +243,8 @@ pub struct Renderer {
     pub floor_decals: Vec<FloorDecal>,
     /// The effects' shown component meshes of the frame (`set_component_meshes`).
     components: Vec<(u32, u32, ComponentMesh)>,
-    // Keep Moonbridge's static geometry across menu selections.
+    // Stage selections own their effects and pin only the uploads they need.
     surfaces: Option<Box<surfaces::Surfaces>>,
-    show_surfaces: bool,
     /// Per component mesh slot: the generation drawn last and the GPU mesh of an own geometry with its vertex and
     /// index room.
     component_gpu: HashMap<u32, (u32, Option<OwnMesh>)>,
@@ -303,8 +303,8 @@ pub struct Renderer {
     pub grade: Option<crate::Grade>,
     /// The stage in the stage slot (`set_stage_prepared`): its key and data.
     pub(crate) stage_shown: Option<(String, Arc<mvs_data::stage::StageData>)>,
-    /// The stage's radial lights before the lava's were added to them (the next frame takes them back off).
-    lava_base: Option<usize>,
+    /// The stage's radial lights before the temporary lights were added (the next frame takes them back off).
+    radial_base: Option<usize>,
     /// The frame's size (the output's); the scene targets and the post chain run at the view's size inside it.
     pub(crate) output: [u32; 2],
     scalability: Scalability,
@@ -578,7 +578,7 @@ impl Renderer {
             rigged: LightSet::default(),
             grade: None,
             stage_shown: None,
-            lava_base: None,
+            radial_base: None,
             captures,
             decals,
             lighting,
@@ -608,7 +608,6 @@ impl Renderer {
             floor_decals: Vec::new(),
             components: Vec::new(),
             surfaces: None,
-            show_surfaces: false,
             component_gpu: HashMap::new(),
             list: DrawList::default(),
             primitives: PrimitiveRows::default(),
@@ -1361,15 +1360,8 @@ impl Renderer {
         if let Some(l) = self.landscape.as_mut().filter(|_| stage) {
             l.add_items(&self.gpu, f.camera, &mut self.list, &mut self.primitives, &mut self.lightmaps)?;
         }
-        if stage
-            && self.show_surfaces
-            && let Some(surfaces) = self.surfaces.take()
-        {
-            let result = surfaces.meshes.iter().enumerate().try_for_each(|(i, (mesh, pose))| {
-                self.add_mesh_pose(Owner::Surface(i as u32), mesh.clone(), pose, None, 1, false, None)
-            });
-            self.surfaces = Some(surfaces);
-            result?;
+        if stage {
+            self.add_surfaces(surfaces::time(f))?;
         }
         self.add_fighters(f)?;
         self.add_components()?;
@@ -1407,6 +1399,8 @@ impl Renderer {
     ) -> Result<FrameTimes> {
         let menu = of == ViewOf::Menu;
         let passes = if menu { crate::menuscene::MENU_PASSES } else { self.passes };
+        // Lab Hide Effects omits the player. A film can hide just the level's emitters.
+        let show_emitters = passes.particles && vfx.as_ref().is_some_and(|p| !p.hide_level);
         if passes.particles {
             // (the player takes last frame's draws back as its spare buffers: no clear before it)
             if let Some(player) = vfx {
@@ -1460,14 +1454,22 @@ impl Renderer {
         let studio = self.studio.filter(|_| !menu);
         let stage = !menu && studio.is_none();
         let fog = if stage { self.post.fog_rows(f.camera.origin[2]) } else { None };
-        // (Rising Lava's lights, this frame's alone)
-        if let Some(n) = self.lava_base.take() {
+        let stage_time = surfaces::time(f);
+        // Transient stage and lava lights apply to this frame only.
+        if let Some(n) = self.radial_base.take() {
             self.lights.radial.truncate(n);
         }
         let lava_at = self.lava_at.filter(|_| !menu && self.lava.is_some());
         if let Some(at) = lava_at {
-            self.lava_base = Some(self.lights.radial.len());
+            self.radial_base = Some(self.lights.radial.len());
             self.lights.radial.extend(crate::lava::Lava::lights(at));
+        }
+        if stage
+            && let Some(s) = &self.surfaces
+            && !s.scene.lights.is_empty()
+        {
+            self.radial_base.get_or_insert(self.lights.radial.len());
+            s.lights(stage_time, &mut self.lights.radial);
         }
         let rig = self.rig.as_ref().filter(|_| !menu);
         if let Some(r) = rig {
@@ -1531,6 +1533,7 @@ impl Renderer {
         // SAFETY: all seven views belong to this device and have matching dimensions.
         unsafe { gpu.ctx.OMSetRenderTargets(Some(&rtvs), t.depth.dsv.as_ref()) };
         execute(gpu, &self.assets, &self.scene, t, fr.materials, &self.list.opaque, PassKind::Base, None)?;
+        let stage_masks = if stage && let Some(s) = &mut self.surfaces { s.draw_opaque(&fr, stage_time) } else { 0 };
         // (the opaque and masked particles in the base pass, on the targets it bound)
         if passes.particles {
             self.particles.draw_opaque(&mut fr)?;
@@ -1553,7 +1556,7 @@ impl Renderer {
             } else {
                 self.shadows.release();
             }
-            self.lighting.draw_view(&mut fr, Some(&self.shadows), stage)?;
+            self.lighting.draw_view(&fr, Some(&self.shadows), stage, stage_masks)?;
             self.timer.mark(gpu, "lighting");
         }
         // (the port's own: the Christmas decorations lit by the scene, under the fog so the stage's haze takes them
@@ -1575,14 +1578,9 @@ impl Renderer {
         if stage {
             self.stage_look.draw_snow(&fr, f.time.real)?;
         }
-        // Moonbridge replaces the sky from opaque depth. Draw it before translucent fighters' effects and ringouts.
-        if stage
-            && self.show_surfaces
-            && let Some(surfaces) = &mut self.surfaces
-        {
-            let look = &mut surfaces.look;
-            look.time = f.time.real;
-            look.draw(&fr)?;
+        // Use opaque depth before translucent fighters' effects and ringouts.
+        if stage && let Some(surfaces) = &mut self.surfaces {
+            surfaces.draw(&fr, stage_time, show_emitters)?;
         }
         // (the port's own: the main menu's Festiversus picture, under the slants and the preview's effects)
         if menu {
@@ -1668,9 +1666,9 @@ impl Renderer {
         let storm = self.flood_at.as_ref().map_or(0.0, crate::flood::storm_fade);
         // (a stage's blizzard drives the snow weather's flakes)
         self.weather.blizzard = self.winter_at.as_ref().map_or([0.0; 4], |w| self.winter.prepare(w));
-        // (Moonbridge's own sky and moon over Sky Arena take the weathers' rows of its layout's key)
+        let weather = self.surfaces.as_ref().and_then(|s| s.scene.weather);
         if let (true, Some(at), Some((key, data))) = (stage, self.weather_at, &self.stage_shown)
-            && self.weather.draw(&fr, &at, if self.show_surfaces { "moonbridge" } else { key }, data, storm)?
+            && self.weather.draw(&fr, &at, key, data, storm, weather)?
         {
             self.timer.mark(gpu, "weather");
         }

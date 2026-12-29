@@ -11,6 +11,7 @@
 mod motion;
 pub mod places;
 pub(crate) mod tree;
+mod window;
 
 use std::any::Any;
 
@@ -29,6 +30,7 @@ use crate::menu::weather::{takes_sky, takes_time};
 use crate::menu::widgets::common::ModalBase;
 use crate::menu::widgets::controls::bind;
 use crate::menu::widgets::controls::interactor::{batch_set_context, set_focused, set_interactable};
+use crate::menu::widgets::dialogs::TextInput;
 use crate::slate::{Margin, Vis, WidgetId};
 
 /// The screen's class: `MenuView::create` makes its root canvas, no tree of the build's.
@@ -64,6 +66,8 @@ pub struct StageSpec {
     pub closed: Vec<String>,
     /// Several maps are picked (a rotation), given back when the screen closes.
     pub multi: bool,
+    /// A lobby's wire limit, independent of how many stages are installed.
+    pub max_picks: Option<usize>,
     /// The five-to-eight-player rotation replaces the build's player limits on the cards.
     pub big: bool,
     /// A rotation's accept button, by its word (Start, Confirm): it gives the picks back and Back cancels, picks
@@ -111,6 +115,8 @@ const H_SELECT_ALL: u32 = 12;
 const H_SWITCH_ITEM: u32 = 13;
 const H_PICK: u32 = 14;
 const H_STEP: u32 = 15;
+const H_SEARCH: u32 = 20;
+const H_FILTER: u32 = 21;
 const H_CARD_FOCUS: u32 = 0x100;
 const H_CARD_CLICK: u32 = 0x200;
 const H_WEATHER: u32 = 0x300;
@@ -125,6 +131,9 @@ pub struct StageSelect {
     spec: StageSpec,
     board: Option<Board>,
     ui: Option<Ui>,
+    search: Option<tree::Search>,
+    query: String,
+    downloads: bool,
     motion: Option<Motion>,
     /// Cards sliding past this stationary pointer must not steal the highlight.
     pan_pointer: Option<[f64; 2]>,
@@ -179,22 +188,18 @@ impl StageSelect {
     /// The screen made for `spec`.
     fn init(&mut self, cx: &mut Cx<'_>, spec: StageSpec) {
         let maps: Vec<MapInfo> = spec.maps.iter().filter_map(|n| cx.view.map(n)).collect();
-        let closed = spec.closed.clone();
+        let closed: indexmap::IndexSet<_> = spec.closed.iter().collect();
         // Deviation: as the beta picker's port, a map whose level the port has no stage for cannot be picked.
         let open = move |m: &MapInfo| m.stage.is_some() && !closed.contains(&m.name);
         let board = Board::new(&maps, &spec.picked, spec.multi, &open);
         let bundle = cx.view.bundle.clone();
         let mut textures = vec![(String::new(), [0.0, 0.0])];
-        for p in &board.places {
+        for p in board.places.iter().take(window::SLOTS - 1) {
             let tex = p.variant().map.data.texture.clone();
             let size = bundle.textures.get(&tex).map_or([0.0, 0.0], |t| [f64::from(t.w), f64::from(t.h)]);
             textures.push((tex, size));
         }
-        let mut held: Vec<String> =
-            board.places.iter().flat_map(|p| p.variants.iter().map(|v| v.map.data.texture.clone())).collect();
-        for t in &held {
-            cx.view.load_texture(t);
-        }
+        let mut held: Vec<String> = Vec::new();
         held.extend(TimePick::ALL.iter().map(|&p| crate::menu::weather::time_icon(p).to_string()));
         held.extend(SkyPick::ALL.iter().map(|&p| crate::menu::weather::sky_icon(p).to_string()));
         held.push("halftone_jagged".to_string());
@@ -209,23 +214,20 @@ impl StageSelect {
             x.h_align = crate::slate::HAlign::Fill;
             x.v_align = crate::slate::VAlign::Fill;
         }
-        let ui = tree::build(cx, content, &textures, tabs, spec.multi, spec.accept.filter(|_| spec.multi));
+        let mut ui = tree::build(cx, content, &textures, tabs, spec.multi, spec.accept.filter(|_| spec.multi));
         let me = cx.w;
+        if maps.iter().any(|m| m.name.starts_with(mvs_stage::package::MAP_PREFIX)) {
+            let search = tree::search(cx, content, &mut ui.glyphs);
+            cx.visit::<TextInput, _>(search.input, |input, _| {
+                input.on_text_changed.add(Handler { owner: me, id: H_SEARCH });
+            });
+            bind(cx, search.toggle, |s| &mut s.on_click, H_FILTER);
+            self.search = Some(search);
+        }
         MenuView::add_child(cx, self.root, content, None);
         for (k, c) in ui.cards.iter().enumerate() {
             bind(cx, c.interactor, |s| &mut s.on_focus, H_CARD_FOCUS + k as u32);
             bind(cx, c.interactor, |s| &mut s.on_click, H_CARD_CLICK + k as u32);
-        }
-        // the cards' row round: Left from the first card is the last
-        let n = ui.cards.len();
-        for k in 0..n {
-            let (l, r) = (ui.cards[(k + n - 1) % n].interactor, ui.cards[(k + 1) % n].interactor);
-            if let Some(s) = cx.view.manager.interactor_mut(ui.cards[k].interactor) {
-                s.manual_left = Some(l);
-                s.manual_right = Some(r);
-                s.manual_up = Some(ui.cards[k].interactor);
-                s.manual_down = Some(ui.cards[k].interactor);
-            }
         }
         for (k, c) in ui.cells.iter().enumerate() {
             bind(cx, c.interactor, |s| &mut s.on_click, H_WEATHER + k as u32);
@@ -420,8 +422,13 @@ impl StageSelect {
         self.settle_sun(cx);
         let draw = cx.view.manager.random();
         let Some(b) = self.board.as_mut() else { return };
+        let old = self.spec.max_picks.map(|_| b.picked.clone());
         match b.pick(draw) {
             Picked::None => {}
+            Picked::Changed if self.spec.max_picks.is_some_and(|max| b.picked.len() > max) => {
+                b.picked = old.unwrap_or_default();
+                Self::limit_notice(cx);
+            }
             Picked::Changed => self.refresh(cx),
             Picked::One(name) => {
                 let Some(p) = self.pick_of(cx, &name) else { return };
@@ -434,10 +441,36 @@ impl StageSelect {
     }
 
     fn pick_of(&self, cx: &Cx<'_>, name: &str) -> Option<StagePick> {
-        let b = self.board.as_ref()?;
-        let (p, v) = b.find(name)?;
-        let v = &b.places[p].variants[v];
-        Some(StagePick { map: v.map.clone(), weather: self.weather_of(cx, &v.stage) })
+        let map = cx.view.map(name)?;
+        let weather = self.weather_of(cx, &places::weather_key(&map));
+        Some(StagePick { map, weather })
+    }
+
+    fn filter(&mut self, cx: &mut Cx<'_>) {
+        let Some(b) = self.board.as_mut() else { return };
+        let query = self.query.trim().to_lowercase();
+        let maps: Vec<_> = self
+            .spec
+            .maps
+            .iter()
+            .filter_map(|n| cx.view.map(n))
+            .filter(|m| {
+                let external = m.name.starts_with(mvs_stage::package::MAP_PREFIX);
+                (!self.downloads || external)
+                    && (query.is_empty()
+                        || m.data.display_name.to_lowercase().contains(&query)
+                        || m.name.contains(&query)
+                        || mvs_stage::package::find(&m.name).is_some_and(|p| p.author.to_lowercase().contains(&query)))
+            })
+            .collect();
+        let closed: indexmap::IndexSet<_> = self.spec.closed.iter().collect();
+        b.filter(&maps, &|m| m.stage.is_some() && !closed.contains(&m.name));
+        self.shown = None;
+        if let Some(m) = self.motion.as_mut() {
+            m.unpan();
+        }
+        self.refresh(cx);
+        self.frame(cx);
     }
 
     /// A rotation's ticked maps.
@@ -481,11 +514,23 @@ impl StageSelect {
     /// Select All, or Clear All once every stage is picked (a rotation).
     fn select_all(&mut self, cx: &mut Cx<'_>) {
         let Some(b) = self.board.as_mut().filter(|b| b.multi) else { return };
+        let old = self.spec.max_picks.map(|_| b.picked.clone());
         let changed = if b.all_picked() { b.clear_all() } else { b.select_all() };
+        if self.spec.max_picks.is_some_and(|max| b.picked.len() > max) {
+            b.picked = old.unwrap_or_default();
+            return Self::limit_notice(cx);
+        }
         if changed {
             cx.post("ui_menu_confirm");
             self.refresh(cx);
         }
+    }
+
+    fn limit_notice(cx: &mut Cx<'_>) {
+        Manager::show_notification(
+            cx,
+            crate::menu::manager::NotificationParams { title: words::STAGE_LIMIT.to_owned(), ..Default::default() },
+        );
     }
 
     fn dismiss(&mut self, cx: &mut Cx<'_>, canceling: bool) {
@@ -498,13 +543,20 @@ impl StageSelect {
 
     /// The widgets' words, marks and states for the board as it is.
     fn refresh(&mut self, cx: &mut Cx<'_>) {
-        let (Some(b), Some(ui)) = (self.board.clone(), self.ui.clone()) else { return };
+        let (Some(b), Some(ui)) = (self.board.as_ref(), self.ui.as_ref()) else { return };
         let now = cx.now();
         let place = b.place().cloned();
         let card = (b.focus, place.as_ref().map_or(0, |p| p.current));
         let changed = self.shown != Some(card);
         // the name block
         let t = cx.view.tree_mut();
+        if let Some(s) = &self.search {
+            t.widget_mut(s.hint).vis = if self.query.is_empty() { Vis::HitTestInvisible } else { Vis::Collapsed };
+            t.widget_mut(s.label).text = if self.downloads { words::STAGE_ALL } else { words::STAGE_DOWNLOADS }.into();
+            if b.multi {
+                t.widget_mut(s.count).text = words::stage_pick_count(b.picked.len());
+            }
+        }
         match &place {
             Some(p) => {
                 let (at, of) = words::stage_number(b.focus, b.places.len());
@@ -514,7 +566,12 @@ impl StageSelect {
                 let x = t.widget_mut(ui.name);
                 x.text = p.name.clone();
                 x.font_size = tree::pt(if long { tree::NAME_LONG } else { tree::NAME });
-                t.widget_mut(ui.meta).vis = Vis::Collapsed;
+                let author = mvs_stage::package::find(&p.variant().map.name)
+                    .filter(|pkg| !pkg.included())
+                    .map(|pkg| pkg.author.as_str())
+                    .unwrap_or_default();
+                t.widget_mut(ui.meta).vis = if author.is_empty() { Vis::Collapsed } else { Vis::HitTestInvisible };
+                t.widget_mut(ui.meta).text = author.chars().take(40).collect();
                 let shown = &p.variant().map.data;
                 let custom = shown.custom && shown.variant.is_none();
                 t.widget_mut(ui.custom_mark).vis = if custom { Vis::HitTestInvisible } else { Vis::Collapsed };
@@ -523,12 +580,12 @@ impl StageSelect {
                 t.widget_mut(ui.number).text = words::RANDOM_WORD.to_string();
                 t.widget_mut(ui.number_of).text = format!("/ {:02}", b.places.len());
                 let x = t.widget_mut(ui.name);
-                x.text = words::RANDOM_WORD.to_string();
+                x.text = if b.places.is_empty() { words::STAGE_NO_RESULTS } else { words::RANDOM_WORD }.into();
                 x.font_size = tree::pt(tree::NAME);
                 let meta = if b.multi { words::RANDOM_META_MULTI } else { words::RANDOM_META };
                 let x = t.widget_mut(ui.meta);
                 x.text = meta.to_string();
-                x.vis = Vis::HitTestInvisible;
+                x.vis = if b.places.is_empty() { Vis::Collapsed } else { Vis::HitTestInvisible };
                 t.widget_mut(ui.custom_mark).vis = Vis::Collapsed;
             }
         }
@@ -596,7 +653,7 @@ impl StageSelect {
         let all = cx.view.text.get("", key).unwrap_or_default().to_string();
         cx.view.tree_mut().widget_mut(ui.select_all_text).text = all;
         // the accept button, dim until a stage is picked
-        let any = !b.picks().is_empty();
+        let any = !b.picked.is_empty();
         set_interactable(cx, ui.start, any);
         if let Some(spot) = cx.view.tree().widget(ui.start).parent {
             cx.view.tree_mut().widget_mut(spot).opacity = if any { 1.0 } else { 0.45 };
@@ -610,10 +667,8 @@ impl StageSelect {
         {
             m.enter(now);
         }
-        // the cards' pictures follow their place's layout
-        for (k, p) in b.places.iter().enumerate() {
-            let tex = p.variant().map.data.texture.clone();
-            cx.view.tree_mut().widget_mut(ui.cards[k + 1].picture).tex = Some(tex);
+        if changed && let Some(m) = self.motion.as_mut() {
+            m.window.invalidate();
         }
         self.shown = Some(card);
     }
@@ -647,7 +702,7 @@ impl StageSelect {
         }
         // the live stage: the one asked, or the last one while the next loads (never a still picture)
         let live = self.asked.is_some() && cx.view.backdrop.drawing;
-        let (Some(b), Some(ui), Some(m)) = (self.board.as_ref(), self.ui.as_ref(), self.motion.as_mut()) else {
+        let (Some(b), Some(ui), Some(m)) = (self.board.as_ref(), self.ui.as_mut(), self.motion.as_mut()) else {
             return;
         };
         m.live(live, now);
@@ -662,6 +717,9 @@ impl StageSelect {
         list.extend(ui.tabs.iter().map(|t| t.interactor));
         list.extend(ui.steps);
         list.extend([ui.back, ui.footer_back, ui.pick, ui.select_all, ui.start]);
+        if let Some(s) = &self.search {
+            list.extend([s.toggle, TextInput::interactor(cx, s.input)]);
+        }
         batch_set_context(cx, &list, ctx);
         let me = cx.w;
         cx.view.manager.navigation_start.insert(ctx.to_string(), Handler { owner: me, id: H_NAV });
@@ -752,6 +810,7 @@ impl Controller for StageSelect {
             m.navigation_start.remove(&ctx);
         }
         cx.view.release_pictures(PICTURES);
+        cx.view.release_pictures(window::PICTURES);
         cx.view.set_covering(me, false);
         // (a close of its own, apart from the Random card's None: the Lab resumes on it)
         if self.spec.backdrop {
@@ -772,8 +831,7 @@ impl Controller for StageSelect {
         if id == H_POST_SHOW {
             let ctx = cx.view.manager.new_guid();
             self.update_context(cx, &ctx);
-            let k = self.board.as_ref().map_or(0, |b| b.focus);
-            if let Some(i) = self.ui.as_ref().and_then(|u| u.cards.get(k)).map(|c| c.interactor) {
+            if let Some(i) = self.navigation_start(cx, H_NAV) {
                 set_focused(cx, i, false);
             }
         }
@@ -781,7 +839,7 @@ impl Controller for StageSelect {
 
     fn navigation_start(&mut self, _cx: &mut Cx<'_>, _id: u32) -> Option<WidgetId> {
         let k = self.board.as_ref()?.focus;
-        self.ui.as_ref()?.cards.get(k).map(|c| c.interactor)
+        self.motion.as_ref()?.window.interactor(self.ui.as_ref()?, k)
     }
 
     fn handle(&mut self, cx: &mut Cx<'_>, id: u32, arg: &dyn Any) {
@@ -807,9 +865,26 @@ impl Controller for StageSelect {
             }
             H_RESET => self.select_all(cx),
             H_SELECT_ALL => self.select_all(cx),
+            H_SEARCH => {
+                if let Some(q) = arg.downcast_ref::<String>() {
+                    self.query.clone_from(q);
+                    self.filter(cx);
+                }
+            }
+            H_FILTER => {
+                self.downloads = !self.downloads;
+                self.filter(cx);
+            }
             H_KEY => {
                 let Some((p, key)) = arg.downcast_ref::<(i32, String)>() else { return };
+                if cx.view.manager.text_entry_mode {
+                    return;
+                }
                 match key.as_str() {
+                    "X" | "Gamepad_FaceButton_Left" if self.search.is_some() => {
+                        self.downloads = !self.downloads;
+                        self.filter(cx);
+                    }
                     "F" => self.select_all(cx),
                     "V" | "Gamepad_Special_Right" => self.start(cx),
                     // The manager navigates or submits after this event. Start from the
@@ -862,12 +937,16 @@ impl Controller for StageSelect {
             _ if (H_CARD_FOCUS..H_CARD_FOCUS + 0x100).contains(&id) => {
                 if self.pan_pointer.is_none() || self.pan_pointer != cx.view.pointer() {
                     self.pan_pointer = None;
-                    self.on_card_focus(cx, (id - H_CARD_FOCUS) as usize);
+                    if let Some(k) = self.motion.as_ref().and_then(|m| m.window.card((id - H_CARD_FOCUS) as usize)) {
+                        self.on_card_focus(cx, k);
+                    }
                 }
             }
             _ if (H_CARD_CLICK..H_CARD_CLICK + 0x100).contains(&id) => {
                 self.pan_pointer = None;
-                let k = (id - H_CARD_CLICK) as usize;
+                let Some(k) = self.motion.as_ref().and_then(|m| m.window.card((id - H_CARD_CLICK) as usize)) else {
+                    return;
+                };
                 self.on_card_focus(cx, k);
                 self.pick(cx);
             }
@@ -914,6 +993,11 @@ impl Controller for StageSelect {
 }
 
 impl StageSelect {
+    /// Ask the picture maker for these custom maps first, in order.
+    pub fn thumbnail_order(&self) -> &[String] {
+        self.motion.as_ref().map_or(&[], |m| m.window.priority.as_slice())
+    }
+
     /// The card in focus.
     pub fn focused(&self) -> Option<Card> {
         self.board.as_ref().map(|b| b.card(b.focus))

@@ -106,8 +106,14 @@ impl Rig {
     #[allow(dead_code)]
     pub(crate) fn menu_pose(&self, clip: &str, seconds: f64, to_world: [f32; 12], slot: u32) -> Option<FighterPose> {
         let model = &self.native;
+        let picker = clip == "idle";
         let clip = self.clips.get(clip).unwrap_or(&self.clips["idle"]);
         let p = Pose { form: 0, clip, frame: (seconds * 60.) as usize % clip.frames, uid: None };
+        // The picker already faces the model toward its camera. Combat yaw still
+        // places the victory and defeat poses on the podium, even with an idle fallback.
+        if picker {
+            return Some(model.pose(self, &p, to_world, slot));
+        }
         let mut world = to_world;
         let (sin, cos) = (model.yaw - std::f64::consts::FRAC_PI_2).sin_cos();
         #[allow(clippy::cast_possible_truncation)]

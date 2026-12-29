@@ -1193,6 +1193,23 @@ fn bounce(w: &mut World, f: FighterId) {
     );
 }
 
+/// An external stage's or mutator's effects must leave intangible and clock-stopped fighters alone.
+pub(crate) fn can_apply_effect(w: &World, f: FighterId) -> bool {
+    let pawn = w.fighter(f);
+    if pawn.life.dead != 0.0
+        || pawn.hit.hitpause > 0.0
+        || pawn.moves.move_none
+        || crate::fighter::body::no_collision(w, f)
+    {
+        return false;
+    }
+    #[cfg(feature = "custom-fighters")]
+    if crate::package::script::clocks::held(w, f) {
+        return false;
+    }
+    true
+}
+
 /// A rule's level hit on `f` named `rule`, dealt by itself (no one's knockout): [damage, base knockback, its
 /// scaling] launching it along `dir`, with `sound` posted on it. The hit's pain line is the sound's, which the game's
 /// side plays each time (it needs no chance): the hit event carries none.

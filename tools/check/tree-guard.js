@@ -34,6 +34,15 @@ const LAB_EXAMPLES = new Set([
   'eclipse.wasm', 'orbit.wasm', 'prism.wasm', 'rally.wasm', 'relay.wasm', 'spark.wasm', 'squall.wasm', 'winch.wasm',
   'rivet.glb', 'rivet.wav', 'squall.glb', 'squall.png', 'squall.wav', 'squall.1.wav',
 ].map(name => 'examples/lab-fighters/' + name.replace('.', '/fighter.')));
+// The preview template, Moonbridge's generated scenery and the three example scripts.
+// Keep the size check for all five. The private export checks the scripts as source.
+const STAGE_FILES = new Set([
+  'crates/mvs-app/src/bin/stage/preview/watch.html',
+  'crates/mvs-stage/layouts/moonbridge/geometry.json.zst',
+  'crates/mvs-stage/src/logic/switchyard.wat',
+  'examples/rules/scripts/hold.wat',
+  'examples/rules/scripts/shower.wat',
+]);
 const LIMIT = 1024 * 1024;
 // Epic's EOS SDK runtimes, kept with Epic's permission (third_party/eos/README.md): the files past both rules.
 const EOS_LIBS = new Set(['third_party/eos/EOSSDK-Win64-Shipping.dll', 'third_party/eos/libEOSSDK-Linux-Shipping.so']);
@@ -45,7 +54,7 @@ for (const f of files) {
   const base = f.split('/').pop();
   const dot = base.lastIndexOf('.');
   const ext = dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
-  if (!LAB_EXAMPLES.has(f)) {
+  if (!LAB_EXAMPLES.has(f) && !STAGE_FILES.has(f)) {
     if (!(KINDS.has(ext) || NAMES.has(base) || base.startsWith('LICENSE-'))) bad.push(`${f}: not a kind of file the repo holds`);
     else if ((ext === 'png' || ext === 'jpg') && !PICTURES.test(f)) bad.push(`${f}: a picture outside docs/images and the crates' res`);
   }

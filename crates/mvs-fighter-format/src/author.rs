@@ -322,6 +322,20 @@ fn lower(
     if manifest.contains_key("requires") {
         return Err(main.at(&["requires"], "requires is no longer supported"));
     }
+    let variant = manifest.contains_key("variant");
+    if variant {
+        if dir.is_some() {
+            return Err(main.at(&["variant"], "variant cannot be combined with a moves directory"));
+        }
+        for key in manifest.keys() {
+            if !matches!(
+                key.as_str(),
+                "format" | "id" | "name" | "version" | "variant" | "creator" | "page" | "roster" | "move_list"
+            ) {
+                return Err(main.at(&[key], &format!("{key} cannot be combined with variant")));
+            }
+        }
+    }
     if let Some(version) = manifest.get("presentation") {
         if version.as_integer() != Some(1) {
             return Err(main.at(&["presentation"], "expected presentation = 1"));
@@ -367,7 +381,7 @@ fn lower(
     let mut files = vec![main];
     let mut groups: [Vec<Row>; 3] = Default::default();
     let simulation = manifest.contains_key("simulation");
-    let has_moves = (embedded && !simulation) || dir.is_some() || manifest.contains_key("moves");
+    let has_moves = (embedded && !simulation && !variant) || dir.is_some() || manifest.contains_key("moves");
     let mut move_config = Table::new();
     // Discovery intentionally leaves even malformed inline move declarations
     // alone. A broken attack should only fail that fighter's load.

@@ -347,6 +347,7 @@ impl ArcadeState {
             net: None,
             solo: None,
             fighters: Vec::new(),
+            repick: false,
         })
     }
 

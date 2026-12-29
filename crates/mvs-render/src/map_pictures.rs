@@ -35,8 +35,13 @@ pub fn is_map_picture(name: &str) -> bool {
 
 /// An sRGB RGBA8 picture's mips below `px` (`w` x `h`, rows top first), each 2 x 2 texels averaged in linear light,
 /// down to 1 x 1: the picture drawn small on a card samples a mip and does not shimmer.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub fn mips(px: &[u8], w: u32, h: u32) -> Vec<(u32, u32, Vec<u8>)> {
+    rgba_mips(px, w, h, true)
+}
+
+/// Normal, metallic and roughness maps store linear data in every channel.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub(crate) fn rgba_mips(px: &[u8], w: u32, h: u32, srgb: bool) -> Vec<(u32, u32, Vec<u8>)> {
     let to_linear: Vec<f32> = (0..256)
         .map(|i| {
             let c = i as f32 / 255.0;
@@ -61,12 +66,15 @@ pub fn mips(px: &[u8], w: u32, h: u32) -> Vec<(u32, u32, Vec<u8>)> {
                 };
                 let corners = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)];
                 let o = ((y * nw + x) * 4) as usize;
-                for c in 0..3 {
-                    let l: f32 = corners.iter().map(|&i| to_linear[cur[i + c] as usize]).sum::<f32>() / 4.0;
-                    next[o + c] = to_srgb(l);
+                for c in 0..4 {
+                    next[o + c] = if srgb && c < 3 {
+                        let l: f32 = corners.iter().map(|&i| to_linear[cur[i + c] as usize]).sum::<f32>() / 4.0;
+                        to_srgb(l)
+                    } else {
+                        let sum: u32 = corners.iter().map(|&i| u32::from(cur[i + c])).sum();
+                        ((sum + 2) / 4) as u8
+                    };
                 }
-                let a: u32 = corners.iter().map(|&i| u32::from(cur[i + 3])).sum();
-                next[o + 3] = ((a + 2) / 4) as u8;
             }
         }
         out.push((nw, nh, next.clone()));
@@ -105,5 +113,6 @@ mod tests {
         assert_eq!(&m[0].2[4..8], &[255, 255, 255, 255]);
         // half black, half white in linear light is mid grey in sRGB (188), not 128
         assert_eq!(m[1].2[0], 188);
+        assert_eq!(rgba_mips(&px, 4, 2, false)[1].2, [128, 128, 128, 255]);
     }
 }

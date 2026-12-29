@@ -1,10 +1,8 @@
 //! UI_PreMatch's controller: the character grid, the
 //! players' states, the timer, the confirm, the perk page and the reveal, and the match start.
 //!
-//! Offline only: the queue (matchmaking, the party, the found match and the return from the Lab) and the online
-//! rematch are owed with the online menus and are not here; the screen runs the custom game's rematch path
-//! (bIsRematch and bIsCustomGame both true) and the arcade's (a run's first entry and its rematches, the run in
-//! `Session::arcade`). The calls made through hooks (the previews, the
+//! A custom queue pick includes an original fighter as a backup. Older clients without a backup can
+//! still trigger a shared pick on the rematch path. The calls made through hooks (the previews, the
 //! level's transitions, the voices, the announcer, the end of the screen) go out as scene commands, `PreMatchCall`s
 //! and an `Exit` that the screen's glue takes (`take_calls`, `take_exit`).
 //!
@@ -31,6 +29,7 @@ use super::setup::{PreMatchPlayer, PreMatchSetup, SPECTATOR_TEAM, is_big, many_t
 use crate::bundle::{RosterEntry, SkinInfo};
 use crate::menu::arcade::BOT_ID;
 use crate::menu::controller::{Controller, Cx, Handler};
+use crate::menu::custom_text;
 use crate::menu::lobby::PreMatchPick;
 use crate::menu::lobby::loadout::{BadgeRef, local_badges, picked_skin, same_skin_name};
 use crate::menu::manager::{DialogParams, Manager, TransitionParams};
@@ -579,6 +578,7 @@ fn stand_in(cx: &Cx<'_>) -> PreMatchSetup {
         net: None,
         solo: None,
         fighters: Vec::new(),
+        repick: false,
     }
 }
 
@@ -622,6 +622,10 @@ pub struct PreMatch {
     /// CanBack?: true on the custom game path.
     can_back: bool,
     rematch_time: f64,
+    /// The confirmed custom pick, only while this queue's backup grid or skin selector is up.
+    pending_primary: Option<NetPick>,
+    /// If this match uses the backup, leave the primary as the next queue's initial focus.
+    used_backup: bool,
     previewed: Option<RosterEntry>,
     /// The selector's last valid previewed character (a fighter the port has).
     last_valid: Option<RosterEntry>,
@@ -697,6 +701,8 @@ impl PreMatch {
             sels: Vec::new(),
             can_back: true,
             rematch_time: 0.0,
+            pending_primary: None,
+            used_backup: false,
             previewed: None,
             last_valid: None,
             previewed_skin: String::new(),
@@ -902,7 +908,7 @@ impl PreMatch {
         self.setup.net.as_ref().is_some_and(|n| n.queue.is_some())
     }
 
-    /// The rematch path online (PreMatchSetup.online): a custom lobby's start or a queue set's rematch.
+    /// A custom lobby's start, a shared pick or a queue set's rematch.
     fn online_rematch(&self) -> bool {
         self.setup.net.as_ref().is_some_and(|n| n.queue.is_none())
     }
@@ -1254,6 +1260,11 @@ impl PreMatch {
         if next == self.state {
             return;
         }
+        self.show_state(cx, next);
+    }
+
+    /// Back from the backup grid returns to a different roster in the same state.
+    fn show_state(&mut self, cx: &mut Cx<'_>, next: i32) {
         self.state = next;
         Manager::unfocus_all(cx, 0);
         self.hide_all_widgets(cx, hide_except(next));
@@ -1325,7 +1336,11 @@ impl PreMatch {
                 let row = if self.queue() { ROW_DEFAULT } else { ROW_REMATCH };
                 cx.visit::<PMStateInfo, _>(si, |s, cx| {
                     s.display_timer = row.display_timer;
-                    s.set_info_struct(cx, &row);
+                    if self.pending_primary.is_some() {
+                        s.set_info(cx, custom_text::CHOOSE_BACKUP, 0.0, false, 10.0, false, custom_text::BACKUP_HINT);
+                    } else {
+                        s.set_info_struct(cx, &row);
+                    }
                 });
                 self.grid_bound = true;
                 let roster: Vec<TileData> = self.selectable(cx).into_iter().map(TileData::Roster).collect();
@@ -1341,12 +1356,19 @@ impl PreMatch {
                 // PM@46473: header PM@47304 ("" in arcade, PM@47175), Wwise PM@47870, the page's widgets
                 // PM@48166-48394
                 let left = self.time_left(cx);
-                let header = if self.setup.arcade.is_some() {
-                    String::new()
+                let (header, hint) = if self.pending_primary.is_some() {
+                    (custom_text::CHOOSE_BACKUP.to_string(), custom_text::BACKUP_HINT)
                 } else {
-                    cx.view.game_text(TEXT_SELECT_FIGHTER).to_string()
+                    let header = if self.setup.arcade.is_some() { "" } else { cx.view.game_text(TEXT_SELECT_FIGHTER) };
+                    let custom = self.queue()
+                        && self
+                            .previewed
+                            .as_ref()
+                            .and_then(|c| c.fighter.as_deref())
+                            .is_some_and(mvs_data::is_package_key);
+                    (header.to_string(), if custom { custom_text::SHARED_PICK } else { "" })
                 };
-                cx.visit::<PMStateInfo, _>(si, |s, cx| s.set_info(cx, &header, left, false, 10.0, false, ""));
+                cx.visit::<PMStateInfo, _>(si, |s, cx| s.set_info(cx, &header, left, false, 10.0, false, hint));
                 cx.post("ui_characterselect_confirm");
                 set_vis_all(
                     cx,
@@ -1632,7 +1654,7 @@ impl PreMatch {
         let select = cx.view.game_text(TEXT_LABEL_SELECT).to_string();
         let back = cx.view.game_text(TEXT_LABEL_BACK).to_string();
         let params = if s == CHOOSING_CHARACTER || s == CHOOSING_SKIN || s == CONFIRMING_CHARACTER {
-            if self.can_back && s != CHOOSING_CHARACTER {
+            if self.can_back && (s != CHOOSING_CHARACTER || self.pending_primary.is_some()) {
                 vec![label("UISubmit", &select), label("UICancel", &back)]
             } else {
                 vec![label("UISubmit", &select)]
@@ -1706,10 +1728,10 @@ impl PreMatch {
 
     // ---------- the grid ----------
 
-    /// The beta roster plus, online, only fighters in the exact set used for this lobby or queue.
+    /// The beta roster plus the fighters this screen offers, including for previews and the last pick.
     fn selectable(&self, cx: &Cx<'_>) -> Vec<RosterEntry> {
         if self.server() {
-            if self.setup.fighters.is_empty() {
+            if self.pending_primary.is_some() || self.setup.fighters.is_empty() {
                 return cx.view.roster().to_vec();
             }
             let offered = |r: &&RosterEntry| {
@@ -1828,33 +1850,37 @@ impl PreMatch {
     /// PM@67047. The Random tile has no CharacterData: the info panel's RandomCharacter, the previewed character
     /// stays.
     fn on_character_focused(&mut self, cx: &mut Cx<'_>, c: Option<&RosterEntry>) {
-        let panel = find(cx, "UI_PM_CharacterInfo_V2_P0");
         let Some(c) = c else {
+            let panel = find(cx, "UI_PM_CharacterInfo_V2_P0");
             cx.visit::<PMCharacterInfo, _>(panel, |p, cx| p.random_character(cx));
             return;
         };
+        // GetSavedSelectedSkin @0-632 (the Hydra preference, else the default), as its name
+        let fi = c.fighter.as_deref().and_then(|f| cx.view.fighters().get(f));
+        let default = fi.and_then(|f| selected_skin(f, &cx.prefs.hydra)).map(|s| s.name.clone()).unwrap_or_default();
+        let skin = picked_skin(fi, &default);
+        self.display_pick(cx, c, &skin);
+        if let Some(p) = Self::net_pick(c, &skin) {
+            self.hook(cx, PreMatchCmd::LocalPreview(p));
+        }
+    }
+
+    /// Also used to show a confirmed queue pick. It keeps its exact skin and sends no new preview or lock.
+    fn display_pick(&mut self, cx: &mut Cx<'_>, c: &RosterEntry, skin: &str) {
+        let panel = find(cx, "UI_PM_CharacterInfo_V2_P0");
         self.previewed = Some(c.clone());
+        self.previewed_skin = skin.to_owned();
         if c.fighter.is_some() {
             self.last_valid = Some(c.clone());
+            self.last_valid_skin = skin.to_owned();
         }
         self.me_mut().character = Some(c.clone());
         let pi = Self::player_info_w(cx, 0);
         cx.visit::<PMPlayerInfo, _>(pi, |p, cx| p.set_character(cx, Some(c)));
         cx.visit::<PMCharacterInfo, _>(panel, |p, cx| p.set_character(cx, c));
-        // GetSavedSelectedSkin @0-632 (the Hydra preference, else the default), as its name
-        let fi = c.fighter.as_deref().and_then(|f| cx.view.fighters().get(f));
-        let default = fi.and_then(|f| selected_skin(f, &cx.prefs.hydra)).map(|s| s.name.clone()).unwrap_or_default();
-        self.previewed_skin = picked_skin(fi, &default);
-        if c.fighter.is_some() {
-            self.last_valid_skin = self.previewed_skin.clone();
-        }
         // Deviation: the skin focus's team is the local player's (not team 0)
         let team = self.team_of(self.me());
-        let skin = self.previewed_skin.clone();
-        if let Some(p) = Self::net_pick(c, &skin) {
-            self.hook(cx, PreMatchCmd::LocalPreview(p));
-        }
-        self.change_fighter(cx, self.preview_index(0), c, &skin, team);
+        self.change_fighter(cx, self.preview_index(0), c, skin, team);
         self.update_confirm_button_state(cx);
     }
 
@@ -1927,10 +1953,14 @@ impl PreMatch {
         if let Some(Some(skin)) = cx.visit::<PMSkinSelector, _>(ss, |s, _| s.selected_skin.clone()) {
             self.on_skin_focused(cx, &skin);
         }
-        let (c, skin) = (self.previewed.clone(), self.previewed_skin.clone());
-        let at = self.setup.me;
-        if let Some(c) = c {
-            self.lock(cx, at, &c, &skin);
+        let Some(c) = self.previewed.clone() else { return };
+        let skin = self.previewed_skin.clone();
+        if self.queue() {
+            if !self.confirm_queue_pick(cx, &c, &skin) {
+                return;
+            }
+        } else {
+            self.lock(cx, self.setup.me, &c, &skin);
         }
         self.set_state(cx, CHARACTER_CONFIRMED);
         // PM@22900, PM@64413. OnCharacterConfirmed PM@63371 has this one caller (PM@89920, PlayerIndex 0) and sets
@@ -2096,6 +2126,14 @@ impl PreMatch {
             });
             self.set_grid_interactable(cx, true);
         }
+        // Back from the backup picker restores the full grid without ever joining the queue.
+        else if self.state == CHOOSING_CHARACTER
+            && let Some(primary) = self.pending_primary.take()
+        {
+            if self.display_primary(cx, &primary, false) {
+                self.show_state(cx, CHOOSING_CHARACTER);
+            }
+        }
         // a queue's state 1 with no selection, alone in the party (PM@74020): the main menu
         else if self.queue() && self.state == CHOOSING_CHARACTER {
             self.kick_back_to_main_menu(cx, "");
@@ -2192,6 +2230,8 @@ impl PreMatch {
         let s = self.state;
         let key = if s == CHOOSING_SKIN && self.arcade_rematch() {
             Some(NAV_EXIT_ARCADE_REMATCH)
+        } else if s == CHOOSING_CHARACTER && self.pending_primary.is_some() {
+            Some(TEXT_LABEL_BACK)
         } else {
             usize::try_from(s).ok().and_then(|i| NAV_EXIT_TEXT.get(i).copied())
         };
@@ -2297,6 +2337,10 @@ impl PreMatch {
         if self.me().locked {
             return;
         }
+        // The queue and a shared pick require explicit confirmation. Neither can choose a backup on a timer.
+        if self.queue() || self.setup.repick {
+            return;
+        }
         self.set_state(cx, IDLE);
         // HandleTimerExpired PM@58501 (native 141220f90 -> 14106e260 -> 1410a36e0): the local player is locked to the
         // focused pick, else to the last valid one (a fighter the port has). The port's own after those: the last
@@ -2332,10 +2376,8 @@ impl PreMatch {
         self.check_all_locked(cx);
         // RematchTimeoutHandle PM@51907: 15 s for every pick, then "A player has disconnected." {03E841C5}
         // (OnPlayersReadyToMatchmake clears it). Not the queue's path (its state 1-4 has no timer).
-        if !self.queue() {
-            let me = cx.w;
-            cx.view.delay(REMATCH_TIMEOUT_S, Handler { owner: me, id: D_REMATCH_TIMEOUT });
-        }
+        let me = cx.w;
+        cx.view.delay(REMATCH_TIMEOUT_S, Handler { owner: me, id: D_REMATCH_TIMEOUT });
     }
 }
 
@@ -2380,6 +2422,7 @@ impl Controller for PreMatch {
             let sw = cx.view.tree().find_in(si, "Switcher_ChangeQueue");
             let show = !self.kicked
                 && !self.match_found
+                && self.pending_primary.is_none()
                 && matches!(
                     self.state,
                     CHOOSING_CHARACTER
@@ -2473,7 +2516,9 @@ impl Controller for PreMatch {
             H_BACK_TO_LOBBY => self.back_to_lobby(cx),
             H_EDIT_PERKS => self.on_perks_button(cx),
             H_MOVE_LIST => self.show_move_list(cx),
-            H_POOL if self.queue() && !self.match_found => lobby_fighters::show_pool(cx),
+            H_POOL if self.queue() && !self.match_found && self.pending_primary.is_none() => {
+                lobby_fighters::show_pool(cx)
+            }
             H_CANCEL_MM => {
                 // CancelMM_Ghost OnClick -> StepBack(0) PM@93374: the step-back sound PM@69663, then its body
                 if !self.can_back || self.kicked {
@@ -2623,9 +2668,12 @@ impl Controller for PreMatch {
                     cx.visit::<GlobalNav, _>(n, |g, cx| g.toggle_settings_only(cx));
                 }
             }
-            D_GRID_WAIT => self.grid_wait(cx),
-            D_GRID_FOCUS => self.grid_focus(cx),
-            D_TO_SKIN => self.set_state(cx, CHOOSING_SKIN),
+            // A fast click can already be on its way to the skin strip when the grid finishes entering.
+            D_GRID_WAIT if self.grid_interactable => self.grid_wait(cx),
+            D_GRID_FOCUS if self.grid_interactable => self.grid_focus(cx),
+            D_TO_SKIN if self.state == CHOOSING_CHARACTER && !self.grid_interactable => {
+                self.set_state(cx, CHOOSING_SKIN)
+            }
             D_CONFIRM_VO => {
                 let preview = self.preview_index(0);
                 self.calls.push(PreMatchCall::PlayVo {

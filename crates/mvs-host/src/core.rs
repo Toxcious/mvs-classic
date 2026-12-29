@@ -4,6 +4,7 @@
 //! prematch.rs and play.rs.
 
 use indexmap::{IndexMap, IndexSet};
+use mvs_protocol::agreement::{CHECK_BYTES, PROPOSAL_BYTES};
 use mvs_protocol::chat::ChatGate;
 use mvs_protocol::fighters::{FIGHTERS_BYTES, FighterRow};
 use mvs_protocol::loadout::NetLoadout;
@@ -24,7 +25,7 @@ use crate::rand::HostRand;
 use crate::timers::{TimerId, Timers};
 use crate::{HostEvent, HostLog, HostOptions, HostTimes, PlayerInfo, SessionKind};
 
-/// A message's size at the most, in UTF-8 bytes.
+/// The ordinary message limit in UTF-8 bytes. See LONG for the exceptions.
 pub(crate) const MAX_MESSAGE: usize = 4096;
 // ---------- limits against a hostile guest (the port's own) ----------
 // A link's budget of messages, each a token bucket (a second's count, and what may come at once: a line that stood
@@ -66,11 +67,15 @@ pub(crate) const PROFILE_MAX: usize = 32768;
 const TELL_MAX: usize = PROFILE_MAX + 1024;
 /// The most bytes of a message, by its type: what a long one's text begins with (a game's message names its type
 /// first) and its own cap; None: MAX_MESSAGE.
-const LONG: [(&str, &str, usize); 4] = [
+const LONG: [(&str, &str, usize); 8] = [
     ("profile.tell", r#"{"t":"profile.tell""#, TELL_MAX),
     ("lobby.enter", r#"{"t":"lobby.enter""#, FIGHTERS_BYTES),
     ("lobby.join", r#"{"t":"lobby.join""#, FIGHTERS_BYTES),
-    ("queue.join", r#"{"t":"queue.join""#, FIGHTERS_BYTES),
+    ("lobby.propose", r#"{"t":"lobby.propose""#, PROPOSAL_BYTES),
+    ("lobby.check", r#"{"t":"lobby.check""#, CHECK_BYTES),
+    ("lobby.setMaps", r#"{"t":"lobby.setMaps""#, 12 * 1024),
+    ("lobby.startMatch", r#"{"t":"lobby.startMatch""#, 8 * 1024),
+    ("queue.join", r#"{"t":"queue.join""#, mvs_protocol::p2p_frame::MAX_JOINED),
 ];
 /// (the port's own) the most ids a lobby keeps as invited (lobby.invite): past it the oldest invite goes.
 pub(crate) const INVITED_MAX: usize = 256;
@@ -105,6 +110,8 @@ pub(crate) enum Due {
     OpenLate(String),
     /// (the port's own) The end of Winner Stays On's lobby stop (`HostTimes::rotation_ms`).
     RotationStop,
+    /// The latest agreement for a lobby screen that returned repeatedly.
+    RepeatChecks(ConnKey),
 }
 
 /// A pre-match record's deadlines.
@@ -240,8 +247,6 @@ pub(crate) struct Match {
 /// whose result may still come and those that left before theirs, the results read.
 pub(crate) struct Played {
     pub facts: RecordFacts,
-    /// Suppress rewards and trackers for the entire modded set, even on beta picks.
-    pub modded: bool,
     /// the game of its queue set (a lobby's match: 1)
     pub game: u32,
     pub rules: ReportRules,
@@ -257,10 +262,13 @@ pub(crate) struct Played {
 /// A player waiting in a queue: its pick and its ticket.
 pub(crate) struct Queued {
     pub ticket: TicketId,
+    pub library: crate::queue::Library,
     pub character: String,
     pub skin: String,
     /// what the game sent with its pick: its taunts are this character's
     pub loadout: Option<NetLoadout>,
+    /// An explicit base fighter with its own skin and loadout, only for a custom primary.
+    pub backup: Option<Box<mvs_protocol::online::QueueBackup>>,
     /// its share of the found match's random choices (draws.rs): the join's, else the core's
     pub draw: u32,
 }
@@ -270,8 +278,6 @@ pub(crate) struct Queued {
 /// in (complete), else it is out PARTY_WAIT_MS after that first join. Until it is complete it is in no group and no
 /// bot fill, so a ticket whose members never come holds nobody up.
 pub(crate) struct Ticket {
-    /// Gameplay roster of the first join. Every other member must match it.
-    pub fighters: Vec<FighterRow>,
     /// its members' ids, in the list's order
     pub members: Vec<String>,
     /// the members whose join is in, in the order they joined
@@ -305,7 +311,7 @@ pub(crate) enum PmPhase {
 }
 
 /// One pre-match record for a found queue match and a custom lobby's start. A lobby enters at phase pick (pm.begin),
-/// the queue at perks (queue.found: its picks were made before the join); both share perks onward. A queue match's
+/// the queue at perks unless a fighter must be picked again. Both share perks onward. A queue match's
 /// record lives on through its match (phase match), its vote, the wait for its rematch and the rematches of its
 /// best-of-3 set; a lobby's ends at match.start, or (the port's own) when its match.start had `vote` lives on as a
 /// queue's, through each match of the lobby's rematches until a vote is not all yes.
@@ -318,7 +324,7 @@ pub(crate) struct PreMatch {
     /// a lobby's (kept after the record ends)
     pub lobby: bool,
     pub team_style: u8,
-    /// a lobby's: drawn from its enabled maps
+    /// A lobby's draw, or the queue's external map (empty for base maps).
     pub map: String,
     /// (the port's own) a lobby's: the enabled maps its start held to the match's shape, each rematch's drawn from
     /// them, and those its set played since every one was last played
@@ -326,6 +332,7 @@ pub(crate) struct PreMatch {
     pub maps_played: Vec<String>,
     /// a queue's: each game takes the map of the pick from its pool
     pub map_pick: u32,
+    pub queue_pool: crate::queue::QueuePool,
     /// (the port's own) a lobby's: its leader's weather pick of `map` (a queue's Default)
     pub weather: mvs_protocol::weather::Weather,
     /// a queue's: the generator of its humans' combined draws, for the map pick, the bots and every match seed of
@@ -402,6 +409,7 @@ pub(crate) struct Lobby {
     pub stop_at: f64,
     /// Frozen at creation, including for spectators and members joining a running match.
     pub fighters: Vec<FighterRow>,
+    pub checks: crate::agreement::Checks,
 }
 
 /// One session's rules.
@@ -690,7 +698,7 @@ impl Core {
         if !c.listed || !c.open {
             return;
         }
-        // Profile reports and joins with a fighter list have their own caps.
+        // Profile reports, fighter lists and map rotations have their own caps.
         let cap = LONG.iter().find(|(_, start, _)| data.starts_with(start)).map_or(MAX_MESSAGE, |x| x.2);
         if too_big(data, cap) {
             return self.drop_link(key, HostWhy::MessageTooBig);
@@ -806,6 +814,7 @@ impl Core {
             Due::PathWait(pm) => self.path_wait(pm, id),
             Due::OpenLate(ticket) => self.open_late(&ticket),
             Due::RotationStop => self.rotation_stop_over(),
+            Due::RepeatChecks(k) => self.repeat_checks(k),
             Due::Pm(pm, due) => {
                 let alive = self.pms.get_mut(&pm).is_some_and(|p| {
                     p.timers.shift_remove(&id);
@@ -1085,6 +1094,8 @@ impl Core {
             "lobby.setNumRingoutsForWin" => self.on_lobby_set_ringouts(k, m),
             "lobby.setAllowHazards" => self.on_lobby_set_hazards(k, m),
             "lobby.setMaps" => self.on_lobby_set_maps(k, m),
+            "lobby.propose" => self.on_lobby_propose(k, m),
+            "lobby.check" => self.on_lobby_check(k, m),
             "lobby.setOption" => self.on_lobby_set_option(k, m),
             "lobby.setName" => self.on_lobby_set_name(k, m),
             "lobby.addBot" => self.on_lobby_add_bot(k, m),
@@ -1126,7 +1137,7 @@ impl Core {
 }
 
 /// The message types the core answers (the handlers).
-const HANDLERS: [&str; 48] = [
+const HANDLERS: [&str; 50] = [
     "hello",
     "ping",
     "profile.icon",
@@ -1140,6 +1151,8 @@ const HANDLERS: [&str; 48] = [
     "lobby.setNumRingoutsForWin",
     "lobby.setAllowHazards",
     "lobby.setMaps",
+    "lobby.propose",
+    "lobby.check",
     "lobby.setOption",
     "lobby.setName",
     "lobby.addBot",

@@ -49,17 +49,17 @@ CONTENT_STORE, else \"store\" of content/local.json, else content/.store (the de
                                      --out (--catalog: the catalog too, as the store's file); takes the machine's
                                      import lock; --store: the store a game kind reads, else the dev store
   import --store <dir> [--kind <id>]... [--force] [--threads <n>] [--filter <path prefix>] [--dev-<id>]...
-                                     [--budget <MB>] [--mods <dir>]
+                                     [--budget <MB>] [--mods <dir> [--data <dir>]]
                                      every stale kind into the store (--kind: these alone; --dev-object,
                                      --dev-shadermap: a kind the game does not read, built as its proof;
                                      --budget: the package cache's, else from the free memory); takes the
                                      machine's import lock and the store's; --mods: over the beta with the
                                      folder's mod paks laid over it as a mod import reads them (the check of
-                                     the layer, into a store of its own)
+                                     the layer, into a store of its own; --data selects the profile as for mods)
   mods [--store <dir>] [--mods <dir>] [--data <dir>] [--threads <n>] [--budget <MB>]
-                                     the store's mod layer from the mods (--data: its mods.json's list and order
-                                     over the paks of --mods, else every pak of --mods in name order; none: the
-                                     layer deleted); prints the report
+                                     the store's cosmetic layer from <data>/mods or the folder given by --mods,
+                                     using <data>/mods.json's switches and order (without --data, name order).
+                                     Neither folder given deletes the layer. Prints the report.
   layer-check --store <dir> --whole <dir>
                                      the layer of --store against --whole, the same kinds imported whole over the
                                      same mods (import --mods): each entry of the layer is the whole import's,
@@ -492,7 +492,7 @@ fn cmd_kind(paks: Option<PathBuf>, args: &mut Vec<String>) -> Res<()> {
 
 /// The import into a store: progress lines on stderr, a line per kind and every failure on stdout.
 fn cmd_import(paks: Option<PathBuf>, args: &mut Vec<String>) -> Res<()> {
-    let store = take_opt(args, "--store").map(PathBuf::from).ok_or("import: --store <dir>")?;
+    let store = mods::folder(args, "--store")?.ok_or("import: --store <dir>")?;
     let mut opts = ImportOptions {
         store,
         threads: take_num(args, "--threads")?,
@@ -507,7 +507,11 @@ fn cmd_import(paks: Option<PathBuf>, args: &mut Vec<String>) -> Res<()> {
     while let Some(k) = take_opt(args, "--kind") {
         opts.kinds.push(k);
     }
-    let mods_dir = take_opt(args, "--mods").map(PathBuf::from);
+    let mods_dir = mods::folder(args, "--mods")?;
+    let data = mods::folder(args, "--data")?;
+    if data.is_some() && mods_dir.is_none() {
+        return Err("import: --data requires --mods <dir>".into());
+    }
     let mut rest = Vec::new();
     for a in args.drain(..) {
         match a.strip_prefix("--dev-") {
@@ -523,7 +527,7 @@ fn cmd_import(paks: Option<PathBuf>, args: &mut Vec<String>) -> Res<()> {
         .map_err(|e| format!("the machine's import lock: {e}"))?;
     let mut set = open_paks(paks)?;
     if let Some(d) = &mods_dir {
-        let list = mods::list_of(d, None);
+        let list = mods::list_of(Some(d), data.as_deref())?;
         let (over, overlay) = mvs_import::mods::mods_over(&set, &list)?;
         set = over;
         opts.overlay = overlay;

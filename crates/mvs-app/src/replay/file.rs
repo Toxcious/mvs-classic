@@ -12,8 +12,12 @@ use mvs_sim::InputState;
 use mvs_sim::setup::{InputPrefs, MatchSetup, TeamStyle};
 use serde::{Deserialize, Serialize};
 
-/// The file's format; a file of another is refused.
-pub const FORMAT: u32 = 2;
+/// Recordings without external dependencies still use the original format.
+pub const BASE_FORMAT: u32 = 2;
+/// A downloaded stage needs a reader that checks its revisions before playback.
+pub const STAGE_FORMAT: u32 = 3;
+/// A selected package fighter or rule needs its own revision and setup checks.
+pub const FORMAT: u32 = 4;
 /// The file's extension.
 pub const EXT: &str = "mvsreplay";
 /// Ticks between two state hashes (10 s of the match).
@@ -65,6 +69,12 @@ pub struct Header {
     pub stage: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map: Option<String>,
+    /// External stages need a verified local copy. Included maps retain their historical aliases.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_package: Option<super::stage::StageRevision>,
+    /// Just the selected fighters and active rules, independent of other library switches.
+    #[serde(default, skip_serializing_if = "super::deps::Dependencies::is_empty")]
+    pub dependencies: super::deps::Dependencies,
     /// (an earlier version's single pick reads as its time and sky, so its replay still lists, greyed)
     #[serde(default, deserialize_with = "mvs_protocol::weather::old_or_new")]
     pub weather: Weather,
@@ -83,6 +93,20 @@ pub struct Header {
     pub ticks: u32,
     pub ended: bool,
     pub winners: Vec<usize>,
+}
+
+impl Header {
+    /// A replay can omit old bot streams. It cannot change the number of input slots or
+    /// index a player or team outside the available slots.
+    pub(super) fn slots_valid(&self) -> bool {
+        let capacity = mvs_sim::setup::MAX_PLAYERS;
+        (1..=capacity).contains(&self.inputs)
+            && self.inputs == self.setup.players.len()
+            && self.me <= self.inputs
+            && self.humans.len() <= self.inputs
+            && self.humans.iter().enumerate().all(|(i, slot)| *slot < self.inputs && !self.humans[..i].contains(slot))
+            && self.setup.players.iter().all(|p| p.team.is_none_or(|t| (t as usize) < capacity))
+    }
 }
 
 /// A run of ticks with one input.
@@ -144,7 +168,7 @@ pub enum ReplayError {
     Io(String),
     #[error("not a replay: {0}")]
     NotReplay(String),
-    #[error("a replay of another format ({0}; this game reads {FORMAT})")]
+    #[error("a replay of another format ({0}; this game reads {BASE_FORMAT} to {FORMAT})")]
     Format(u32),
     #[error("the replay is cut short")]
     Cut,
@@ -158,16 +182,20 @@ impl From<std::io::Error> for ReplayError {
     }
 }
 
-/// The header of the first line's JSON, once its format is this one.
+/// The header of the first line's JSON. All formats share the input stream.
 fn header_of(line: &[u8]) -> Result<Header, ReplayError> {
     let v: serde_json::Value =
         serde_json::from_slice(line).map_err(|e| ReplayError::NotReplay(format!("its first line: {e}")))?;
     let format =
         v.get("format").and_then(serde_json::Value::as_u64).ok_or(ReplayError::NotReplay("no format".into()))?;
-    if format != u64::from(FORMAT) {
+    if !(u64::from(BASE_FORMAT)..=u64::from(FORMAT)).contains(&format) {
         return Err(ReplayError::Format(u32::try_from(format).unwrap_or(u32::MAX)));
     }
-    serde_json::from_value(v).map_err(|e| ReplayError::Bad(format!("its header: {e}")))
+    let h: Header = serde_json::from_value(v).map_err(|e| ReplayError::Bad(format!("its header: {e}")))?;
+    if !h.slots_valid() {
+        return Err(ReplayError::Bad("invalid replay slots".into()));
+    }
+    Ok(h)
 }
 
 /// The header of the file at `path` alone (the replays list's).
@@ -267,13 +295,13 @@ impl ReplayFile {
         } else {
             ReplayError::Cut
         })?;
+        if nl >= HEADER_MAX as usize {
+            return Err(ReplayError::Bad("oversized header".into()));
+        }
         let header = header_of(&bytes[..nl])?;
         let mut b = Bytes { b: &bytes[nl + 1..] };
         if b.take(MAGIC.len())? != MAGIC {
             return Err(ReplayError::Bad("no inputs' part".into()));
-        }
-        if header.humans.iter().any(|&h| h >= header.inputs) {
-            return Err(ReplayError::Bad("a recorded input past the input list".into()));
         }
         let mut streams = Vec::with_capacity(header.humans.len());
         for _ in &header.humans {
@@ -467,15 +495,17 @@ mod tests {
 
     fn header() -> Header {
         Header {
-            format: FORMAT,
+            format: BASE_FORMAT,
             protocol: mvs_protocol::version::PROTOCOL,
             version: mvs_version::VERSION.to_owned(),
             content: "c0".to_owned(),
-            setup: MatchSetupWire::default(),
+            setup: MatchSetupWire { players: vec![MatchPlayerWire::default(); 3], ..Default::default() },
             spare_opponents: false,
             seed: -7,
             stage: "m006".to_owned(),
             map: Some("Map_Test".to_owned()),
+            stage_package: None,
+            dependencies: Default::default(),
             weather: Weather::DEFAULT,
             kind: ReplayKind::Custom,
             me: 0,
@@ -510,6 +540,8 @@ mod tests {
         assert_eq!(f.streams[0].runs.len(), 2, "a held input is one run");
         assert_eq!(f.streams[1].runs.len(), 3);
         let bytes = f.to_bytes();
+        let line = std::str::from_utf8(bytes.split(|b| *b == b'\n').next().unwrap()).unwrap();
+        assert!(!line.contains("dependencies"), "ordinary recordings keep format 2");
         assert_eq!(ReplayFile::from_bytes(&bytes), Ok(f.clone()));
         let dir = std::env::temp_dir().join(format!("mvs-replay-file-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -518,6 +550,135 @@ mod tests {
         assert_eq!(read_header(&path), Ok(f.header.clone()));
         assert_eq!(ReplayFile::read(&path), Ok(f));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_the_last_recording_releases_a_revision() {
+        use crate::mod_cache::{Session, lookup, remember_bytes};
+        use mvs_protocol::agreement::RuleRef;
+        let data = std::env::temp_dir().join(format!("mvs-replay-retain-{}", std::process::id()));
+        std::fs::create_dir(&data).unwrap();
+        let dir = data.join(crate::replay::REPLAY_DIR);
+        std::fs::create_dir(&dir).unwrap();
+        let key = "a".repeat(64);
+        let mut f = file();
+        f.header.format = FORMAT;
+        f.header.dependencies.rules.push(RuleRef { id: "hold".into(), revision: key.clone(), settings: vec![] });
+        let saved = || lookup(&data, "rule", "hold", &key).is_some();
+        remember_bytes(&data, "rule", "hold", &key, &[("mode.toml", b"active")]).unwrap();
+        let other = "b".repeat(64);
+        remember_bytes(&data, "rule", "hold", &other, &[("mode.toml", b"other")]).unwrap();
+        let first = super::super::record::write_now(&f, &dir).unwrap();
+        let second = super::super::record::write_now(&f, &dir).unwrap();
+        std::fs::remove_file(first).unwrap();
+        Session::start(&data).unwrap().finish();
+        assert!(saved());
+        assert_eq!(lookup(&data, "rule", "hold", &other), None);
+        std::fs::remove_file(second).unwrap();
+        Session::start(&data).unwrap().finish();
+        assert!(!saved());
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn package_requirements_round_trip_and_are_checked_before_resolution() {
+        use super::super::deps::FighterRef;
+        use mvs_protocol::agreement::RuleRef;
+        let mut f = file();
+        f.header.format = FORMAT;
+        let mut setup = crate::run::default_setup();
+        let id = "mod.local.first";
+        setup.players[0].character = Some(id.into());
+        f.header.setup = wire_of(&setup).unwrap();
+        f.header.inputs = 2;
+        f.header.humans = vec![0, 1];
+        f.header.winners = vec![1];
+        assert_eq!(setup_of(&f.header).unwrap(), setup);
+        f.header.dependencies.fighters.push(FighterRef {
+            id: id.into(),
+            name: "First".into(),
+            version: 1,
+            play: "1".repeat(64),
+            visual: "2".repeat(64),
+            revision: "3".repeat(64),
+        });
+        f.header.dependencies.rules.push(RuleRef {
+            id: "hold".into(),
+            revision: "4".repeat(64),
+            settings: vec![45, 1],
+        });
+        assert_eq!(ReplayFile::from_bytes(&f.to_bytes()), Ok(f.clone()));
+        assert!(super::super::deps::validate(&f.header).is_ok());
+        let mut other = f.clone();
+        other.header.inputs = 3;
+        assert!(ReplayFile::from_bytes(&other.to_bytes()).is_err());
+        other.header.inputs = 2;
+        other.header.humans = vec![0, 0];
+        assert!(ReplayFile::from_bytes(&other.to_bytes()).is_err());
+        other.header.humans = vec![0, 1];
+        other.header.setup.players[0].team = Some(255);
+        assert!(ReplayFile::from_bytes(&other.to_bytes()).is_err());
+        for bad in [BASE_FORMAT, STAGE_FORMAT] {
+            let mut other = f.clone();
+            other.header.format = bad;
+            assert!(super::super::deps::validate(&other.header).is_err());
+        }
+        let mut other = f.clone();
+        other.header.dependencies.fighters[0].revision = "../inject".into();
+        assert!(super::super::deps::validate(&other.header).is_err());
+        let mut other = f.clone();
+        other.header.dependencies.rules[0].id = "../../elsewhere".into();
+        assert!(super::super::deps::validate(&other.header).is_err());
+        let mut other = f.clone();
+        other.header.dependencies.fighters.clear();
+        assert!(super::super::deps::validate(&other.header).is_err());
+        f.header.setup.players[0].character = Some("shaggy".into());
+        assert!(super::super::deps::validate(&f.header).is_err(), "unselected mod");
+    }
+
+    #[test]
+    fn watch_and_the_browser_explain_the_same_missing_requirement() {
+        use super::super::{REPLAY_DIR, deps::FighterRef, list, play};
+        use mvs_protocol::agreement::RuleRef;
+        use mvs_ui::menu::{custom_text, replays::ReplaysState};
+        let data = std::env::temp_dir().join(format!("mvs-replay-missing-{}", std::process::id()));
+        let folder = data.join(REPLAY_DIR);
+        std::fs::create_dir_all(&folder).unwrap();
+        let expected = |file: &ReplayFile, message: &str| {
+            let path = folder.join("round.mvsreplay");
+            std::fs::write(&path, file.to_bytes()).unwrap();
+            let mut rows = ReplaysState { wanted: true, ..Default::default() };
+            list::Pending::default().serve(&mut rows, &data, true);
+            assert_eq!(rows.rows.len(), 1);
+            assert_eq!(rows.rows[0].mod_problem.as_deref(), Some(message));
+            assert!(!rows.rows[0].playable);
+            assert_eq!(play::for_menu(&path, "c0", &data).unwrap_err(), message);
+        };
+        let mut f = file();
+        f.header.format = FORMAT;
+        f.header.setup = wire_of(&crate::run::default_setup()).unwrap();
+        f.header.inputs = 2;
+        f.header.humans = vec![0, 1];
+        f.header.winners.clear();
+        let digest = "d".repeat(64);
+        f.header.dependencies.rules.push(RuleRef { id: "storm".into(), revision: digest.clone(), settings: vec![] });
+        expected(&f, &custom_text::replay_rule_missing("storm", &digest));
+        f.header.dependencies.rules.clear();
+        let id = "mod.local.river";
+        f.header.setup.players[0].character = Some(id.into());
+        f.header.dependencies.fighters.push(FighterRef {
+            id: id.into(),
+            name: "River".into(),
+            version: 1,
+            play: "1".repeat(64),
+            visual: "2".repeat(64),
+            revision: digest.clone(),
+        });
+        #[cfg(feature = "custom-fighters")]
+        expected(&f, &custom_text::replay_fighter_missing(id, &digest));
+        #[cfg(not(feature = "custom-fighters"))]
+        expected(&f, custom_text::REPLAY_FIGHTERS_UNSUPPORTED);
+        std::fs::remove_dir_all(data).unwrap();
     }
 
     #[test]

@@ -263,14 +263,24 @@ pub fn plat(w: &World, p: PlatformRef) -> Plat {
                 v
             }
         },
-        // StageSolidPoly: its top and bottom moved by its StageSolid's dx / dy; `dead`, `dx`, `dy`, `vx`, `vy`
-        // constant (false, 0); no `left` / `right` (undefined: NaN in its arithmetic) and no span.
+        // StageSolidPoly has no box span. Read its outline for floor and wall queries.
         PlatformRef::Poly(i) => {
             let run = w.stage_run.as_ref().expect("a stage solid's polygon with the stage's run");
             let m = &run.solids[i as usize].m;
             let (t0, b0) = crate::fighter::traces::poly_extent(w, i);
             let mut v = Plat::of_box(p, Real::NAN, Real::NAN, t0 + m.dy, b0 + m.dy);
             v.poly = true;
+            let s = &run.solids[i as usize];
+            if s.rotation.angle.is_some() {
+                // A turn has already carried each foot through the swept arc.
+                if s.rotation.delta.unwrap_or_default() == 0 {
+                    v.dx = m.mx;
+                    v.dy = m.my;
+                }
+                v.vx = m.vx;
+                v.vy = m.vy;
+                v.fresh = s.fresh;
+            }
             v
         }
     }
@@ -371,7 +381,11 @@ pub fn blocks_wall_jump(w: &World, p: &Plat) -> Option<bool> {
         PlatformRef::Runtime(spec) => {
             Some(runtime_solid(w, spec).is_some_and(|rs| rs.state.enabled && rs.flags & SOLID_WALLJUMP != 0))
         }
-        PlatformRef::Stage(_) | PlatformRef::Poly(_) => None,
+        PlatformRef::Poly(i) => {
+            let s = &w.stage_run.as_ref()?.solids[i as usize];
+            s.rotation.angle.map(|_| s.enabled && crate::fighter::traces::poly_flags(w, i) & SOLID_WALLJUMP != 0)
+        }
+        PlatformRef::Stage(_) => None,
     }
 }
 
@@ -1147,9 +1161,14 @@ pub fn collide_stage_platforms(w: &mut World, f: FighterId, hitstun: bool) -> bo
 /// `impartBase`.
 pub fn impart_base(w: &mut World, f: FighterId, b: PlatformRef) {
     let p = plat(w, b);
+    let spin = if let PlatformRef::Poly(i) = b { crate::world::rotation::release_velocity(w, i, f) } else { None };
     let fi = w.fighter_mut(f);
     fi.body.vx += p.vx;
     fi.body.vy += p.vy;
+    if let Some([vx, vy]) = spin {
+        fi.body.vx += vx;
+        fi.body.vy += vy;
+    }
 }
 
 /// `stageSolidHit(f, p, ox, oy)` on a platform: a stage solid's box or polygon alone has a hit owner.

@@ -7,27 +7,54 @@ use std::time::Instant;
 
 use mvs_import::kind::Progress;
 use mvs_import::lock::MachineLock;
-use mvs_import::mods::{apply_mods, read_report};
+use mvs_import::mods::{apply_mods, profile_paks, read_report};
 use mvs_import::run::{Budget, ImportOptions};
-use mvs_pak::mods::{ModList, mod_paks, scan};
 use mvs_store::layer::{NEVER_LAYERED, layer_dir, read_layer};
 use mvs_store::manage::read_manifest;
 use mvs_store::{Pack, Store, dev_store_dir};
 
 use super::{Res, open_paks, progress_line, take_num, take_opt};
 
-/// The mod paks of `mods_dir` in their order: the list of `<data>/mods.json` brought in line with the folder, else
-/// every pak of the folder in name order.
-pub fn list_of(mods_dir: &Path, data: Option<&Path>) -> Vec<PathBuf> {
-    let mut list = data.map(|d| ModList::load(&d.join("mods.json"))).unwrap_or_default();
-    scan(mods_dir, &mut list, |_| false);
-    mod_paks(mods_dir, &list)
+/// A missing folder must not turn a profile apply into a request to clear the layer.
+pub fn folder(args: &mut Vec<String>, flag: &str) -> Res<Option<PathBuf>> {
+    let Some(i) = args.iter().position(|a| a == flag) else { return Ok(None) };
+    if args.get(i + 1).is_none_or(|s| s.is_empty() || s.starts_with("--")) {
+        return Err(format!("{flag} needs a folder"));
+    }
+    Ok(take_opt(args, flag).map(PathBuf::from))
+}
+
+/// With no arguments the mods command explicitly clears the layer.
+pub fn list_of(mods_dir: Option<&Path>, data: Option<&Path>) -> Res<Vec<PathBuf>> {
+    let profile = data.map(|d| d.join("mods"));
+    let Some(dir) = mods_dir.or(profile.as_deref()) else { return Ok(Vec::new()) };
+    if let Some(data) = data
+        && !data.is_dir()
+    {
+        return Err(format!("cannot read the data folder {}", data.display()));
+    }
+    // A loose manifest cannot take over a player's library. An explicit path
+    // into a package must not let its private paks escape as cosmetics either.
+    if Some(dir) != profile.as_deref() && inside_package(dir)? {
+        return Err(format!("{} is a package, choose its mods folder", dir.display()));
+    }
+    profile_paks(dir, data)
+}
+
+fn inside_package(dir: &Path) -> Res<bool> {
+    let path = dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))?;
+    let library = |p: &Path| p.file_name().is_some_and(|s| s.eq_ignore_ascii_case("mods"));
+    let owned = |p: &Path| mvs_pak::mods::manifest_kind(p).is_some();
+    if let Some(root) = path.ancestors().skip(1).find(|p| library(p)) {
+        return Ok(path.ancestors().take_while(|&p| p != root).any(owned));
+    }
+    Ok(!library(&path) && owned(&path))
 }
 
 pub fn cmd_mods(paks: Option<PathBuf>, args: &mut Vec<String>) -> Res<()> {
-    let store = take_opt(args, "--store").map_or_else(dev_store_dir, PathBuf::from);
-    let mods_dir = take_opt(args, "--mods").map(PathBuf::from);
-    let data = take_opt(args, "--data").map(PathBuf::from);
+    let store = folder(args, "--store")?.unwrap_or_else(dev_store_dir);
+    let mods_dir = folder(args, "--mods")?;
+    let data = folder(args, "--data")?;
     let mut opts = ImportOptions { store, threads: take_num(args, "--threads")?, ..Default::default() };
     if let Some(mb) = take_num(args, "--budget")? {
         let mut b = Budget::now();
@@ -37,13 +64,10 @@ pub fn cmd_mods(paks: Option<PathBuf>, args: &mut Vec<String>) -> Res<()> {
     if !args.is_empty() {
         return Err(format!("mods: unknown arguments {args:?}"));
     }
-    let mods = match &mods_dir {
-        Some(d) => list_of(d, data.as_deref()),
-        None => Vec::new(),
-    };
     let _lock = MachineLock::take(|pid| eprintln!("waiting for the import of process {pid} (the machine's lock)"))
         .map_err(|e| format!("the machine's import lock: {e}"))?;
     let beta = open_paks(paks)?;
+    let mods = list_of(mods_dir.as_deref(), data.as_deref())?;
     let t0 = Instant::now();
     let last = Mutex::new(Vec::new());
     let progress = |p: Progress<'_>| progress_line(&last, t0, p);
@@ -97,6 +121,42 @@ pub fn cmd_mods(paks: Option<PathBuf>, args: &mut Vec<String>) -> Res<()> {
     let saved = read_report(&opts.store).is_some_and(|r| r == report);
     println!("apply {apply:.1} s; report {}", if saved { "written" } else { "NOT WRITTEN" });
     Ok(())
+}
+
+#[test]
+fn profile_selection_excludes_private_paks_even_with_invalid_manifests() {
+    for arg in ["--store", "--data", "--mods"] {
+        assert!(folder(&mut vec![arg.to_owned()], arg).is_err());
+        assert!(folder(&mut vec![arg.to_owned(), "--threads".into()], arg).is_err());
+    }
+    let data = std::env::temp_dir().join(format!("mvs-import-profile-{}", std::process::id()));
+    let root = data.join("mods");
+    let package = root.join("Landing");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(root.join("a.pak"), []).unwrap();
+    std::fs::write(root.join("b.pak"), []).unwrap();
+    std::fs::write(package.join("private.pak"), []).unwrap();
+    std::fs::write(package.join("stage.toml"), b"[").unwrap();
+    std::fs::create_dir_all(package.join("assets")).unwrap();
+    std::fs::write(package.join("assets/nested.pak"), []).unwrap();
+    std::fs::write(root.join("stage.toml"), b"[").unwrap();
+    let mut list = mvs_pak::mods::ModList::default();
+    list.mods.push(mvs_pak::mods::ModEntry { file: "a.pak".into(), on: false });
+    list.save(&data.join("mods.json")).unwrap();
+    assert_eq!(list_of(None, Some(&data)).unwrap(), [root.join("b.pak")]);
+    assert_eq!(list_of(Some(&root), Some(&data)).unwrap(), [root.join("b.pak")]);
+    assert_eq!(list_of(Some(&root), None).unwrap(), [root.join("a.pak"), root.join("b.pak")]);
+    assert!(list_of(Some(&package), Some(&data)).is_err());
+    assert!(list_of(Some(&package), None).is_err());
+    assert!(list_of(Some(&package.join("assets")), None).is_err());
+    assert!(list_of(None, None).unwrap().is_empty());
+    list.use_mods = false;
+    list.save(&data.join("mods.json")).unwrap();
+    assert!(list_of(None, Some(&data)).unwrap().is_empty());
+    std::fs::write(data.join("mods.json"), b"{").unwrap();
+    assert!(list_of(None, Some(&data)).unwrap_err().contains("mods.json"));
+    assert_eq!(std::fs::read(data.join("mods.json")).unwrap(), b"{");
+    std::fs::remove_dir_all(&data).unwrap();
 }
 
 /// The bytes of every entry of a kind of the store in `dir` as its manifest names it, base only.

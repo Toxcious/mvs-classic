@@ -52,9 +52,17 @@ pub const LIVE_ACTORS: usize = 32;
 pub(crate) mod moves;
 mod profile;
 pub use profile::Profile;
+pub(crate) mod variant;
+pub use variant::{Variant, roster_key};
 
 #[derive(Clone, Debug)]
-pub struct Definition(Arc<CharData>, Option<Arc<script::Binding>>, Option<Arc<moves::Library>>, Option<u8>);
+pub struct Definition(
+    Arc<CharData>,
+    Option<Arc<script::Binding>>,
+    Option<Arc<moves::Library>>,
+    Option<u8>,
+    Option<Arc<Variant>>,
+);
 
 impl Definition {
     /// Validated source data, before match-local actor binding.
@@ -77,7 +85,7 @@ impl Definition {
             return Err(format!("invalid package id {id}"));
         }
         profile.validate().map_err(|why| format!("{id}: {why}"))?;
-        Ok(Self(Arc::new(body(id, profile)), None, None, profile.spot_dodge_frames))
+        Ok(Self(Arc::new(body(id, profile)), None, None, profile.spot_dodge_frames, None))
     }
 
     /// The picker advertises local ids. Matches grant the owner's qualified perk.
@@ -113,13 +121,16 @@ impl Definition {
 
 pub fn lab_world(mut data: GameData, seed: i32, setup: &MatchSetup, defs: &[Definition]) -> Result<World, String> {
     check_tracks(defs)?;
-    let mut linked = moves::link(defs, setup)?;
+    let resolved = variant::resolve(&data, setup, defs)?;
+    let picks = resolved.as_ref().unwrap_or(setup);
+    let mut linked = moves::link(defs, picks)?;
+    linked.retain(|d| d.variant().is_none());
     check_tracks(&linked)?;
     // The desync hash holds name ids, which follow this order. Two peers may list their packages in any.
     linked.sort_by(|a, b| a.0.key.cmp(&b.0.key));
-    let defs = linked.as_slice();
+    let packages = linked.as_slice();
     let mut ids = Vec::new();
-    for def in defs {
+    for def in packages {
         let d = &def.0;
         def.validate_script_inputs().map_err(|why| format!("{}: {why}", d.key))?;
         def.validate_buffs(&data).map_err(|why| format!("{}: {why}", d.key))?;
@@ -139,8 +150,11 @@ pub fn lab_world(mut data: GameData, seed: i32, setup: &MatchSetup, defs: &[Defi
         }
         ids.push(d.key.as_str());
     }
-    let mut world = World::bind_match(Arc::new(data), seed, setup, &ids).map_err(|e| e.to_string())?;
-    script::bind(&mut world, defs, seed);
+    let mut world = World::bind_match(Arc::new(data), seed, picks, &ids).map_err(|e| e.to_string())?;
+    if resolved.is_some() {
+        variant::bind(&mut world, setup, defs)?;
+    }
+    script::bind(&mut world, packages, seed);
     Ok(world)
 }
 

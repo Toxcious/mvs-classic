@@ -1,0 +1,14 @@
+format = 1
+id = "meteor_shower"
+name = "Meteor Shower"
+version = "1.0"
+author = "Classic examples"
+
+interval = 180
+
+[[effects]]
+warning = 60
+fall = 30
+radius = 90
+damage = 8
+knockback = 1600

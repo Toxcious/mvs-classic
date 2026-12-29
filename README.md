@@ -44,8 +44,9 @@ It doesn't include any of the game's files.
 
 The port also has a few features of its own. None of them change the characters or how a standard match plays.
 
-- **[Modding guide](docs/mods.md).** Install mods, make a cosmetic or build a custom fighter.
-  Find [examples, format references and testing tools](docs/mods.md#creator-resources).
+- **[Mods](docs/mods.md).** Drop fighters, cosmetics, stages and custom rules into `data/mods/` or
+  drag a ZIP onto the launcher. Each mod has its own switch. Open **Modding guide** at the bottom
+  of any Mods tab for [examples, format references and testing tools](docs/mods.md#creator-resources).
 - **Lab Tools.** A training panel in the Lab, opened with F1 or the right stick button. It shows collision shapes,
   projectiles, stage bounds and each character's current state, and changes the game speed. It can also set or lock
   a character's damage, make it invulnerable, give it unlimited air moves or hold it in place, and hide the HUD or
@@ -136,14 +137,17 @@ or go back to change the setup. If a controller is missing, reconnect it before 
 Online matches use rollback netcode. Each player's game runs the whole match locally and exchanges inputs
 with the other players. When an input arrives late, the game rewinds to that moment and replays the match with it.
 
-Quick play and custom lobbies require the same set of enabled custom fighters and matching gameplay files.
-Select the roster button in Quick play to check yours. **Global activity** includes players with other rosters.
-To play with people using the original roster, turn off **Use custom fighters** in the launcher's **Mods** tab
-and restart the game. Cosmetic mods can differ.
+Quick play keeps everyone in the same queue. When you pick a custom fighter or variant, choose
+a backup from the original roster before each search. If everyone has your pick enabled with
+matching gameplay, you play as that fighter. Otherwise you play as your backup. Everyone goes
+straight to perks. The stage draw can include downloaded stages the whole group shares.
 
-With any custom fighters enabled, even a match between original fighters gives no career credit and has no
-replay, KO Cam or Play of the Match. See [playing online with mods](docs/mods.md#playing-online) for recorded
-modes and help with missing or mismatched fighters.
+Custom lobbies need matching enabled fighter rosters. Players also need the stages and rules
+the host chooses. Cosmetic mods stay local. See [playing online with mods](docs/mods.md#playing-online).
+
+Matches with mods follow the usual rules for career credit, KO Cam, Play of the Match and
+[replays](docs/mods.md#career-replays-and-highlights). The game saves the mod versions your
+recordings need so you can still watch after an update.
 
 Players find each other through a relay server. It hosts custom lobbies, parties, invites and the quick play queue,
 and passes a match's inputs between the players. It runs no game rules and holds no game files, and players never

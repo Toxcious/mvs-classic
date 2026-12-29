@@ -4,6 +4,8 @@
 //! seek goes back to the World kept at the last CHECK_EVERY ticks before its spot (or on from where the playback is)
 //! and steps it there headless, its hashes compared as on any tick.
 
+use std::path::Path;
+
 use mvs_sim::InputState;
 use mvs_sim::ai::bt::BtBot;
 use mvs_sim::world::World;
@@ -301,28 +303,85 @@ pub fn play_through(file: ReplayFile, world: &mut World, bots: &mut [Option<BtBo
     }
 }
 
-/// The match a replay file plays (`--play-replay`): its set-up, seed, stage and players, driven by the file. Err: the
-/// file does not read, its set-up does not, or the game no longer ships its map. One made with other match code or data (`content` the open store's
-/// `online::glue::replay_id`) plays, said.
-pub fn start_of(path: &std::path::Path, content: &str) -> Result<crate::app::MatchStart, String> {
-    let what = |e: String| format!("{}: {e}", path.display());
-    let file = ReplayFile::read(path).map_err(|e| what(e.to_string()))?;
+/// The match a replay file plays (`--play-replay`). Other match code or data earns a warning.
+/// A retired map or a missing mod cannot play.
+pub fn start_of(path: &Path, content: &str) -> Result<crate::app::MatchStart, String> {
+    start_of_in(path, content, &mvs_settings::data_dir(None))
+}
+
+/// The trusted profile comes from the game launch, even for a replay outside the profile.
+pub fn start_of_in(path: &Path, content: &str, data: &Path) -> Result<crate::app::MatchStart, String> {
+    load(path, content, data).map(Watch::start).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Send only the recording and approved packages from the loader. MatchStart itself
+/// can hold live menu and networking state that belongs on the frame thread.
+#[derive(Debug)]
+pub(crate) struct Watch {
+    file: ReplayFile,
+    setup: mvs_sim::MatchSetup,
+    layout: Option<std::sync::Arc<mvs_stage::Layout>>,
+    mods: super::deps::Restored,
+}
+
+impl Watch {
+    pub(crate) fn start(self) -> crate::app::MatchStart {
+        let h = &self.file.header;
+        let mut start = crate::app::MatchStart::new(self.setup, crate::app::MatchKind::Playback { file: None }, h.seed);
+        start.layout = self.layout;
+        start.custom_rules = self.mods.rules;
+        #[cfg(feature = "custom-fighters")]
+        {
+            start.fighters = self.mods.fighters;
+        }
+        start.stage.clone_from(&h.stage);
+        start.map.clone_from(&h.map);
+        start.agreed_stage = h.stage_package.as_ref().map(|p| p.digest.clone());
+        start.me = h.me;
+        start.usernames.clone_from(&h.names);
+        start.weather = h.weather;
+        start.kind = crate::app::MatchKind::Playback { file: Some(Box::new(self.file)) };
+        start
+    }
+}
+
+/// Keep file diagnostics in the log while giving the player the remedy in the replay list.
+pub(crate) fn for_menu(path: &Path, content: &str, data: &Path) -> Result<Watch, String> {
+    load(path, content, data).map_err(|e| {
+        eprintln!("mvs: replay: {}: {e}", path.display());
+        match e {
+            WatchError::Mod(why) => why,
+            WatchError::File(_) => mvs_ui::menu::custom_text::REPLAY_UNREADABLE.to_owned(),
+        }
+    })
+}
+
+#[derive(Debug, thiserror::Error)]
+enum WatchError {
+    #[error("{0}")]
+    File(String),
+    #[error("{0}")]
+    Mod(String),
+}
+
+fn load(path: &Path, content: &str, data: &Path) -> Result<Watch, WatchError> {
+    let file = ReplayFile::read(path).map_err(|e| WatchError::File(e.to_string()))?;
     if let Some(e) = file.other_build(content) {
-        eprintln!("mvs: replay: {}", what(e));
+        eprintln!("mvs: replay: {}: {e}", path.display());
     }
     let h = &file.header;
-    if let Some(map) = h.map.as_deref().filter(|m| mvs_stage::is_gone_map(m)) {
-        return Err(what(format!("its map {map} is no longer in the game")));
+    if super::stage::retired(h) {
+        return Err(WatchError::Mod(format!(
+            "{} ({})",
+            mvs_ui::menu::custom_text::REPLAY_MAP_GONE,
+            h.map.as_deref().unwrap_or_default()
+        )));
     }
-    let setup = super::file::setup_of(h).map_err(what)?;
-    let mut start = crate::app::MatchStart::new(setup, crate::app::MatchKind::Playback { file: None }, h.seed);
-    start.stage.clone_from(&h.stage);
-    start.map.clone_from(&h.map);
-    start.me = h.me;
-    start.usernames.clone_from(&h.names);
-    start.weather = h.weather;
-    start.kind = crate::app::MatchKind::Playback { file: Some(Box::new(file)) };
-    Ok(start)
+    super::deps::validate(h).map_err(WatchError::Mod)?;
+    let setup = super::file::setup_of(h).map_err(WatchError::File)?;
+    let layout = super::stage::check(h, true, Some(data)).map_err(WatchError::Mod)?;
+    let mods = super::deps::restore(&h.dependencies, data, &setup).map_err(WatchError::Mod)?;
+    Ok(Watch { file, setup, layout, mods })
 }
 
 #[cfg(test)]
@@ -775,7 +834,7 @@ mod tests {
         let wire = super::super::file::wire_of(&setup).unwrap();
         let mut file = ReplayFile {
             header: super::super::file::Header {
-                format: super::super::file::FORMAT,
+                format: 2,
                 protocol: mvs_protocol::version::PROTOCOL,
                 version: "0.0.0".into(),
                 content: "test".into(),
@@ -784,6 +843,8 @@ mod tests {
                 seed: 1,
                 stage: mvs_sim_trace::TRACE_STAGE.into(),
                 map: None,
+                stage_package: None,
+                dependencies: Default::default(),
                 weather: Weather::DEFAULT,
                 kind: ReplayKind::Versus,
                 me: 0,
@@ -813,8 +874,18 @@ mod tests {
         let row = super::super::list::row_of(&path, &file.header);
         assert!(row.map_gone && !row.playable);
         file.header.map = Some("map_custom_moonbridge".into());
+        file.header.stage = "m011".into();
         let row = super::super::list::row_of(&path, &file.header);
         assert!(!row.map_gone && row.playable);
+        std::fs::write(&path, file.to_bytes()).unwrap();
+        let historical = start_of(&path, "other").unwrap();
+        assert_eq!(historical.map, file.header.map);
+        assert_eq!(historical.stage, "m011");
+        // A map alone cannot identify the copy of a downloaded stage.
+        file.header.map = Some("map_stage_landing".into());
+        std::fs::write(&path, file.to_bytes()).unwrap();
+        assert!(start_of(&path, "test").is_err());
+        assert!(!super::super::list::row_of(&path, &file.header).playable);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

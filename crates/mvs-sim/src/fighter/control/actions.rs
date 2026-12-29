@@ -1768,6 +1768,8 @@ pub fn pick_attack(
             };
             let data = w.data.clone();
             let table = pawn_table(&data, w, f, key);
+            #[cfg(feature = "custom-fighters")]
+            let d = crate::package::variant::direction(w, f, key, d);
             first_row(w, f, &table, btn, d)
         }
     }?;

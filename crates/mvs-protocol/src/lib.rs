@@ -3,6 +3,7 @@
 //! record, the profile data, the relay's wire, a session's P2P framing and the protocol's version. No sockets and no
 //! sim: the callers carry the bytes and pass the clock in.
 
+pub mod agreement;
 pub mod chat;
 pub mod fighters;
 pub mod loadout;

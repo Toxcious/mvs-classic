@@ -191,7 +191,19 @@ fn tag_id(t: &str) -> u32 {
 /// The number of polygons the level registers (`edgeSet`'s `polys.length`): `None` where the level has no generator.
 fn level_count(w: &World) -> Option<usize> {
     let edges = w.data.stage.edges.as_ref()?;
-    Some(edges.iter().filter(|d| !d.points.is_empty()).count())
+    Some(edges.iter().filter(|d| !d.points.is_empty()).count() + stage_boxes(w).len())
+}
+
+/// Keep every player-stage box in slot order even while its collision is off,
+/// so the names of spawned edges after it never move.
+fn stage_boxes(w: &World) -> &[crate::world::stage::SolidBox] {
+    if crate::world::stage::external(w)
+        && let Some(run) = &w.stage_run
+    {
+        &run.boxes
+    } else {
+        &[]
+    }
 }
 
 /// A spawned owner's box (`Box`).
@@ -275,6 +287,33 @@ fn build(w: &World) -> Option<Vec<Elem>> {
                 lp: ce::polar_sort(&pts, &ce::low_left(&pts)),
             },
             owner: Owner::Level { floor: d.floor.unwrap_or(false), platform, solid, placed: pi },
+        });
+    }
+    for b in stage_boxes(w) {
+        let s = &run.expect("a player stage").solids[b.solid as usize];
+        let bounds = [b.l0, b.r0, b.b0, b.t0].map(f64::from);
+        let shape = crate::world::rotation::section(bounds, 0);
+        let (x, y) = (f64::from((b.l0 + b.r0) * 0.5), f64::from((b.b0 + b.t0) * 0.5));
+        let pts: Vec<Vec3> = shape.xs.iter().zip(&shape.ys).map(|(&px, &py)| [0., x - px, py - y]).collect();
+        // Sort once in the box's own axes. Re-sorting after a turn would
+        // renumber the corner that a rider has already started towards.
+        let mut lp = ce::polar_sort(&pts, &ce::low_left(&pts));
+        if let Some(angle) = s.rotation.angle {
+            for point in &mut lp {
+                *point = crate::world::rotation::edge(*point, angle);
+            }
+        }
+        out.push(Elem {
+            poly: EdgePoly {
+                id: out.len() as i32,
+                tag: tag_id("None"),
+                gone: !s.enabled,
+                moves: true,
+                flat: [0., -x - f64::from(s.m.dx), y + f64::from(s.m.dy)],
+                flat0: [0., -x, y],
+                lp,
+            },
+            owner: Owner::Level { floor: false, platform: -1, solid: s.id, placed: -1 },
         });
     }
     let n = out.len() as i32;
@@ -388,6 +427,44 @@ pub fn edge_poly_points(w: &World, id: i32) -> Vec<Vec3> {
 }
 
 // ------------------------------------------------------------------ the removal of a polygon
+
+fn stage_id(w: &World, slot: usize) -> Option<i32> {
+    let boxes = stage_boxes(w);
+    boxes.get(slot)?;
+    Some((level_count(w)? - boxes.len() + slot) as i32)
+}
+
+pub(crate) fn stage_removed(w: &mut World, solid: u32) {
+    if let Some(slot) = stage_boxes(w).iter().position(|b| b.solid == solid)
+        && let Some(id) = stage_id(w, slot)
+    {
+        removed_for(w, id);
+    }
+}
+
+/// The rider interpolates between two cached points in the deck's local
+/// plane. Carry both ends with the deck, even in the middle of a segment.
+pub(crate) fn stage_moved(w: &mut World, slot: usize, delta: i32) {
+    let Some(id) = stage_id(w, slot) else { return };
+    let b = &stage_boxes(w)[slot];
+    let m = &w.stage_run.as_ref().expect("a moving stage box").solids[b.solid as usize].m;
+    let y = -((b.l0 + b.r0) * 0.5 + m.dx);
+    let z = (b.t0 + b.b0) * 0.5 + m.dy;
+    let now = [0., f64::from(y), f64::from(z)];
+    let old = [0., f64::from(y + m.mx), f64::from(z - m.my)];
+    let turn = |v| crate::world::rotation::edge(v, delta);
+    for a in crate::chars::stripe::saw::live_saws(w) {
+        if rider(w, a).is_some_and(|r| r.active && r.attached == id) {
+            with_rider(w, a, |w, r| {
+                r.ev_start = turn(r.ev_start);
+                r.d1 = turn(r.d1);
+                r.ctd = turn(r.ctd);
+                let pivot = add(&now, &turn(sub(&r.pivot, &old)));
+                set_owner_location(w, r, a, pivot);
+            });
+        }
+    }
+}
 
 /// `edgesRemoved`: the stage's call where a placed owner's Comp_EdgeTrace.On Destroyed runs (its state already set):
 /// On Edges Removed to the riders bound to its polygon.

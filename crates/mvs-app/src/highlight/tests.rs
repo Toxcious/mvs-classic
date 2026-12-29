@@ -7,6 +7,7 @@ use mvs_protocol::weather::Weather;
 use mvs_sim::World;
 use mvs_sim::input::NO_INPUT;
 use mvs_sim::setup::{MatchPlayer, MatchSetup, Rules, TeamStyle};
+use mvs_sim::world::custom_rules::ActiveRules;
 
 use super::keep::{EVERY, Keep};
 use super::pick::Pick;
@@ -57,12 +58,13 @@ fn bots(players: usize, level: f64, rules: Rules) -> MatchSetup {
 }
 
 fn run(data: &Arc<GameData>, setup: &MatchSetup, seed: i32) -> Ran {
-    run_with(data, setup, seed, Keep::default())
+    run_with(data, setup, seed, Keep::default(), ActiveRules::default())
 }
 
 /// `run` with this keep.
-fn run_with(data: &Arc<GameData>, setup: &MatchSetup, seed: i32, keep: Keep) -> Ran {
+fn run_with(data: &Arc<GameData>, setup: &MatchSetup, seed: i32, keep: Keep, active: ActiveRules) -> Ran {
     let mut world = World::new(data.clone(), seed, setup).expect("binds");
+    world.activate_rules(active).unwrap();
     let mut bots = crate::run::match_bots(&mut world);
     let begin = Begin {
         kind: ReplayKind::Custom,
@@ -77,6 +79,9 @@ fn run_with(data: &Arc<GameData>, setup: &MatchSetup, seed: i32, keep: Keep) -> 
         data: std::env::temp_dir(),
     };
     let mut rec = Recorder::new(begin, &world).expect("recorded");
+    // The test's rule has no approved entry in the local catalog. Keep the stream for
+    // highlights without writing a file that would silently omit the rule.
+    assert_eq!(rec.persists(), !world.custom_rules.is_active());
     let mut keep = keep;
     let mut inputs = vec![NO_INPUT; setup.players.len()];
     let mut hash = None;
@@ -102,7 +107,7 @@ fn run_with(data: &Arc<GameData>, setup: &MatchSetup, seed: i32, keep: Keep) -> 
         assert!(rec.ticks() < 60 * 60 * 10, "the match ends");
     }
     let over_tick = world.flow.match_over_tick;
-    let file = rec.finish(&world, None).expect("a replay");
+    let file = rec.finish_for_highlights(&world, None).expect("a highlight stream");
     Ran { file, keep, hash: hash.expect("won"), over_tick, events, hashes }
 }
 
@@ -125,7 +130,7 @@ fn the_best_combo_plays_from_its_pinned_state() {
     let Some(data) = data_for(&setup) else { return };
     // (Hard bots' combos are short: 20 damage at most in this match, so the pick takes LEAST here)
     const LEAST: f64 = 12.0;
-    let ran = run_with(&data, &setup, 17, Keep::with_least(LEAST));
+    let ran = run_with(&data, &setup, 17, Keep::with_least(LEAST), ActiveRules::default());
     let mut pick = Pick::with_least(LEAST);
     let mut changes = Vec::new();
     for (t, evs) in ran.events.iter().enumerate() {
@@ -205,6 +210,31 @@ fn a_ring_out_win_has_its_ko_cam() {
     // (the bot's recorded input is the slot's: the human-less file's stream 0 drives player 0)
     let e = prepare(&ran.file, &ran.keep, 3000.0).unwrap_err();
     assert!(e.contains("not the match") || e.contains("no ring-out"), "{e}");
+}
+
+/// A deterministic guest fault is part of the match. Both re-runs must reach
+/// the same state even if the package cannot be resolved again for a saved replay.
+#[test]
+fn both_highlights_replay_the_live_rule_without_a_saved_copy() {
+    use mvs_sim::world::custom_rules::{Definition, Effect, Kind};
+    let setup = bots(2, 3.0, Rules { knockouts_to_win: 3.0, duration: 600.0, stocks: false });
+    let Some(data) = data_for(&setup) else { return };
+    let effect = Effect { warning: 30, fall: 12, radius: 90, damage: 8, knockback: 1600 };
+    let kind = Kind::Mutator { interval: None, effects: vec![effect] };
+    let bytes =
+        wat::parse_str(r#"(module (memory (export "memory") 1 1) (func (export "tick") unreachable))"#).unwrap();
+    let def = Definition::compile("trap", "Trap", "v1", &[], kind, Some(&bytes)).unwrap();
+    let active = ActiveRules::new(vec![def]).unwrap();
+    let ran = run_with(&data, &setup, 17, Keep::with_least(12.0), active);
+    let mut ko = prepare(&ran.file, &ran.keep, 3000.0).expect("KO Cam");
+    assert_eq!(shown_to_the_win(&mut ko), ran.hash);
+    let mut play = prepare_play(&ran.file, &ran.keep, 3000.0).expect("Play of the Match");
+    let last = ran.hashes[play.ko as usize];
+    assert_eq!(shown_to_the_win(&mut play), last);
+    for r in [ko, play] {
+        assert_eq!(r.world.custom_rules.faults().count(), 1);
+        assert_eq!(r.playback.drifted, None);
+    }
 }
 
 /// A stock match's last ring-out has its KO cam too, in a three-player Free For All.

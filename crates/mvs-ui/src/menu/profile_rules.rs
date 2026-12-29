@@ -102,18 +102,23 @@ pub fn history_entry(r: &MatchRecord, owner: &str) -> HistoryEntry {
 pub fn breakdown_teams(e: &HistoryEntry) -> (Vec<MatchRecordPlayer>, Vec<MatchRecordPlayer>) {
     let r = &e.record;
     let spectated = e.player_stats.team == SPECTATOR_TEAM;
-    // the first loop (@291-1011): a spectator's You is the first player of the winning team, else the player of the
-    // owner's Username (@3224); the loop skips a spectator and stops on its hit
-    let you = r.players.iter().find(|p| {
-        p.team != SPECTATOR_TEAM && (if spectated { p.team == r.winning_team } else { p.name == e.player_stats.name })
+    // Deviation: @3224 compares usernames. A bot can carry the same fighter name
+    // as another bot or a player, so identify the owner's own slot in this record.
+    let first = r.players.iter().position(|p| {
+        p.team != SPECTATOR_TEAM
+            && if spectated {
+                p.team == r.winning_team
+            } else {
+                !p.bot && p.slot == e.player_stats.slot && p.id == e.player_stats.id
+            }
     });
+    let you = first.map(|i| &r.players[i]);
     let mut yours: Vec<MatchRecordPlayer> = you.cloned().into_iter().collect();
     let mut theirs = Vec::new();
     // the second loop (@2116): every other player by its team against You's (none found: an empty You, team 0)
-    let you_name = you.map_or("", |p| p.name.as_str());
     let you_team = you.map_or(0, |p| p.team);
-    for p in &r.players {
-        if p.team == SPECTATOR_TEAM || p.name == you_name {
+    for (i, p) in r.players.iter().enumerate() {
+        if p.team == SPECTATOR_TEAM || Some(i) == first {
             continue;
         }
         if p.team == you_team { yours.push(p.clone()) } else { theirs.push(p.clone()) }
@@ -210,5 +215,14 @@ mod tests {
         // a spectated match: You is the first player of the winning team
         let (yours, _) = breakdown_teams(&history_entry(&r, "id-watcher"));
         assert_eq!(yours[0].name, "me");
+        // A bot named for a variant and a human with the same name both keep their own line.
+        let mut bot = player("me", 1, 0);
+        bot.bot = true;
+        bot.id.clear();
+        bot.character = "mod.example.comet".into();
+        let r = record(0, vec![bot.clone(), player("me", 0, 1)]);
+        let (yours, theirs) = breakdown_teams(&history_entry(&r, "id-me"));
+        assert_eq!(yours, [r.players[1].clone()]);
+        assert_eq!(theirs, [bot]);
     }
 }

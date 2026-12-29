@@ -23,6 +23,12 @@ use mvs_collision::Ground;
 use mvs_collision::solids::{SolidShape, section};
 use mvs_data::stage::{SolidKind, StageSolidData};
 
+/// External packages use stage_<id> layout keys. The included layout and
+/// the beta keep their original edge lists and bot navigation.
+pub(crate) fn external(w: &World) -> bool {
+    w.data.stage.name.strip_prefix(mvs_stage::CUSTOM_PREFIX).is_some_and(|key| key.starts_with("stage_"))
+}
+
 // `StageSolidData.flags`.
 /// A fighter stands on its top (FindFloor walkable).
 pub const SOLID_FLOOR: i32 = 1;
@@ -133,6 +139,8 @@ pub struct StageSolid {
     /// Its collision came on since the frame's CMCs (`SolidBox::fresh`, `stage_solids_moved`).
     pub fresh: bool,
     pub m: StageMoved,
+    /// Only a player stage can turn a solid in the match plane.
+    pub rotation: super::rotation::Rotation,
     /// `OWNERS`: the stage actor (by its place in `StageState::actors`) whose
     /// `solid_hit` hook takes its hits.
     pub hit_owner: Option<u32>,
@@ -586,6 +594,9 @@ pub fn stage_solid_hit(w: &mut World, f: FighterId, solid: Option<u32>, ox: Real
 /// blocking hit met the solid.
 pub fn stage_solid_hit_by(w: &mut World, by: crate::actors::ActorRef, solid: Option<u32>, ox: Real, oy: Real) {
     let Some(i) = solid else { return };
+    if w.stage_logic.bound() {
+        super::stage_logic::solid_contact(w, i, by);
+    }
     let Some(r) = w.stage_run.as_ref() else { return };
     let Some(s) = r.solids.get(i as usize) else { return };
     if !s.enabled {
@@ -610,16 +621,20 @@ pub fn stage_solid_hit_by(w: &mut World, by: crate::actors::ActorRef, solid: Opt
 /// Unverified: the World holds the state from the placed actors' creates on, so a
 /// create can start its Delays.
 pub fn make_stage_run(w: &mut World) {
+    if w.stage_logic.bound() {
+        w.scratch.solids = None;
+    }
     let sd = &w.data.stage;
     let h = entry(w);
     if h.is_none() {
         warn_text(w, &format!("stage not entered: {} (sim/stages: no stage sim)", sd.name));
     }
     let placed_n = sd.placed.as_ref().map_or(0, Vec::len);
-    let moving = sd
-        .platforms
-        .as_ref()
-        .is_some_and(|p| p.iter().any(|p| p.moving.is_some() || p.rise.is_some() || p.drift.is_some()));
+    let moving = w.stage_logic.bound()
+        || sd
+            .platforms
+            .as_ref()
+            .is_some_and(|p| p.iter().any(|p| p.moving.is_some() || p.rise.is_some() || p.drift.is_some()));
     let hooked = h.is_some_and(|h| {
         h.create.is_some()
             || h.tickers.is_some()
@@ -959,6 +974,7 @@ pub fn stage_item_moved(w: &mut World, it: ItemId) {
 
 /// `stageRingOut`.
 pub fn stage_ring_out(w: &mut World, f: FighterId) {
+    super::stage_logic::ring_out(w, f);
     if let Some(m) = entry(w).and_then(|h| h.ring_out) {
         m(w, f);
     }
@@ -990,6 +1006,7 @@ fn make_solid(d: &StageSolidData) -> StageSolid {
         enabled: d.enabled != Some(false),
         fresh: false,
         m: StageMoved { ev: -1, ..StageMoved::default() },
+        rotation: Default::default(),
         hit_owner: None,
         is_static: false,
     }
@@ -1006,6 +1023,7 @@ fn make_moving_platforms(w: &mut World) {
         let delayed = match (&d.moving, &d.rise, &d.drift) {
             (Some(_), _, _) => true,
             (None, Some(_), _) | (None, None, Some(_)) => false,
+            (None, None, None) if super::stage_logic::drives_platform(w, i) => false,
             (None, None, None) => continue,
         };
         if d.moving.as_ref().is_some_and(|mv| mv.curves.is_empty()) {
@@ -1156,6 +1174,8 @@ pub fn stage_solid_enable(w: &mut World, solid: u32, on: bool) {
     s.enabled = on;
     if on {
         s.fresh = true;
+    } else if w.stage_logic.bound() && !w.actors.projectiles.is_empty() {
+        crate::fighter::traces::edges::stage_removed(w, solid);
     }
 }
 
@@ -1275,7 +1295,7 @@ fn update(o: &mut StageMoved, dt: Real) -> bool {
 
 /// `placePlatform`: a moving platform's box, move and velocity where its state says (the Platform fields the
 /// fighters read), with its LastMove.Z for the one-way gate (ShouldIgnoreCollision @0-1148).
-fn place_platform(w: &mut World, i: u32) {
+pub(super) fn place_platform(w: &mut World, i: u32) {
     let Some(r) = w.stage_run.as_ref().and_then(|r| r.platforms.iter().find(|p| p.index == i)) else { return };
     let (l, rt, t, b, m) =
         (r.l0 + r.m.dx, r.r0 + r.m.dx, r.t0 + r.m.dy, r.b0 + r.m.dy, (r.m.mx, r.m.my, r.m.vx, r.m.vy));
@@ -1414,6 +1434,7 @@ pub fn add_runtime_solid(w: &mut World, spec: i32, d: &RuntimeSolidSpec) -> bool
         enabled: true,
         fresh: true,
         m: StageMoved { ev: -1, ..StageMoved::default() },
+        rotation: Default::default(),
         hit_owner: None,
         is_static: d.floor,
     };

@@ -70,12 +70,30 @@ impl PreMatch {
             return;
         }
         self.found_once = true;
+        // Before the reveal a queue knows the local offers, and a shared picker knows the common
+        // roster. Only the actual picks and stage determine the match's label.
+        if self.server()
+            && (self.setup.map.as_deref().is_some_and(mvs_protocol::agreement::external_map)
+                || self.sels.iter().any(|s| {
+                    s.character.as_ref().and_then(|c| c.fighter.as_deref()).is_some_and(mvs_data::is_package_key)
+                }))
+        {
+            let si = Self::state_info(cx);
+            cx.visit::<PMStateInfo, _>(si, |s, cx| s.show_modded(cx));
+        }
         if self.queue() {
             cx.post("ui_map_matchfound");
             // MatchFoundState, not a rematch PM@107827
             let si = Self::state_info(cx);
             let t = cx.view.game_text(TEXT_MATCH_FOUND).to_string();
-            cx.visit::<PMStateInfo, _>(si, |s, cx| s.set_info(cx, &t, -1.0, false, 10.0, false, ""));
+            let hint = self
+                .me()
+                .character
+                .as_ref()
+                .filter(|_| self.used_backup)
+                .map(|c| custom_text::backup_selected(&c.display_name))
+                .unwrap_or_default();
+            cx.visit::<PMStateInfo, _>(si, |s, cx| s.set_info(cx, &t, -1.0, false, 10.0, false, &hint));
         }
         // MatchFoundState PM@77509 -> PM@107981 (no header text in a rematch), PM@77559
         set_vis_all(

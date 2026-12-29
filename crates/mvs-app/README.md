@@ -66,7 +66,8 @@ All under `src/`.
 - **Online glue**: `online.rs` and `online/`: `glue` (the online parts made and fed), `hub` (`OnlineHub`: what the
   menus see and ask), `client`, `port`, `net_match`, `queue`, `queue_end`, `pre_match`, `gate`, `link` (join
   links), `profile`, `recent`, `tables`, `dev` (`--relay` runs), `fake_queue`, `fake_lobbies`; and `match_chat.rs`.
-- **Replays**: `replay.rs` and `replay/`: `record`, `file` (the `.mvsreplay` format), `play`, `list`, `controls`.
+- **Replays**: `replay.rs` and `replay/` cover recording, the `.mvsreplay` format, mod requirements
+  (`deps`, `stage`), playback, listing and controls. `mod_cache.rs` keeps approved copies for playback.
 - **Launcher, import worker, updater**: `launcher.rs` and `launcher/` (`host`, `game`, `online`, `mods`, `notes`,
   `link`, `net_test`, `setup_os`); `import/` (the import as a child process); `update/`.
 - **Checks and dev runs**: `script.rs` (`--input-script`), `tape.rs`, `selftest.rs` (`--self-test`),
@@ -74,6 +75,41 @@ All under `src/`.
   `film.rs` (`--film`: a match filmed along a camera path), `bin/film-match.rs` (the match a film shows, played
   from a script of keys with no window), `bin/film-matte.rs` (a studio film's two takes made into pictures with an
   alpha channel).
+
+### The mod library
+
+The launcher and game share `data/mods`. A package folder holds its manifest and private files.
+Cosmetic paks sit directly in the library or one level down in ordinary folders.
+[mods.rs](src/launcher/mods.rs) tracks switches and order in the profile's `mods.json`.
+[folders.rs](src/launcher/folders.rs) moves unambiguous older installations at startup, saves the
+original settings beside them with a `.before-flat` suffix and journals moves in `mods-upgrade.jsonl`.
+Linked libraries and conflicting entries stay in place. [archive.rs](src/launcher/archive.rs)
+identifies sibling packages in a ZIP before handing them to the individual installers.
+
+[cosmetics.rs](src/import/cosmetics.rs) checks the selected paks against the layer the game or
+picture worker actually opened. If they differ, the reader uses the base store. Direct Play can
+refresh the layer with the same worker as the launcher when it holds the profile's game lock and
+the store belongs to that profile's setup. A preview or script never starts that import.
+
+[content.rs](src/launcher/content.rs) owns stage and rule choices in `content.json`. The library
+checks packages on a worker. Approval pins the ID, path and revision. Game startup loads the
+same choices once, before the menus or map pictures are built. [managed.rs](src/launcher/managed.rs)
+keeps stage and rule replacements on the mods drive and restores interrupted publications.
+[rules.rs](src/rules.rs) resolves a custom game's proposed rule settings against the enabled
+definitions. The lobby exchanges references. The game never installs content from a peer.
+
+[deps.rs](src/replay/deps.rs) records only fighters and variants picked and rules actually played,
+including their settings. These replays use format 4. A downloaded stage alone uses format 3.
+[stage.rs](src/replay/stage.rs) checks its ID, gameplay and presentation hashes, combined revision
+and script API. Ordinary matches still write format 2. Moonbridge replays work with its switch off.
+KO Cam and Play of the Match use the live match's own snapshots and recorded inputs.
+
+[mod_cache.rs](src/mod_cache.rs) keeps a local copy of each approved revision in `data/replay-mods`.
+Watch verifies an exact copy from the active library or this cache without changing any switches.
+The file carries no package paths or scripts. A missing copy is explained in the replay list.
+The loader checks availability once per selection on each refresh. Watch reads the file again,
+checks every required copy, then prepares the match behind the loading screen.
+At clean shutdown the game removes unused copies once no saved replay references them.
 
 ### Custom fighter packages
 
@@ -136,7 +172,7 @@ Linux").
 repo's `.dev/` (ignored by git); else `data/` at the top of the release folder. It holds `settings.json`, `stats.mvs`,
 `crashes/` (one report per crash, the newest ten: a panic, an exception, a lost graphics device, a run that ends
 on an error; `mvs_app::crash`), `logs/` (`game.log`, the game's stderr when the launcher started it, and the run
-before it), `replays/`, `desyncs/`, `mods/` and `mods.json`, `patch-notes.json` and the EOS cache. The game prints
+before it), `replays/`, `replay-mods/`, `desyncs/`, `mods/` and `mods.json`, `patch-notes.json` and the EOS cache. The game prints
 its other messages to stderr as `mvs: ...`, which a terminal start shows and the launcher keeps in `logs/`
 (`console.rs`). A stderr that is a file (the launcher's log, a `2> file`) is put behind a pipe at the game's start
 (`crash/stderr.rs`): a thread copies the pipe to the file and drops what the file does not take (a full or pulled

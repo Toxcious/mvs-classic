@@ -484,6 +484,11 @@ fn apply(req: &ImportRequest, out: &Out, cancel: &Arc<AtomicBool>) -> Result<(),
         }
     };
     out.log(LogLevel::Info, Say::Importing { store: root });
+    if let Some(data) = &req.mod_data
+        && super::cosmetics::selected(data).map_err(error)? != req.mods
+    {
+        return Err(error(mvs_ui::launcher::words::MODS_CHANGED));
+    }
     let report = mvs_import::mods::apply_mods(&set, &req.mods, &opts, &progress).map_err(|e| match e {
         ImportError::Cancelled => Say::Cancelled,
         e => error(e),

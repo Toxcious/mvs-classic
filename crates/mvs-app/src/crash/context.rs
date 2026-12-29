@@ -132,6 +132,7 @@ pub fn screen_line(go: &Go) -> Option<String> {
         Go::Menu(_) => "menus".to_owned(),
         Go::PreMatch(_) => "pre-match".to_owned(),
         Go::Load(start) => format!("loading {}", match_line(start)),
+        Go::Watch(_) => "loading replay".to_owned(),
         Go::Match(start) => format!("match {}", match_line(start)),
         Go::Results(_) => "results".to_owned(),
     })

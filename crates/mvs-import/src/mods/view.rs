@@ -144,7 +144,7 @@ impl LookTables<'_> {
 }
 
 /// Whether a pak has a 2024 game's IoStore files beside it (`.utoc` / `.ucas` of the same name).
-fn is_relaunch(pak: &Path) -> bool {
+pub fn is_relaunch(pak: &Path) -> bool {
     ["utoc", "ucas"].iter().any(|e| pak.with_extension(e).is_file())
 }
 

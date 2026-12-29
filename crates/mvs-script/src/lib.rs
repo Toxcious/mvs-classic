@@ -300,7 +300,9 @@ pub trait Program: Send + Sync + Debug {
 mod host;
 mod profile;
 mod runtime;
-pub use runtime::compile;
+mod world;
+pub use runtime::{compile, compile_world};
+pub use world::{Interface, WorldCommand, WorldProgram, WorldView};
 
 #[cfg(test)]
 mod tests;

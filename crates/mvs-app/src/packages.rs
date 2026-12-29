@@ -13,6 +13,7 @@ pub(crate) use rig::Samples;
 pub(crate) mod inspector;
 pub(crate) mod online;
 pub(crate) mod preflight;
+pub(crate) mod replay;
 pub(crate) mod time;
 pub(crate) mod trial;
 use crate::app::{MatchKind, Shell};
@@ -53,6 +54,8 @@ struct Manifest {
     moves: bool,
     #[serde(default)]
     simulation: Option<u8>,
+    #[serde(default)]
+    variant: Option<mvs_sim::package::Variant>,
     #[serde(default)]
     presentation: Option<u8>,
     #[serde(default)]
@@ -181,8 +184,8 @@ impl Plan {
         Ok(Self(entries.into(), Arc::new(catalog)))
     }
 
-    /// Online matches use the exact set held at pre-match, even when both picks
-    /// are built-in fighters. A lobby without a peer can start a Default match.
+    /// Online starts use the agreed roster, including a one-player lobby's
+    /// Default match. Playback uses only the picks verified against its file.
     pub fn for_start(
         sh: &Shell,
         kind: &MatchKind,
@@ -192,7 +195,9 @@ impl Plan {
         let picked = setup.players.iter().any(|p| p.character.as_deref().is_some_and(mvs_data::is_package_key));
         let allowed = matches!(kind, MatchKind::Lab { .. } | MatchKind::LocalPlay | MatchKind::Custom { .. });
         if !allowed {
-            if let Some(held) = held.filter(|_| matches!(kind, MatchKind::Online { .. } | MatchKind::Default)) {
+            if let Some(held) = held
+                .filter(|_| matches!(kind, MatchKind::Online { .. } | MatchKind::Default | MatchKind::Playback { .. }))
+            {
                 return held.select(setup);
             }
             if picked {
@@ -220,7 +225,7 @@ impl Plan {
     pub(crate) fn playing(&self, world: &mvs_sim::World) -> String {
         self.0
             .iter()
-            .filter(|e| world.players.iter().any(|&f| world.names.str(world.fighter(f).ch) == e.id))
+            .filter(|e| world.players.iter().any(|&f| mvs_sim::package::roster_key(world, f) == e.id))
             .map(|e| format!("{} {}", e.id, e.revision()))
             .collect::<Vec<_>>()
             .join(", ")
@@ -244,15 +249,15 @@ impl Plan {
         entry.slots.get(slot).and_then(Option::as_ref).and_then(|s| entry.looks.get(s)).or(entry.rig.as_ref())
     }
 
-    pub(crate) fn has_enabled(&self) -> bool {
-        !self.1.rows.is_empty()
-    }
-
     pub(crate) fn active(&self) -> bool {
         !self.0.is_empty()
     }
     pub fn contains(&self, k: &str) -> bool {
         self.0.iter().any(|e| e.id == k)
+    }
+    /// Resolve a selected variant for the store without changing the pick sent on the wire.
+    pub(crate) fn base_key(&self, k: &str) -> Option<&str> {
+        self.0.iter().find(|e| e.id == k)?.definition.variant().map(|v| v.base.as_str())
     }
     pub fn definitions(
         &self,
@@ -262,6 +267,9 @@ impl Plan {
     ) -> Result<Vec<Definition>, String> {
         if !setup.players.iter().any(|p| p.character.as_deref().is_some_and(|k| self.contains(k))) {
             return Ok(Vec::new());
+        }
+        if self.0.iter().all(|e| e.definition.variant().is_some()) {
+            return Ok(self.0.iter().map(|e| e.definition.clone()).collect());
         }
         self.mount_models(store)?;
         let base = store.base();
@@ -294,7 +302,15 @@ impl Plan {
             .collect()
     }
     pub fn roster(&self) -> Vec<mvs_ui::bundle::RosterEntry> {
-        self.1.rows.iter().map(|e| e.roster.tile(&e.id, &e.name)).collect()
+        self.1
+            .rows
+            .iter()
+            .map(|e| {
+                let mut row = e.roster.tile(&e.id, &e.name);
+                row.variant_base.clone_from(&e.base);
+                row
+            })
+            .collect()
     }
 }
 
@@ -307,8 +323,8 @@ pub(crate) struct Reload {
 /// complete candidate has been built. The carry pins these bytes through installation.
 pub(crate) fn prepare_reload(sh: &Shell, start: &crate::app::MatchStart) -> Result<Reload, String> {
     let candidate = Plan::installed(&sh.data, true)?.select(&start.setup)?;
-    let prepared = if start.layout.is_some() || start.map.as_deref().is_some_and(mvs_stage::is_custom_map) {
-        // Custom layouts install on the frame thread, just like an ordinary Lab pick.
+    let prepared = if start.layout.is_some() {
+        // The developer's layout is outside the installed library.
         crate::prepare::check_lab_pick(sh, start, &candidate)?;
         None
     } else {

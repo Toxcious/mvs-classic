@@ -60,8 +60,7 @@ pub struct PreMatchPlayer {
     pub net_cosmetics: Option<mvs_protocol::online::PlayerCosmetics>,
 }
 
-/// What the pre-match screen is given (offline: the queue's and the online fields are
-/// not here yet).
+/// What the pre-match screen is given.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PreMatchSetup {
     pub players: Vec<PreMatchPlayer>,
@@ -83,8 +82,10 @@ pub struct PreMatchSetup {
     pub net: Option<crate::menu::online::PreMatchNet>,
     /// (the port's own) A single-player mode's screen: the mode's title (`SoloMode`). None: the build's layouts.
     pub solo: Option<SoloMode>,
-    /// For online lobbies and queues, exactly the enabled gameplay packages. Offline the roster decides.
+    /// The local offers before a search, the shared fighters after a match was found or a lobby joined.
     pub fighters: Vec<String>,
+    /// A found match needs new picks because a queued fighter wasn't shared.
+    pub repick: bool,
 }
 
 /// (the port's own) The solo layout of a single-player mode (Waves): the local player alone with no opposing side,
@@ -143,7 +144,11 @@ pub enum PreMatchCall {
 
 /// A preview's fighter as the level takes it: None for a fighter the port has no data for.
 pub fn spec_of(c: &RosterEntry, skin: &str, team: u8) -> Option<PreviewSpec> {
-    c.fighter.as_ref().map(|key| PreviewSpec { key: key.clone(), skin: skin.to_string(), team })
+    c.variant_base.as_ref().or(c.fighter.as_ref()).map(|key| PreviewSpec {
+        key: key.clone(),
+        skin: skin.to_string(),
+        team,
+    })
 }
 
 impl LocalLobby {
@@ -181,6 +186,7 @@ impl LocalLobby {
             arcade: None,
             solo: None,
             fighters: Vec::new(),
+            repick: false,
         }
     }
 

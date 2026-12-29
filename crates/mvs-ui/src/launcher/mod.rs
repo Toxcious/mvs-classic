@@ -14,6 +14,7 @@ pub mod draw;
 mod edit;
 pub mod fonts;
 pub mod import_view;
+mod library;
 pub mod mods;
 pub mod notes;
 pub mod paint;
@@ -24,6 +25,7 @@ pub mod words;
 use std::path::PathBuf;
 
 use mvs_render::gpu::{Gpu, Texture};
+use mvs_settings::ModTab;
 
 use self::draw::{Canvas, Pointer, fit};
 use self::fonts::Fonts;
@@ -342,15 +344,13 @@ pub struct FighterView {
     pub replace: Option<FighterSwap>,
     pub rows: Vec<FighterRow>,
 }
-#[cfg(feature = "custom-fighters")]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FighterName {
     pub name: String,
     pub creator: String,
     pub version: u32,
 }
-/// Two fighters of one id: anyone can give theirs the id of another's.
-#[cfg(feature = "custom-fighters")]
+/// Two versions with one id. Anyone can give a mod the id of another creator's.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FighterSwap {
     pub old: FighterName,
@@ -379,6 +379,64 @@ pub enum FighterAction {
     Cancel,
 }
 
+/// One category of gameplay mods. The launcher owns validation and file changes.
+#[derive(Debug, Default, PartialEq)]
+pub struct LibraryView {
+    pub on: bool,
+    pub checking: bool,
+    pub notes: Vec<Note>,
+    pub replace: Option<FighterSwap>,
+    pub rows: Vec<LibraryRow>,
+}
+
+impl Clone for LibraryView {
+    fn clone(&self) -> Self {
+        Self {
+            on: self.on,
+            checking: self.checking,
+            notes: self.notes.clone(),
+            replace: self.replace.clone(),
+            rows: self.rows.clone(),
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        // The launcher refreshes these every frame. Reuse unchanged rows and strings between scans.
+        self.on = source.on;
+        self.checking = source.checking;
+        if self.rows != source.rows {
+            self.rows.clone_from(&source.rows);
+        }
+        if self.notes != source.notes {
+            self.notes.clone_from(&source.notes);
+        }
+        if self.replace != source.replace {
+            self.replace.clone_from(&source.replace);
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LibraryRow {
+    pub id: String,
+    pub name: String,
+    pub detail: String,
+    pub on: bool,
+    pub included: bool,
+    pub managed: bool,
+    /// A failed check blocks enabling this entry. Its owner can still turn it off.
+    pub problem: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LibraryAction {
+    Master,
+    Toggle(String),
+    Remove(String),
+    Confirm,
+    Cancel,
+}
+
 /// What the launcher shows this frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Model {
@@ -399,8 +457,12 @@ pub struct Model {
     /// (the port's own) The Mods page over Home, and Home's "N mods on".
     pub mods: mods::ModsView,
     pub adding_mod: bool,
+    /// A ZIP copied into the library is offered once, before extraction.
+    pub archive: Option<String>,
     #[cfg(feature = "custom-fighters")]
     pub fighters: FighterView,
+    pub stages: LibraryView,
+    pub rules: LibraryView,
 }
 
 /// The player's choices.
@@ -482,8 +544,11 @@ pub enum Action {
     BetaTyped(String),
     /// (the port's own) The Mods page opened: the app looks at the folder at once.
     ModsOpened,
+    InstallArchive(bool),
     #[cfg(feature = "custom-fighters")]
     Fighters(FighterAction),
+    Stages(LibraryAction),
+    Rules(LibraryAction),
     /// The "Use mods" switch, a mod's switch (its file), a mod moved to a place of the list.
     ToggleUseMods,
     ToggleMod(String),
@@ -574,8 +639,9 @@ struct PageState {
     /// being dragged, the pointer's button last frame (a press starts a drag).
     mods: bool,
     remove_mod: Option<String>,
-    #[cfg(feature = "custom-fighters")]
-    cosmetic_tab: bool,
+    mod_tab: ModTab,
+    mod_cursor: library::Cursor,
+    mod_review: Option<(ModTab, FighterSwap)>,
     mods_scroll: f32,
     drag: Option<Drag>,
     was_down: bool,
@@ -802,6 +868,7 @@ impl LauncherUi {
     /// Show or close the Mod Library and clear transient row interactions.
     pub fn open_mods(&mut self, open: bool) {
         self.page.remove_mod = None;
+        self.page.mod_cursor = library::Cursor::default();
         self.page.mods = open;
         self.page.mods_scroll = 0.0;
         self.page.drag = None;
@@ -812,14 +879,12 @@ impl LauncherUi {
         }
     }
 
-    #[cfg(feature = "custom-fighters")]
-    pub fn cosmetic_tab(&self) -> bool {
-        self.page.cosmetic_tab
+    pub fn mod_tab(&self) -> ModTab {
+        self.page.mod_tab
     }
 
-    #[cfg(feature = "custom-fighters")]
-    pub fn set_cosmetic_tab(&mut self, cosmetic: bool) {
-        self.page.cosmetic_tab = cosmetic;
+    pub fn set_mod_tab(&mut self, tab: ModTab) {
+        self.page.select_mod_tab(tab);
     }
 
     #[cfg(feature = "custom-fighters")]
@@ -902,11 +967,21 @@ impl LauncherUi {
         t: f64,
     ) -> Result<Vec<Action>> {
         let (size, s) = fit([target.desc.size[0], target.desc.size[1]]);
-        let pointer = Pointer { at: pointer.at.map(|p| [p[0] / s, p[1] / s]), ..pointer };
+        let mut pointer = Pointer { at: pointer.at.map(|p| [p[0] / s, p[1] / s]), ..pointer };
+        let mut out = Vec::new();
         if !self.page.mods {
             self.page.remove_mod = None;
+            self.page.mod_cursor = library::Cursor::default();
+            self.page.mod_review = None;
         }
-        if keys.contains(&"Escape") {
+        if self.page.mods && m.screen == Screen::Home {
+            if self.page.review_changed(m) {
+                // A click intended for the previous frame must not accept a replacement.
+                pointer.click = false;
+            } else {
+                self.page.mod_keys(m, keys, pointer, &mut out);
+            }
+        } else if keys.contains(&"Escape") {
             self.page.escape(tree_fort_enabled());
         }
         if self.page.note.is_some_and(|k| k >= m.notes.len()) {
@@ -966,9 +1041,12 @@ impl LauncherUi {
             pressed: pointer.down && !self.page.was_down,
             bar: self.page.bar.take(),
         };
-        let mut out = Vec::new();
         self.page.type_into(m, keys, typed, t, &mut out);
         screens::page(&mut c, m, &mut self.page, &self.stars, &mut out);
+        if self.page.mods {
+            self.page.mods_scroll = (self.page.mods_scroll + self.page.mod_cursor.adjust).max(0.);
+            self.page.mod_cursor.adjust = 0.;
+        }
         self.hand = c.hand;
         // (a bar let go of is dropped)
         self.page.bar = c.bar.filter(|_| pointer.down);
@@ -1027,12 +1105,16 @@ mod navigation_tests {
     use super::{Focus, Gpu, HomeState, LauncherUi, Model, PageState, Pointer, Screen, Texture, tree_fort_enabled};
 
     fn launcher() -> Option<(Gpu, Texture, LauncherUi)> {
-        use mvs_d3d::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
-        use mvs_render::gpu::{TexDesc, TexKind, TexViews};
-
         if !tree_fort_enabled() {
             return None;
         }
+        launcher_for_current_layout()
+    }
+
+    fn launcher_for_current_layout() -> Option<(Gpu, Texture, LauncherUi)> {
+        use mvs_d3d::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
+        use mvs_render::gpu::{TexDesc, TexKind, TexViews};
+
         let Ok(gpu) = Gpu::new(None, false) else {
             eprintln!("No GPU for the launcher navigation check");
             return None;
@@ -1154,7 +1236,7 @@ mod navigation_tests {
             version: 1,
             on: true,
         });
-        // At this width the online and recording notice takes two lines.
+        // At this width the fighter availability notice takes two lines.
         let row = 330.;
         m.fighters.on = false;
         assert!(click(&m, 1030., row).is_empty());
@@ -1176,18 +1258,20 @@ mod navigation_tests {
         m.mods.rows.push(ModRow { file: "a.pak".into(), on: true, ..Default::default() });
         m.mods.applied = Applied::Pending;
         ui.open_mods(true);
-        ui.set_cosmetic_tab(true);
+        ui.set_mod_tab(super::ModTab::Cosmetics);
         ui.frame(&gpu, &target, &m, Pointer::default(), &[], &[], 0.).unwrap();
         let mut click = |m: &Model, x, y| {
             let p = Pointer { at: Some([x, y]), click: true, ..Pointer::default() };
             ui.frame(&gpu, &target, m, p, &[], &[], 1.).unwrap()
         };
         assert!(click(&m, 1030., 310.).is_empty());
-        assert!(click(&m, 1000., 619.).is_empty());
+        assert!(click(&m, 1000., 570.).is_empty());
+        assert_eq!(click(&m, 1000., 628.), [Action::ModdingGuide]);
         m.mods.use_mods = true;
         assert_eq!(click(&m, 1030., 310.), [Action::ToggleMod("a.pak".into())]);
         m.mods.applied = Applied::Failed("test".into());
-        assert_eq!(click(&m, 1000., 619.), [Action::PlayWithoutMods]);
+        assert_eq!(click(&m, 1000., 570.), [Action::PlayWithoutMods]);
+        assert_eq!(click(&m, 1000., 628.), [Action::ModdingGuide]);
     }
 
     #[cfg(feature = "custom-fighters")]
@@ -1202,7 +1286,7 @@ mod navigation_tests {
             .map(|name| ModRow { file: name.into(), name: name.into(), on: true, ..Default::default() })
             .collect();
         ui.open_mods(true);
-        ui.set_cosmetic_tab(true);
+        ui.set_mod_tab(super::ModTab::Cosmetics);
         ui.frame(&gpu, &target, &m, Pointer::default(), &[], &[], 0.).unwrap();
         let click = |ui: &mut LauncherUi, x, y| {
             let p = Pointer { at: Some([x, y]), click: true, ..Pointer::default() };
@@ -1214,7 +1298,7 @@ mod navigation_tests {
         assert_eq!(ui.page.remove_mod.as_deref(), Some("a.pak"));
         assert_eq!(click(&mut ui, 410., 391.), [Action::RemoveMod("a.pak".into())]);
         assert!(click(&mut ui, 500., 310.).is_empty());
-        assert!(ui.mods_open() && ui.cosmetic_tab());
+        assert!(ui.mods_open() && ui.mod_tab() == super::ModTab::Cosmetics);
         assert_eq!(click(&mut ui, 1030., 310.), [Action::ToggleMod("a.pak".into())]);
         for (down, y) in [(true, 310.), (true, 405.), (false, 405.)] {
             let p = Pointer { at: Some([500., y]), down, click: !down, ..Pointer::default() };
@@ -1227,8 +1311,8 @@ mod navigation_tests {
 
     #[cfg(feature = "custom-fighters")]
     #[test]
-    fn library_tabs_open_the_active_folder_and_reset_scroll() {
-        use super::Action;
+    fn library_tabs_share_one_folder_and_reset_scroll() {
+        use super::{Action, ModTab};
         let Some((gpu, target, mut ui)) = launcher() else { return };
         let m = Model { screen: Screen::Home, ..Model::default() };
         ui.open_mods(true);
@@ -1239,20 +1323,80 @@ mod navigation_tests {
         };
         assert_eq!(click(&mut ui, 1000., 96.), [Action::OpenModsFolder]);
         ui.page.mods_scroll = 140.;
-        assert!(click(&mut ui, 850., 152.).is_empty());
-        assert!(ui.cosmetic_tab());
+        assert!(click(&mut ui, 600., 152.).is_empty());
+        assert_eq!(ui.mod_tab(), ModTab::Cosmetics);
         assert_eq!(ui.page.mods_scroll, 0.);
         assert_eq!(click(&mut ui, 1000., 96.), [Action::OpenModsFolder]);
         assert_eq!(click(&mut ui, 800., 96.), [Action::BrowseMods]);
-        assert_eq!(click(&mut ui, 80., 295.), [Action::ModdingGuide]);
+        assert!(click(&mut ui, 80., 295.).is_empty());
+        assert_eq!(click(&mut ui, 80., 255.), [Action::CopyText(m.mods.folder.clone())]);
         ui.open_mods(false);
         ui.open_mods(true);
-        assert!(ui.cosmetic_tab());
+        assert_eq!(ui.mod_tab(), ModTab::Cosmetics);
+        for (x, tab) in [(810., ModTab::Stages), (970., ModTab::Rules)] {
+            assert!(click(&mut ui, x, 152.).is_empty());
+            assert_eq!(ui.mod_tab(), tab);
+            assert_eq!(click(&mut ui, 1000., 96.), [Action::OpenModsFolder]);
+        }
         assert!(click(&mut ui, 510., 152.).is_empty());
-        assert!(!ui.cosmetic_tab());
-        assert_eq!(click(&mut ui, 80., 295.), [Action::ModdingGuide]);
+        assert_eq!(ui.mod_tab(), ModTab::Fighters);
         assert!(click(&mut ui, 800., 96.).is_empty());
         assert_eq!(click(&mut ui, 1000., 96.), [Action::OpenModsFolder]);
+    }
+
+    #[test]
+    fn every_mod_tab_has_one_guide_link_beside_the_tip() {
+        use super::{Action, library::TABS};
+        let Some((gpu, target, mut ui)) = launcher_for_current_layout() else { return };
+        let m = Model { screen: Screen::Home, archive: Some("example.zip".into()), ..Model::default() };
+        ui.open_mods(true);
+        ui.frame(&gpu, &target, &m, Pointer::default(), &[], &[], 0.).unwrap();
+        let (right, y) = if tree_fort_enabled() { (1052., 628.) } else { (970., 589.) };
+        for &tab in TABS {
+            ui.set_mod_tab(tab);
+            let hover = Pointer { at: Some([right - 70., y]), ..Pointer::default() };
+            ui.frame(&gpu, &target, &m, hover, &["Home"], &[], 1.).unwrap();
+            assert!(ui.hand_cursor());
+            // The book, text and external arrow form a single click target.
+            for dx in [132., 70., 8.] {
+                let p = Pointer { at: Some([right - dx, y]), click: true, ..Pointer::default() };
+                assert_eq!(ui.frame(&gpu, &target, &m, p, &[], &[], 1.).unwrap(), [Action::ModdingGuide]);
+                assert_eq!(ui.mod_tab(), tab);
+                assert!(ui.mods_open());
+            }
+        }
+    }
+
+    #[test]
+    fn included_stages_only_toggle_and_managed_downloads_can_be_removed() {
+        use super::{
+            Action::{Rules, Stages},
+            LibraryAction as A, LibraryRow, ModTab,
+        };
+        let Some((gpu, target, mut ui)) = launcher() else { return };
+        let mut m = Model { screen: Screen::Home, ..Model::default() };
+        m.stages.on = true;
+        m.stages.rows.push(LibraryRow { included: true, managed: true, id: "bridge".into(), ..Default::default() });
+        m.rules.on = true;
+        m.rules.rows.push(LibraryRow { id: "rain".into(), managed: true, ..Default::default() });
+        ui.set_mod_tab(ModTab::Stages);
+        ui.open_mods(true);
+        ui.frame(&gpu, &target, &m, Pointer::default(), &[], &[], 0.).unwrap();
+        let click = Pointer { at: Some([945., 329.]), click: true, ..Pointer::default() };
+        assert!(ui.frame(&gpu, &target, &m, click, &[], &[], 1.).unwrap().is_empty());
+        assert!(ui.page.remove_mod.is_none());
+        let mut press = |keys: &[&str]| ui.frame(&gpu, &target, &m, Pointer::default(), keys, &[], 1.).unwrap();
+        assert!(press(&["Down"]).is_empty());
+        assert!(press(&["C"]).is_empty());
+        assert!(press(&["Delete"]).is_empty());
+        assert!(press(&["LeftShift", "Enter"]).is_empty());
+        assert_eq!(press(&["Enter"]), [Stages(A::Toggle("bridge".into()))]);
+        assert!(press(&["Right"]).is_empty());
+        assert_eq!(press(&["Enter"]), [Rules(A::Master)]);
+        assert!(press(&["Down"]).is_empty());
+        assert!(press(&["Delete"]).is_empty());
+        assert!(press(&["Enter"]).is_empty());
+        assert_eq!(press(&["LeftShift", "Enter"]), [Rules(A::Remove("rain".into()))]);
     }
 
     #[test]

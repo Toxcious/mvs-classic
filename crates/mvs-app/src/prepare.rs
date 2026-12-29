@@ -15,8 +15,8 @@ use mvs_audio::{MusicFlow, PreparedMusic, PreparedScope, ScopeSource};
 use mvs_data::GameData;
 use mvs_load::Panicked;
 use mvs_render::fx::Fx;
-use mvs_render::fx::surfaces::level_surfaces;
-use mvs_render::scenery::level_emitters;
+use mvs_render::fx::surfaces::{level_surfaces, stage_surfaces};
+use mvs_render::scenery::level_emitters_with;
 use mvs_render::stage::{StageJob, StagePrep};
 use mvs_render::warm::{WarmJob, WarmLists, WarmMade};
 use mvs_sim::{MatchSetup, World};
@@ -31,6 +31,92 @@ use crate::audio::{BeginOpts, MatchAudio};
 use crate::lab_setup::LabMusic;
 use crate::run::{HudInputs, HudMade, hud_inputs, hud_setup};
 
+/// A selection from the immutable catalog or a recording's private copy. The package
+/// digest covers gameplay and presentation. Shipped variants have no editable inputs.
+#[derive(Clone, Debug)]
+pub(crate) struct StagePin {
+    map: String,
+    digest: Option<String>,
+    pub layout: Arc<mvs_stage::Layout>,
+}
+
+impl PartialEq for StagePin {
+    fn eq(&self, other: &Self) -> bool {
+        self.map == other.map && self.digest == other.digest
+    }
+}
+
+impl MatchStart {
+    /// Resolve before launching a job and again when installing it. A package reference
+    /// never reaches the ordinary map fallback, even without the menu bundle.
+    pub(crate) fn stage_pin(&self, menu: Option<&mvs_ui::Bundle>) -> Result<Option<StagePin>, String> {
+        let Some(map) = self.map.as_deref().filter(|m| mvs_stage::is_custom_map(m)) else {
+            if self.agreed_stage.is_some() {
+                return Err(mvs_ui::menu::custom_text::STAGE_CHANGED.into());
+            }
+            return Ok(None);
+        };
+        let unavailable = || format!("{} {map}", mvs_ui::menu::custom_text::STAGE_UNAVAILABLE);
+        let historical = matches!(self.kind, MatchKind::Playback { .. });
+        if let Some(layout) = &self.layout {
+            // A recording may have a different revision or base from the current menu. This
+            // layout came from the private cache. Its starts are checked during composition.
+            let package = layout.replay.as_deref().ok_or_else(unavailable)?;
+            if !historical
+                || package.included()
+                || package.map != map
+                || self.stage != package.layout.base
+                || self.agreed_stage.as_ref() != Some(&package.digest)
+                || layout.key != package.layout.key
+            {
+                return Err(unavailable());
+            }
+            mvs_ui::menu::weather::check_layout(layout)?;
+            return Ok(Some(StagePin {
+                map: map.to_owned(),
+                digest: Some(package.digest.clone()),
+                layout: layout.clone(),
+            }));
+        }
+        let layout = mvs_stage::layout_of_map(map).ok_or_else(unavailable)?;
+        let package = mvs_stage::package::find(map);
+        if let Some(p) = package {
+            mvs_ui::menu::weather::check_layout(&layout)?;
+            if !historical && !mvs_ui::menu::weather::takes(&layout.base, self.weather) {
+                return Err(unavailable());
+            }
+            match self.kind {
+                MatchKind::Lab { .. }
+                | MatchKind::Custom { .. }
+                | MatchKind::LocalPlay
+                | MatchKind::Playback { .. } => {}
+                // The offline match sweep also runs the included maps as standalone matches.
+                MatchKind::Waves { .. } | MatchKind::Default if p.included() => {}
+                MatchKind::Online { .. } | MatchKind::Default if self.agreed_stage.as_ref() == Some(&p.digest) => {}
+                _ => return Err(unavailable()),
+            }
+            if !p.included()
+                && menu.is_some_and(|b| !b.match_map_fits(map, self.setup.team_style, self.setup.players.len() > 4))
+            {
+                return Err(unavailable());
+            }
+        } else if layout.variant.is_none() && !(historical && map.starts_with(mvs_stage::MAP_PREFIX)) {
+            return Err(unavailable());
+        }
+        let digest = package.map(|p| p.digest.clone());
+        if self.agreed_stage.is_some() && self.agreed_stage != digest {
+            return Err(mvs_ui::menu::custom_text::STAGE_CHANGED.into());
+        }
+        Ok(Some(StagePin { map: map.to_owned(), digest, layout: Arc::new(layout) }))
+    }
+}
+
+/// Only the original store's piece bounds can position collision, even with cosmetics enabled.
+pub(crate) fn apply_layout(data: &mut GameData, store: &mvs_store::Store, l: &mvs_stage::Layout) -> Result<(), String> {
+    let b = mvs_render::scenery::layout::PieceBounds::read(&store.base(), l).map_err(|e| e.to_string())?;
+    mvs_stage::apply(data, l, &|p| b.get(l, p)).map_err(|e| format!("the layout {}: {e}", l.key))
+}
+
 /// The inputs a prepared match was built from: a start whose key is the same takes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PrepKey {
@@ -40,6 +126,7 @@ pub struct PrepKey {
     pub seed: i32,
     /// The stage's key as the match opens it (a map resolved).
     pub stage: String,
+    pub(crate) stage_pin: Option<StagePin>,
     pub me: usize,
     pub online: bool,
     pub prefs: ViewPrefs,
@@ -114,19 +201,21 @@ struct HudJob {
     assets: Option<Arc<mvs_render::assets::Assets>>,
 }
 
-/// The key for this start. Replays use their own trace.
+/// The key for this start. Developer traces load through the trace reader.
 fn key_of(
     sh: &Shell,
     start: &MatchStart,
     level_kept: bool,
     #[cfg(feature = "custom-fighters")] pinned: Option<&crate::packages::Plan>,
 ) -> Option<PrepKey> {
-    if matches!(start.kind, MatchKind::Replay { .. } | MatchKind::Playback { .. }) {
+    if matches!(start.kind, MatchKind::Replay { .. }) {
         return None;
     }
-    let stage = match &start.map {
-        Some(m) => crate::run::stage_of_map(sh, m, start.stage.clone()),
-        None => start.stage.clone(),
+    let stage_pin = start.stage_pin(sh.ui.as_ref().map(|u| u.menu.as_ref())).ok()?;
+    let stage = match (&stage_pin, &start.map) {
+        (Some(pin), _) => pin.layout.base.clone(),
+        (_, Some(m)) => crate::run::stage_of_map(sh, m, start.stage.clone()),
+        (_, None) => start.stage.clone(),
     };
     Some(PrepKey {
         #[cfg(feature = "custom-fighters")]
@@ -137,6 +226,7 @@ fn key_of(
         setup: start.setup.clone(),
         seed: start.seed,
         stage,
+        stage_pin,
         me: start.me,
         online: matches!(start.kind, MatchKind::Online { .. }),
         prefs: crate::run::view_prefs(&sh.settings.ui),
@@ -144,7 +234,7 @@ fn key_of(
     })
 }
 
-/// Custom stages have no background job. Check contacts and effects against
+/// A developer layout has no background job. Check contacts and effects against
 /// the store before releasing the current Lab so bind errors are recoverable too.
 #[cfg(feature = "custom-fighters")]
 pub(crate) fn check_lab_pick(sh: &Shell, start: &MatchStart, plan: &crate::packages::Plan) -> Result<(), String> {
@@ -170,11 +260,26 @@ impl PrepKey {
         let keys = mvs_sim_trace::keys_of(&self.setup);
         let refs = keys.iter().map(String::as_str);
         #[cfg(feature = "custom-fighters")]
-        let refs = refs.filter(|k| !self.packages.contains(k));
+        let refs = refs.filter_map(|k| if self.packages.contains(k) { self.packages.base_key(k) } else { Some(k) });
         GameData::load(store, &refs.collect::<Vec<_>>(), &self.stage)
     }
 
     pub(crate) fn bind(&self, data: GameData, _store: &mvs_store::Store) -> Result<World, String> {
+        // A replay launched from a file may have no menu. Validate the composed
+        // collision here too, before either kind of fighter can spawn.
+        if let Some(pin) = &self.stage_pin
+            && pin.map.starts_with(mvs_stage::package::MAP_PREFIX)
+            && (data.stage.name != pin.layout.stage_name()
+                || mvs_stage::package::for_stage(&data.stage).map(|p| &p.digest) != pin.digest.as_ref()
+                || !mvs_ui::bundle::small_starts(&data.stage)
+                || (self.setup.players.len() > 4
+                    && !mvs_sim::world::starts::big_match_starts_ok(
+                        &data.stage,
+                        mvs_sim::setup::start_style(&self.setup),
+                    )))
+        {
+            return Err(format!("{} {}", mvs_ui::menu::custom_text::STAGE_UNAVAILABLE, pin.map));
+        }
         #[cfg(feature = "custom-fighters")]
         let mut data = data;
         #[cfg(feature = "custom-fighters")]
@@ -202,7 +307,7 @@ impl PrepareJob {
     }
 
     /// The job of `start` on the shell's store, renderer, sound and UI; `level_kept`: the level the match before
-    /// leaves goes on (a Lab fighter change). None for a replay or without an open store.
+    /// leaves goes on (a Lab fighter change). None for a developer trace or without an open store.
     pub fn of(sh: &Shell, start: &MatchStart, level_kept: bool) -> Option<PrepareJob> {
         Self::with_packages(
             sh,
@@ -219,8 +324,8 @@ impl PrepareJob {
         level_kept: bool,
         #[cfg(feature = "custom-fighters")] pinned: Option<&crate::packages::Plan>,
     ) -> Option<Self> {
-        // (a custom stage's match is loaded on the frame thread, its parts with the layout: `MatchLoop::new`)
-        if start.layout.is_some() || start.map.as_deref().is_some_and(mvs_stage::is_custom_map) {
+        // Developer layouts are deliberately outside the package catalog.
+        if start.layout.is_some() && !matches!(start.kind, MatchKind::Playback { .. }) {
             return None;
         }
         let key = key_of(
@@ -233,16 +338,20 @@ impl PrepareJob {
         // (what the job looks up is the new match's: the install's trim lets the rest go)
         sh.begin_load();
         let store = sh.store()?.clone();
-        let stage = sh.renderer.as_ref().filter(|_| !key.level_kept).map(|r| r.stage_job(&key.stage));
+        let layout = key.stage_pin.as_ref().map(|p| p.layout.clone());
+        let stage =
+            sh.renderer.as_ref().filter(|_| !key.level_kept).map(|r| r.stage_job_with(&key.stage, layout.clone()));
         let warm = sh.renderer.as_ref().map(|r| r.warm_job((!key.level_kept).then_some(key.stage.as_str())));
         let scenery_events = match (&sh.renderer, key.level_kept) {
+            _ if layout.as_ref().is_some_and(|l| l.blank) => Some(Vec::new()),
             (Some(r), true) => Some(r.scenery_sound_events()),
             _ => None,
         };
         let net_me = if key.online { i32::try_from(key.me).ok() } else { None };
-        // (the port's own weather as `MatchLoop::new` resolves it: a job's match is on no custom map, so the pick is
-        // the start's, or `--weather`)
-        let pick = sh.weather.unwrap_or(start.weather);
+        let own = layout
+            .as_deref()
+            .map_or_else(Default::default, |l| mvs_ui::menu::weather::map_own(l.time.as_deref(), l.sky.as_deref()));
+        let pick = mvs_ui::menu::weather::with_map_default(sh.weather.unwrap_or(start.weather), own);
         let stage_key = mvs_render::stage::stage_key(&key.stage);
         let (time, precip) =
             mvs_ui::menu::weather::resolve(pick, &stage_key, mvs_ui::menu::weather::weather_seed(key.seed));
@@ -276,7 +385,11 @@ impl PrepareJob {
             laps.push((name, (now - t).as_secs_f64() * 1e3));
             t = now;
         };
-        let data = key.data(&store).map_err(|e| e.to_string())?;
+        let mut data = key.data(&store).map_err(|e| e.to_string())?;
+        let layout = key.stage_pin.as_ref().map(|p| p.layout.as_ref());
+        if let Some(l) = layout {
+            apply_layout(&mut data, &store, l)?;
+        }
         lap("data", &mut laps);
         let world = key.bind(data, &store)?;
         lap("world", &mut laps);
@@ -297,8 +410,13 @@ impl PrepareJob {
         fx.set_local(key.me, key.online);
         fx.team_skins = team_skins;
         if !key.level_kept {
-            let emitters = level_emitters(&store, &key.stage).map_err(|e| e.to_string())?;
-            let surfaces = level_surfaces(&store, &key.stage).map_err(|e| e.to_string())?;
+            let emitters = level_emitters_with(&store, &key.stage, layout).map_err(|e| e.to_string())?;
+            let surfaces = if let Some(l) = layout {
+                fx.snowy = l.snowy;
+                stage_surfaces(&world.data.stage)
+            } else {
+                level_surfaces(&store, &key.stage).map_err(|e| e.to_string())?
+            };
             fx.begin_level(&emitters, surfaces).map_err(|e| e.to_string())?;
         }
         lap("fx", &mut laps);
@@ -504,6 +622,48 @@ fn ended(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stage_selection_rejects_missing_or_unagreed_packages_before_loading() {
+        let mut start = MatchStart::new(crate::run::default_setup(), MatchKind::LocalPlay, 42);
+        assert!(start.stage_pin(None).unwrap().is_none());
+        start.map = Some("map_stage_missing".into());
+        assert!(start.stage_pin(None).is_err());
+        start.map = Some("map_custom_moonbridge".into());
+        let pin = start.stage_pin(None).unwrap().unwrap();
+        assert_eq!(pin.layout.base, "m011");
+        assert_eq!(start.offline_rematch().unwrap().stage_pin(None).unwrap().as_ref(), Some(&pin));
+        start.kind = MatchKind::Online { net: None };
+        assert!(start.stage_pin(None).is_err());
+        start.agreed_stage = Some("old".into());
+        assert!(start.stage_pin(None).is_err());
+        start.agreed_stage.clone_from(&pin.digest);
+        assert_eq!(start.stage_pin(None).unwrap(), Some(pin));
+        start.map = Some("map_normal".into());
+        assert!(start.stage_pin(None).is_err(), "a package cannot be replaced by a stock map");
+    }
+
+    #[test]
+    fn a_replay_stage_never_opens_as_a_new_match() {
+        use mvs_stage::package;
+        let folder = std::env::temp_dir().join(format!("mvs-stage-pin-{}", std::process::id()));
+        package::landing(&folder, "archived_landing", "Previous Landing").unwrap();
+        let p = package::load(&folder).unwrap();
+        let mut start = MatchStart::new(crate::run::default_setup(), MatchKind::Playback { file: None }, 42);
+        start.map = Some(p.map.clone());
+        start.stage.clone_from(&p.layout.base);
+        start.layout = Some(package::replay(&folder, &p.map, &p.digest, &p.layout.base).unwrap());
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(start.stage_pin(None).is_err(), "a playback needs the recorded digest");
+        start.agreed_stage = Some(p.digest.clone());
+        let pin = start.stage_pin(None).unwrap().unwrap();
+        assert_eq!(pin.digest.as_ref(), Some(&p.digest));
+        assert!(package::find(&p.map).is_none());
+        start.kind = MatchKind::LocalPlay;
+        assert!(start.stage_pin(None).is_err());
+        start.kind = MatchKind::Online { net: None };
+        assert!(start.stage_pin(None).is_err());
+    }
 
     #[test]
     fn a_failed_load_loads_again_and_a_panicked_one_is_given_up() {

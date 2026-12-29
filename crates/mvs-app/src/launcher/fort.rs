@@ -38,8 +38,8 @@ impl Shot {
     }
 }
 
-fn render(dir: &Path) -> Result<Shot, Error> {
-    let store = mvs_store::Store::open(dir)?;
+fn render(dir: &Path, data: &Path) -> Result<Shot, Error> {
+    let store = crate::import::cosmetics::open(dir, data)?;
     let textures = store.kind("texture")?;
     let portrait = |name: &str| -> Result<Portrait, Error> {
         let path = textures.paths().find(|p| p.ends_with(name)).ok_or_else(|| format!("missing portrait {name}"))?;
@@ -49,15 +49,9 @@ fn render(dir: &Path) -> Result<Shot, Error> {
     let jake = portrait(".FullPortrait_C005_S00")?;
     let rail = [portrait(".FullPortrait_Velma").ok(), portrait(".FullPortrait_C020").ok()];
     let news = portrait(".FullPortrait_TomAndJerry").ok();
-    // (the mods' packs too: the store opens with its mod layer over it)
-    let layer: Vec<String> =
-        store.mods_layer().into_iter().flat_map(|l| l.kinds.iter().map(|(k, r)| format!("{k}={}", r.file))).collect();
     let shot = format!("{SHOT_VERSION} {W} {H}");
-    let file = crate::map_pictures::file(
-        store.dir(),
-        PICTURE,
-        &crate::map_pictures::store_key(&store, &[PICTURE, &shot, &layer.join(",")]),
-    );
+    let file =
+        crate::map_pictures::file(store.dir(), PICTURE, &crate::map_pictures::store_key(&store, &[PICTURE, &shot]));
     let cached = mvs_render::image::read_png(&file).ok().filter(|(w, h, _)| [*w, *h] == [W, H]);
     let pixels = match cached {
         Some((_, _, pixels)) => pixels,
@@ -120,9 +114,9 @@ fn draw(store: &mvs_store::Store) -> Result<Vec<u8>, Error> {
 
 pub(super) struct Worker(Option<Receiver<Shot>>);
 impl Worker {
-    pub(super) fn start(dir: PathBuf) -> std::io::Result<Self> {
+    pub(super) fn start(dir: PathBuf, data: PathBuf) -> std::io::Result<Self> {
         let (tx, rx) = mpsc::channel();
-        std::thread::Builder::new().name("Tree Fort Home".into()).spawn(move || match render(&dir) {
+        std::thread::Builder::new().name("Tree Fort Home".into()).spawn(move || match render(&dir, &data) {
             Ok(shot) => {
                 let _ = tx.send(shot);
             }

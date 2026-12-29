@@ -1,4 +1,5 @@
-//! Matchmaking and lobbies send one complete enabled set at admission.
+//! A lobby pins the enabled set at admission. Queue admission offers the player's
+//! own roster, then queue.found pins just the shared gameplay identities.
 //! The wire carries gameplay identities only, never the player's files.
 
 use super::{ClientMessage, OnlineHub, PartyCmd, ServerMessage};
@@ -163,7 +164,10 @@ impl OnlineHub {
     fn admit(&mut self, mut m: ClientMessage, rows: Result<Vec<FighterRow>, String>) {
         let (target, queue) = match &mut m {
             ClientMessage::LobbyJoin { fighters, .. } | ClientMessage::LobbyEnter { fighters, .. } => (fighters, false),
-            ClientMessage::QueueJoin { fighters, .. } => (fighters, true),
+            ClientMessage::QueueJoin { fighters, stages, stock, modes, character, skin, backup, .. } => {
+                self.prepare_queue_mods(modes, character, skin, backup.as_deref(), stages, stock);
+                (fighters, true)
+            }
             _ => return,
         };
         match rows {
@@ -173,6 +177,12 @@ impl OnlineHub {
                     eprintln!("mvs: online: {} custom fighters enabled", rows.len());
                 }
                 target.clone_from(&rows);
+                if queue {
+                    // Page links aren't used in matchmaking. Keep the bounded ticket small.
+                    for row in target {
+                        row.page.clear();
+                    }
+                }
                 self.admission.pool = FighterPool::Ready(rows.clone());
                 self.admission.sent = Some(rows);
                 self.send_now(&m);
@@ -247,9 +257,12 @@ mod tests {
             ClientMessage::LobbyEnter { compat: "a".into(), fighters: Vec::new() },
             ClientMessage::LobbyJoin { compat: "b".into(), fighters: Vec::new(), lobby: "x".into() },
             ClientMessage::QueueJoin {
+                stages: Vec::new(),
+                stock: [0; 4],
                 modes: vec![QueueMode::OneVOne],
                 character: row().id,
                 skin: String::new(),
+                backup: None,
                 compat: "c".into(),
                 fighters: Vec::new(),
                 loadout: None,

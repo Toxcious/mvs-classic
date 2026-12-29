@@ -7,6 +7,33 @@ pub mod local;
 /// The custom lobby's start blocker of a match whose enabled maps hold none of it (a big match's, or teams on 1 vs 1
 /// maps), in the words of the build's "Too many players for selected game mode".
 pub const BLOCKER_NO_BIG_MAP: &str = "Too many players for selected maps";
+pub const MATCH_CONTENT_CHANGED: &str = "Check that the stage and rules match the lobby";
+pub const STAGE_LIMIT: &str = "Choose up to 64 stages for an online game";
+pub const STAGES_PENDING: &str = "Checking stages and rules";
+pub const KEEP_SHARED: &str = "Keep shared stages";
+pub const CHANGE_STAGES: &str = "Choose stages";
+pub const NO_SHARED: &str = "Choose a standard stage or change the rules";
+pub const STAGE_CONFLICTS: &str = "Stage compatibility";
+pub const REVIEW_STAGES: &str = "Review stages";
+pub const BACK_TO_LOBBY: &str = "Back";
+
+pub fn mod_check(player: &str, item: &str, needed: Option<&str>, status: &mvs_protocol::agreement::Check) -> String {
+    use mvs_protocol::agreement::Check;
+    match status {
+        Check::Checking => format!("{player} is checking {item}"),
+        Check::Missing => format!("{player} needs {item} · Get it from the creator"),
+        Check::Disabled => format!("{player} disabled {item} · Enable it in the launcher"),
+        Check::Invalid => format!("{player} · Check the files for {item} in the launcher"),
+        Check::Unsupported => format!("{player} · Check teams, stage and rules for {item}"),
+        Check::Different(installed) => {
+            let installed = installed.get(..10).unwrap_or(installed);
+            let need = needed.and_then(|s| s.get(..10)).unwrap_or_default();
+            format!("{player} has {item} {installed} · Get {need} from the creator")
+        }
+        Check::Available => String::new(),
+    }
+}
+
 /// The custom lobby's start blocker while every human is a spectator: a match of bots alone has nobody to play it.
 pub const BLOCKER_NO_PLAYER: &str = "At least one player must be in the match";
 
@@ -107,6 +134,23 @@ pub const CHAOS_WHEEL: &str = "Chaos Wheel";
 /// The Experimental page's sections (custom_settings `Section`; Mutators is `MUTATOR`).
 pub const SECTION_DEFENSE: &str = "Defense";
 pub const SECTION_MATCH: &str = "Match";
+pub const RULE_SECTION: &str = "Custom rules";
+pub const RULE_PICK: &str = "Mode and mutators";
+pub const RULE_CLEAR: &str = "Clear selection";
+pub const RULE_UNAVAILABLE: &str = "Missing or different rules";
+pub const RULE_MODE_REQUIRES: &str = "Custom modes need two teams, a timer and stocks off.";
+pub const RULE_MAP_REQUIRES: &str = "Select stages with the zones your custom rules need.";
+pub const RULE_LIMIT: &str = "Choose up to four custom rules.";
+pub fn rule_choice(name: &str, mode: bool, zone: Option<&str>) -> String {
+    let kind = if mode { "Mode" } else { "Mutator" };
+    match zone {
+        Some(zone) => format!("{kind} · {name} (needs {zone})"),
+        None => format!("{kind} · {name}"),
+    }
+}
+pub fn rule_count(n: usize) -> String {
+    format!("{n} rules")
+}
 /// The Chaos Wheel page's rows.
 pub const WHEEL_TIME: &str = "Time per Change";
 pub const WHEEL_WARNING: &str = "Warning";
@@ -538,19 +582,27 @@ pub const NO_PLAYERS_ONLINE: &str = "No players are currently online";
 pub const NO_PLAYERS_AVAILABLE: &str = "NO PLAYERS AVAILABLE";
 pub const INVITE_HINT: &str = "Players can only be invited if they are online and not already in a party.";
 pub const ROOM_SETTINGS: &str = "ROOM SETTINGS";
-/// Online admission compares gameplay only. Cosmetic mods stay local.
+/// Fighter compatibility compares gameplay only. Cosmetic mods stay local.
 pub const CUSTOM_FIGHTERS: &str = "Custom Fighters";
 pub const MODDED_MODE: &str = "Modded";
 pub const FIGHTER_FAILED: &str = "The match stopped because a custom fighter could not run.";
+pub const MOD_SCRIPT_FAILED: &str = "The match stopped because a mod script could not run.";
 pub const FIGHTER_QUEUE_ERROR: &str =
-    "To play together, enable the same custom fighters with matching gameplay files. Check Mods in the launcher.";
+    "The game couldn't verify the fighters for this match. Check Mods in the launcher.";
 pub const FIGHTER_JOIN_ERROR: &str = "To join, enable the same custom fighters with matching gameplay files.";
 pub const FIGHTERS_CHECKING: &str = "Checking fighters...";
 pub const FIGHTERS_INVALID: &str = "Check fighter files";
 pub const ORIGINAL_POOL: &str = "Original roster";
-pub const ORIGINAL_SEARCH: &str = "You can match with players who have no custom fighters enabled.";
-pub const CUSTOM_SEARCH: &str = "You can match only with players who have this same set and matching gameplay files.";
-pub const RESTORE_ORIGINAL: &str = "To use the original roster, turn off Use custom fighters in Mods and restart.";
+pub const SHARED_SEARCH: &str = "You can match with anyone. Custom fighters and stages are available when everyone \
+    has them enabled. Fighter gameplay files and stage files must match. If you choose a custom fighter, pick a \
+    backup from the original roster too. You'll play as your backup if your first pick isn't available to everyone.";
+pub const SHARED_PICK: &str = "Next, choose a backup fighter.";
+pub const CHOOSE_BACKUP: &str = "Choose a Backup";
+pub const BACKUP_HINT: &str = "Used only if your first pick isn't shared.";
+pub fn backup_selected(name: &str) -> String {
+    format!("Using your backup, {name}.")
+}
+pub const PICK_AGAIN: &str = "Match found! A fighter isn't shared. Pick again.";
 pub fn fighter_problem(why: &str) -> String {
     format!("Check Mods in the launcher. {why}")
 }
@@ -704,6 +756,8 @@ pub const MATCH_START_CANCELLED: &str = "the host cancelled the start";
 
 /// A match or a Lab whose load failed on the loader (a panic, reported): back at the menus.
 pub const MATCH_NOT_LOADED: &str = "The match could not load.";
+pub const STAGE_UNAVAILABLE: &str = "This stage is unavailable for this match. Check Mods in the launcher.";
+pub const STAGE_CHANGED: &str = "The selected stage changed. Select it again in the lobby.";
 
 // A join link (mvsclassic://join/<code>) that came while online play is held (the gate): it waits, then joins.
 pub const LINK_HELD: &str = "The join link waits until online play is on.";
@@ -746,6 +800,16 @@ pub const ACTIVITY_NO_ONE: &str = "No one in matchmaking";
 // The stage select screen (the port's own; menu/screens/stage_select). A stage's name is its MapData's display name
 // from the player's text; these are the screen's own words.
 pub const STAGE_SELECT: &str = "Stage Select";
+pub const STAGE_SEARCH: &str = "Search title or creator";
+pub const STAGE_DOWNLOADS: &str = "Downloaded";
+pub const STAGE_ALL: &str = "All stages";
+pub const STAGE_NO_RESULTS: &str = "No stages found";
+pub fn stage_pick_count(count: usize) -> String {
+    format!("{count} selected")
+}
+pub fn stage_more(count: usize) -> String {
+    format!("+{count} more")
+}
 pub const STAGE_WORD: &str = "Stage";
 /// The two picks of a stage's look, its time of day (day, sunset, night) and its weather (clear, rain, thunder,
 /// snow): each row's name on the screen's top bar and its hint.
@@ -856,12 +920,8 @@ pub fn match_time(seconds: u32) -> String {
 pub const REPLAYS_BUTTON: &str = "REPLAYS";
 pub const REPLAYS_TITLE: &str = "REPLAYS";
 pub const REPLAYS_EMPTY: &str = "No replays yet";
-/// The modes recorded and the effect of enabling custom fighters.
-pub const REPLAYS_EMPTY_HINT: &str = if cfg!(feature = "custom-fighters") {
-    "Versus, Local Play, Custom Games and online play are recorded.\nReplays are off while custom fighters are enabled."
-} else {
-    "Versus, Local Play, Custom Games and online play are recorded."
-};
+/// The modes recorded and how to watch a modded match.
+pub const REPLAYS_EMPTY_HINT: &str = "Versus, Local Play, Custom Games and online play are recorded.\nModded replays need the same versions of the mods used.";
 /// The header's count beside the title.
 pub fn replays_count(n: usize) -> String {
     format!("{n} {}", if n == 1 { "REPLAY" } else { "REPLAYS" })
@@ -889,6 +949,53 @@ pub const REPLAY_DELETE_BODY: &str = "This permanently deletes the replay.";
 pub const REPLAY_OTHER_VERSION: &str = "Made on another version";
 /// The tag of a replay whose map the game no longer has.
 pub const REPLAY_MAP_GONE: &str = "Map no longer in the game";
+pub const REPLAY_MOD_REQUIRED: &str = "Check mods";
+pub const REPLAY_MOD_INVALID: &str = "The replay’s mod details don’t match its format.";
+pub const REPLAY_RULE_INVALID: &str = "This replay has invalid rules or incompatible rule settings.";
+pub const REPLAY_FIGHTER_INVALID: &str = "The fighter details don’t match the picks in this replay.";
+pub const REPLAY_FIGHTERS_UNSUPPORTED: &str = "This game version can’t play replays with custom fighters.";
+
+pub fn replay_rule_missing(id: &str, digest: &str) -> String {
+    let needed = digest.get(..12).unwrap_or(digest);
+    format!(
+        "This replay needs rule {id} ({needed}). Install that version, turn it on in the launcher and restart the game."
+    )
+}
+
+pub fn replay_fighter_missing(id: &str, digest: &str) -> String {
+    let needed = digest.get(..12).unwrap_or(digest);
+    format!(
+        "This replay needs fighter {id} ({needed}). Install that version, turn it on in the launcher and restart the game."
+    )
+}
+pub const REPLAY_WATCH_FAILED: &str = "CAN’T PLAY REPLAY";
+pub const REPLAY_UNREADABLE: &str = "Check that the replay file is still in the folder.";
+pub const REPLAY_STAGE_INVALID: &str = "This replay has incomplete or conflicting stage details.";
+
+pub fn replay_stage_disabled(id: &str) -> String {
+    format!("Turn on {id} under Mods → Stages in the launcher and restart the game.")
+}
+
+pub fn replay_stage_review(id: &str) -> String {
+    format!(
+        "The files for {id} changed or could not be read. Check Mods → Stages in the launcher and restart the game."
+    )
+}
+
+pub fn replay_stage_missing(id: &str, digest: &str) -> String {
+    let needed = digest.get(..12).unwrap_or(digest);
+    format!("Install {id} ({needed}), turn it on in the launcher and restart the game.")
+}
+
+pub fn replay_stage_changed(id: &str, digest: &str, installed: &str) -> String {
+    let needed = digest.get(..12).unwrap_or(digest);
+    let have = installed.get(..12).unwrap_or(installed);
+    format!("{id} needs {needed}. You have {have}. Install the recorded version and restart the game.")
+}
+
+pub fn replay_stage_api(id: &str, api: &str) -> String {
+    format!("Play this replay on a game version that supports {api} for {id}.")
+}
 /// A row's modes.
 pub const REPLAY_VERSUS: &str = "Versus";
 pub const REPLAY_CUSTOM: &str = "Custom Game";

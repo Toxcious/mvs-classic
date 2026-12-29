@@ -13,22 +13,24 @@ pub(super) struct Host {
     pub view: crate::View,
     pub phase: Option<Phase>,
     pub event: Option<crate::Event>,
+    pub world: crate::WorldView,
+    pub batch: Vec<crate::WorldCommand>,
 }
 
-type Call<'a> = Caller<'a, Host>;
+pub(super) type Call<'a> = Caller<'a, Host>;
 
-fn fail<T>(call: &mut Call<'_>, fault: Fault) -> Result<T> {
+pub(super) fn fail<T>(call: &mut Call<'_>, fault: Fault) -> Result<T> {
     call.data_mut().fault = Some(fault);
     wasmtime::bail!("callback interrupted")
 }
 
-enum Access {
+pub(super) enum Access {
     Scalar,
     Command,
     ActorChoice,
 }
 
-fn charge(call: &mut Call<'_>, access: Access) -> Result<()> {
+pub(super) fn charge(call: &mut Call<'_>, access: Access) -> Result<()> {
     let (left, cost) = match access {
         Access::Scalar => (&mut call.data_mut().budget.queries, 8),
         Access::Command | Access::ActorChoice => {
@@ -64,7 +66,28 @@ fn button(call: &mut Call<'_>, index: u32) -> Result<(u32, u32)> {
     Ok((pressed, 1 << index))
 }
 
+pub(super) fn words(linker: &mut Linker<Host>, abi: &str) -> Result<()> {
+    linker.func_wrap(abi, "read_i32", |mut c: Call<'_>, i: u32| -> Result<i32> {
+        charge(&mut c, Access::Scalar)?;
+        match c.data().words.get(i as usize) {
+            Some(&v) => Ok(v),
+            None => fail(&mut c, Fault::Invalid("word index")),
+        }
+    })?;
+    linker.func_wrap(abi, "write_i32", |mut c: Call<'_>, i: u32, value: i32| -> Result<()> {
+        charge(&mut c, Access::Scalar)?;
+        let Some(slot) = c.data_mut().words.get_mut(i as usize) else {
+            return fail(&mut c, Fault::Invalid("word index"));
+        };
+        *slot = value;
+        Ok(())
+    })?;
+    Ok(())
+}
+
 pub(super) fn imports(linker: &mut Linker<Host>) -> Result<()> {
+    const ABI: &str = "mvs_v1";
+    words(linker, ABI)?;
     linker.func_wrap(ABI, "clock_info", |mut c: Call<'_>, field: u32| -> Result<i32> {
         charge(&mut c, Access::Scalar)?;
         match c.data().view.clock.get(field as usize) {
@@ -264,22 +287,6 @@ pub(super) fn imports(linker: &mut Linker<Host>) -> Result<()> {
         {
             return fail(&mut c, Fault::Invalid("impulse bounds or count"));
         }
-        Ok(())
-    })?;
-    const ABI: &str = "mvs_v1";
-    linker.func_wrap(ABI, "read_i32", |mut c: Call<'_>, i: u32| -> Result<i32> {
-        charge(&mut c, Access::Scalar)?;
-        match c.data().words.get(i as usize) {
-            Some(&v) => Ok(v),
-            None => fail(&mut c, Fault::Invalid("word index")),
-        }
-    })?;
-    linker.func_wrap(ABI, "write_i32", |mut c: Call<'_>, i: u32, value: i32| -> Result<()> {
-        charge(&mut c, Access::Scalar)?;
-        let Some(slot) = c.data_mut().words.get_mut(i as usize) else {
-            return fail(&mut c, Fault::Invalid("word index"));
-        };
-        *slot = value;
         Ok(())
     })?;
     linker.func_wrap(ABI, "pressed", |mut c: Call<'_>, i: u32| -> Result<i32> {

@@ -10,7 +10,7 @@ use crate::names::name_showable;
 pub const MAX_FIGHTERS: usize = 64;
 /// The longest page link told (bytes); a longer one is told as none.
 pub const MAX_PAGE: usize = 200;
-/// The longest lobby entry or queue join (UTF-8 bytes): [`MAX_FIGHTERS`] of the longest rows come to about 44 KB.
+/// The longest lobby entry (UTF-8 bytes). Queue joins can also advertise stage revisions and take MAX_JOINED.
 pub const FIGHTERS_BYTES: usize = 48 * 1024;
 const MAX_NAME: usize = 24;
 
@@ -138,6 +138,11 @@ mod tests {
     /// The longest rows a member may send fit its message, and the list and pre-match made of them a P2P message.
     #[test]
     fn full_lists_fit_their_messages() {
+        use crate::agreement::{MAX_STAGES, StageRef};
+        use crate::loadout::{BADGE_SLOTS, NetLoadout, TAUNT_SLOTS, read_loadout};
+        use crate::online::{BadgeRef, CosmeticRef, QueueBackup, QueueFoundMsg, QueueMode, QueuePlayer};
+        use crate::queue_rules::{QUEUE_MODES, QueueStage};
+        use crate::setup::InputPrefsWire;
         let long = |n: usize, play: char| FighterRow {
             id: format!("mod.{}.f{n:02}", "x".repeat(56)),
             name: "\u{1F600}".repeat(MAX_NAME),
@@ -149,22 +154,79 @@ mod tests {
         assert!(rows.iter().all(|r| r.valid() && r.id.len() == 64));
         let compat = "a".repeat(64);
         let join = ClientMessage::LobbyJoin { lobby: "a".repeat(64), compat: compat.clone(), fighters: rows.clone() };
+        let stages: Vec<_> = (0..MAX_STAGES)
+            .map(|n| QueueStage {
+                map: format!("map_stage_{}{n:02}", "x".repeat(62)),
+                revision: "f".repeat(64),
+                modes: QUEUE_MODES.to_vec(),
+            })
+            .collect();
+        let mut advertised = rows.clone();
+        for r in &mut advertised {
+            r.page.clear();
+        }
+        let cosmetic = CosmeticRef { slug: "s".repeat(64), asset: "a".repeat(96) };
+        let badge = BadgeRef { slug: cosmetic.slug.clone(), asset: cosmetic.asset.clone(), count: 0x7fff_ffff };
+        let loadout = NetLoadout {
+            taunts: vec![cosmetic.asset.clone(); TAUNT_SLOTS],
+            ring_out: cosmetic.asset.clone(),
+            banner: cosmetic.clone(),
+            badges: vec![badge; BADGE_SLOTS],
+            icon: cosmetic,
+            input: Some(InputPrefsWire {
+                fastfall: Some(1),
+                double_crouch_jump_down: Some(false),
+                ignore_right_stick_diagonals: Some(true),
+                swapped_ground: Some(true),
+                swapped_air: Some(true),
+                input_buffer_cap: Some(30),
+                input_buffer_hold: Some(true),
+                attack_picks_up_items: Some(false),
+            }),
+        };
+        assert_eq!(read_loadout(&serde_json::to_value(&loadout).unwrap()).as_ref(), Some(&loadout));
         let queue = ClientMessage::QueueJoin {
-            modes: vec![crate::online::QueueMode::TwoVTwo],
+            modes: QUEUE_MODES.to_vec(),
             character: rows[0].id.clone(),
-            skin: "x".repeat(64),
+            skin: "x".repeat(80),
             compat,
-            fighters: rows.clone(),
-            loadout: Some(Default::default()),
+            fighters: advertised.clone(),
+            stages: stages.clone(),
+            stock: [u16::MAX; 4],
+            loadout: Some(loadout.clone()),
+            backup: Some(Box::new(QueueBackup {
+                character: "wonderwoman".into(),
+                skin: "x".repeat(96),
+                loadout: Some(loadout),
+            })),
             draw: Some(u32::MAX),
             party: Some(crate::online::QueueParty { members: vec!["a".repeat(64), "b".repeat(64)] }),
             rtt: Some(u32::MAX),
         };
-        for (msg, prefix) in [(join, r#"{"t":"lobby.join""#), (queue, r#"{"t":"queue.join""#)] {
+        for (msg, prefix, limit) in
+            [(join, r#"{"t":"lobby.join""#, FIGHTERS_BYTES), (queue, r#"{"t":"queue.join""#, MAX_JOINED)]
+        {
             let text = msg.text();
-            assert!(text.starts_with(prefix) && text.len() <= FIGHTERS_BYTES, "{}", text.len());
+            assert!(text.starts_with(prefix) && text.len() <= limit, "{}", text.len());
             assert_eq!(serde_json::from_str::<ClientMessage>(&text).unwrap(), msg);
         }
+        let found = ServerMessage::QueueFound(QueueFoundMsg {
+            match_id: "p".into(),
+            mode: QueueMode::TwoVTwo,
+            map_pick: u32::MAX,
+            players: vec![QueuePlayer::default(); 4],
+            me: 0,
+            draw: Some(u32::MAX),
+            fighters: advertised,
+            stages: stages
+                .into_iter()
+                .map(|s| StageRef { map: s.map, revision: Some(s.revision), ..StageRef::default() })
+                .collect(),
+            repick: true,
+        });
+        let text = found.text();
+        assert!(text.len() < MAX_JOINED, "{}", text.len());
+        assert_eq!(serde_json::from_str::<ServerMessage>(&text).unwrap(), found);
         assert_eq!(admission(Some(&serde_json::to_value(&rows).unwrap())).unwrap(), rows);
         let fighters = rows.iter().cloned().map(|fighter| LobbyFighter { fighter, ..Default::default() }).collect();
         let down = ServerMessage::LobbyFighterList { fighters }.text();
@@ -175,6 +237,7 @@ mod tests {
             mode: Some(crate::online::QueueMode::TwoVTwo),
             team_style: 1,
             map: String::new(),
+            content: None,
             players: vec![crate::online::QueuePlayer::default(); 4],
             me: 0,
             rematch: Some(crate::online::PmRematch { game: 2, wins: vec![1, 0] }),

@@ -50,12 +50,13 @@ required-features = ["custom-fighters"]
 package-parity = ["custom-fighters", "mvs-sim/package-parity", "mvs-view/package-parity", "mvs-render/package-parity"]
 # In every release; the player turns custom fighters on in the launcher (off until then).
 default = ["custom-fighters"]
-custom-fighters = ["dep:toml","mvs-render/custom-fighters","dep:mvs-fighter-format","mvs-sim/custom-fighters","mvs-view/custom-fighters","mvs-ui/custom-fighters","mvs-audio/custom-fighters"]
+custom-fighters = ["mvs-render/custom-fighters","dep:mvs-fighter-format","mvs-sim/custom-fighters","mvs-view/custom-fighters","mvs-ui/custom-fighters"]
 
 [dependencies]
-toml = {optional=true,version="0.8",default-features=false,features=["parse","display"]}
+mvs-script = { path = "../mvs-script" }
+toml = {version="0.8",default-features=false,features=["parse","display"]}
 mvs-mutators.workspace = true
-mvs-audio.workspace = true
+mvs-audio = { workspace = true, features = ["package-audio"] }
 mvs-d3d.workspace = true
 mvs-data.workspace = true
 # the import worker (`mvs --import-worker`): the same library as the CLI
@@ -164,3 +165,9 @@ name = "update_clear"
 
 [[test]]
 name = "exe_audio_tape"
+
+[[test]]
+name = "stage_replay"
+
+[[test]]
+name = "lab_stages"

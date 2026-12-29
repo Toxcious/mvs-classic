@@ -260,7 +260,8 @@ impl MatchLoop {
         {
             self.samples = Default::default();
             if let Some(a) = &mut sh.audio {
-                self.packages.bind_audio(&self.world, a);
+                let banks = self.packages.audio_banks(&self.world);
+                a.bind_roster(self.world.flow.tick.unsigned_abs(), banks, Some(crate::audio::STAGE_BANK));
             }
             self.pulses = Default::default();
         }

@@ -82,6 +82,7 @@ fn row(path: &str, playable: bool) -> ReplayRow {
         date: "2026-11-27 10:00".to_owned(),
         map: None,
         fighters: vec!["shaggy".to_owned(), "batman".to_owned()],
+        fighter_names: Vec::new(),
         mode: Some(ReplayMode::Versus),
         team_style: 0,
         ticks: 3725,
@@ -90,6 +91,7 @@ fn row(path: &str, playable: bool) -> ReplayRow {
         teams: Vec::new(),
         playable,
         map_gone: false,
+        mod_problem: None,
         version: "0.1.12".to_owned(),
     }
 }
@@ -246,6 +248,41 @@ fn step(e: &mut Env, s: &mut MenuScreen, input: &[MenuInput], t: &mut f64) {
     e.pointer.begin_frame();
     e.pointer.window_moves(input);
     s.frame(&mut e.run(), input, *t, &mut ElementList::default());
+}
+
+#[test]
+fn watch_explains_a_missing_stage_without_leaving_the_list() {
+    let Some(mut e) = env() else { return };
+    let mut s = e.screen();
+    s.with_cx(&mut e.run(), replays::open);
+    let w = s.view.manager.get_modal(replays::MODAL_ID).unwrap();
+    let problem = custom_text::replay_stage_disabled("landing");
+    s.view.session.replays.set_rows(vec![ReplayRow {
+        map: Some("map_stage_landing".into()),
+        fighters: vec!["mod.local.river".into(), "shaggy".into()],
+        fighter_names: vec![("mod.local.river".into(), "River".into())],
+        mod_problem: Some(problem.clone()),
+        ..row("landing", false)
+    }]);
+    let mut t = 1.0;
+    for _ in 0..15 {
+        step(&mut e, &mut s, &[], &mut t);
+    }
+    assert!(showing(&s, w, "River") > 0, "the archived fighter keeps its name");
+    assert!(showing(&s, w, custom_text::REPLAY_MOD_REQUIRED) > 0);
+    let [x, y] = centre(&s, s.view.tree().find_in(w, "Btn_StartMatch"));
+    for dx in [3.0, 0.0, 0.0] {
+        step(&mut e, &mut s, &[MenuInput::MouseMove { x: x - dx, y }], &mut t);
+    }
+    for down in [true, false] {
+        step(&mut e, &mut s, &[MenuInput::MouseButton { button: 0, down }], &mut t);
+    }
+    for _ in 0..32 {
+        step(&mut e, &mut s, &[], &mut t);
+    }
+    assert!(!s.view.session.replays.reopen);
+    let dialog = s.view.manager.dialog_stack.last().expect("Watch explains the missing stage");
+    assert!(showing(&s, dialog.0, &problem) > 0);
 }
 
 #[test]

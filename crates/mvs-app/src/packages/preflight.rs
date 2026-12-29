@@ -17,12 +17,15 @@ fn check(root: &Path) -> Result<Value, String> {
     for row in &catalog.rows {
         let entry = row.check_all()?;
         let mut warnings = Vec::new();
+        if let Some(variant) = entry.definition.variant() {
+            warnings.push(json!({"code": "variant_requires_store_trial", "base": variant.base}));
+        }
         if let (Some(moves), Some(rig)) = (&entry.debug_moves, &entry.rig) {
             for name in moves.keys().filter(|name| !rig.has_clip(name)) {
                 warnings.push(json!({"code": "missing_move_clip", "move": name}));
             }
         }
-        packages.push(json!({
+        let mut package = json!({
             "id": entry.id,
             "name": entry.name,
             "manifest": entry.file.strip_prefix(root).ok().and_then(Path::to_str).map(|p|p.replace('\\',"/")),
@@ -35,7 +38,11 @@ fn check(root: &Path) -> Result<Value, String> {
             "moves": entry.debug_moves.as_ref().map_or(0, |moves| moves.len()),
             "rig": entry.rig.as_ref().map(super::rig::Rig::summary),
             "warnings": warnings,
-        }));
+        });
+        if let Some(variant) = entry.definition.variant() {
+            package["variant"] = json!(variant);
+        }
+        packages.push(package);
     }
     Ok(json!({"schema":1,"ok":true,"packages":packages,"error":null}))
 }

@@ -3,7 +3,7 @@
 //! one) and one per custom map (a variant of a stage is a layout on its card), the card in focus, each place's layout
 //! shown and the picks. Plain state without widgets, so the screen's rules are tested alone.
 
-use indexmap::IndexSet;
+use indexmap::{IndexMap, IndexSet};
 
 use crate::bundle::MapInfo;
 use crate::menu::custom_text as words;
@@ -86,22 +86,30 @@ impl Place {
     }
 }
 
+/// Standalone packages keep independent picks even when they share scenery.
+pub(crate) fn weather_key(m: &MapInfo) -> String {
+    if m.data.custom && m.data.variant.is_none() && mvs_stage::package::find(&m.name).is_some() {
+        m.name.clone()
+    } else {
+        m.stage.clone().unwrap_or_else(|| m.name.clone())
+    }
+}
+
 /// The places of `maps` in the table's order (a stage the table does not name and each custom map, a place of its own,
 /// after them in the order they come in `maps`), each with its layouts in the table's order, the variants last;
 /// `open` says whether a map can be picked.
 pub fn group(maps: &[MapInfo], open: &dyn Fn(&MapInfo) -> bool) -> Vec<Place> {
     // (the key a place is found by and its rank: its table row, or the stage key of a stage no row names)
-    let mut keys: Vec<(String, usize)> = Vec::new();
-    let mut places: Vec<Place> = Vec::new();
+    let mut places: IndexMap<String, (usize, Place)> = IndexMap::new();
     for m in maps {
-        let stage = m.stage.clone().unwrap_or_else(|| m.name.clone());
+        let stage = weather_key(m);
         // (a custom map is a stage of its own over its base's level: a card of its own, but for a variant)
         let own = m.data.custom && m.data.variant.is_none();
         let row = if own { None } else { place_of(&stage) };
-        let key = match row {
+        let (key, order) = match row {
             Some((i, _, _)) => (format!("row:{i}"), i),
-            None if own => (format!("map:{}", m.name), PLACES.len() + keys.len()),
-            None => (format!("stage:{stage}"), PLACES.len() + keys.len()),
+            None if own => (format!("map:{}", m.name), PLACES.len() + places.len()),
+            None => (format!("stage:{stage}"), PLACES.len() + places.len()),
         };
         let (rank, word) = row.map_or((0, words::LAYOUT_STANDARD), |(_, j, w)| (j, w));
         let (rank, word) = match m.data.variant {
@@ -109,15 +117,12 @@ pub fn group(maps: &[MapInfo], open: &dyn Fn(&MapInfo) -> bool) -> Vec<Place> {
             None => (rank, word.to_string()),
         };
         let v = Variant { map: m.clone(), stage, word, open: open(m), rank };
-        match keys.iter().position(|k| k.0 == key.0) {
-            Some(i) => places[i].variants.push(v),
-            None => {
-                keys.push(key);
-                places.push(Place { name: String::new(), variants: vec![v], current: 0 });
-            }
-        }
+        let (_, place) = places
+            .entry(key)
+            .or_insert_with(|| (order, Place { name: String::new(), variants: Vec::new(), current: 0 }));
+        place.variants.push(v);
     }
-    let mut ranked: Vec<(usize, Place)> = keys.into_iter().map(|k| k.1).zip(places).collect();
+    let mut ranked: Vec<_> = places.into_values().collect();
     ranked.sort_by_key(|(r, _)| *r);
     let mut places: Vec<Place> = ranked.into_iter().map(|(_, p)| p).collect();
     for p in &mut places {
@@ -157,6 +162,8 @@ pub struct Board {
     pub multi: bool,
     /// The maps picked (multi), by name.
     pub picked: IndexSet<String>,
+    /// Names eligible for Select All in the current search.
+    visible: IndexSet<String>,
     /// Every map offered in the caller's order: the order of the picks given back.
     order: Vec<String>,
 }
@@ -167,17 +174,14 @@ impl Board {
         let places = group(maps, open);
         let mut b = Board {
             places,
+            visible: maps.iter().filter(|m| open(m)).map(|m| m.name.clone()).collect(),
             focus: 1,
             multi,
             picked: IndexSet::new(),
             order: maps.iter().map(|m| m.name.clone()).collect(),
         };
         if multi {
-            b.picked = picked
-                .iter()
-                .filter(|n| b.find(n).is_some_and(|(p, v)| b.places[p].variants[v].open))
-                .cloned()
-                .collect();
+            b.picked = picked.iter().filter(|n| b.visible.contains(*n)).cloned().collect();
         }
         // the focus on the first pick (its layout on show), else on the first place that can be picked
         if let Some((p, v)) = picked.iter().find_map(|n| b.find(n)) {
@@ -190,6 +194,16 @@ impl Board {
             b.focus = 0;
         }
         b
+    }
+
+    /// Search changes which cards are visible. Keep picks in hidden rows and
+    /// always return the rotation in the opener's original order.
+    pub(super) fn filter(&mut self, maps: &[MapInfo], open: &dyn Fn(&MapInfo) -> bool) {
+        let focus = self.place().map(|p| p.variant().map.name.clone()).into_iter().collect::<Vec<_>>();
+        let next = Self::new(maps, &focus, self.multi, open);
+        self.places = next.places;
+        self.focus = next.focus;
+        self.visible = next.visible;
     }
 
     /// The place and layout of map `name`.
@@ -246,19 +260,9 @@ impl Board {
         true
     }
 
-    /// Every map that can be picked, in the caller's order.
-    fn open_maps(&self) -> Vec<String> {
-        self.order
-            .iter()
-            .filter(|n| self.find(n).is_some_and(|(p, v)| self.places[p].variants[v].open))
-            .cloned()
-            .collect()
-    }
-
     /// Every map that can be picked is picked.
     pub fn all_picked(&self) -> bool {
-        let open = self.open_maps();
-        !open.is_empty() && open.iter().all(|n| self.picked.contains(n))
+        !self.visible.is_empty() && self.visible.is_subset(&self.picked)
     }
 
     /// The place `i` holds a pick.
@@ -281,9 +285,9 @@ impl Board {
             }
             (Card::Random, true) => {
                 if self.all_picked() {
-                    self.picked.clear();
+                    self.clear_all();
                 } else {
-                    self.picked = self.open_maps().into_iter().collect();
+                    self.select_all();
                 }
                 Picked::Changed
             }
@@ -307,17 +311,16 @@ impl Board {
     /// Select All (UI_LAB_MapSelector btn_SelectAll @4407: MapGrid.DeselectAll, then SelectAll(RespectInteractable)):
     /// every map that can be picked is picked; false when nothing changed.
     pub fn select_all(&mut self) -> bool {
-        let all: IndexSet<String> = self.open_maps().into_iter().collect();
-        let changed = all != self.picked;
-        self.picked = all;
-        changed
+        let before = self.picked.len();
+        self.picked.extend(self.visible.iter().cloned());
+        before != self.picked.len()
     }
 
     /// Clear All (btn_Clear @4402: MapGrid.DeselectAll); false when nothing was picked.
     pub fn clear_all(&mut self) -> bool {
-        let changed = !self.picked.is_empty();
-        self.picked.clear();
-        changed
+        let before = self.picked.len();
+        self.picked.retain(|n| !self.visible.contains(n));
+        before != self.picked.len()
     }
 
     /// The picks in the caller's order.
@@ -358,6 +361,22 @@ mod tests {
 
     fn all(_: &MapInfo) -> bool {
         true
+    }
+
+    #[test]
+    fn filtering_preserves_the_rotation_and_changes_only_visible_picks() {
+        let maps = maps();
+        let mut b = Board::new(&maps, &["MD_Batcave".into()], true, &all);
+        b.filter(&maps[2..4], &all);
+        assert!(b.select_all());
+        assert_eq!(b.picks(), ["MD_Batcave", "MD_Sky", "map_custom_rising"]);
+        b.focus = 0;
+        assert_eq!(b.pick(0.0), Picked::Changed);
+        assert_eq!(b.picks(), ["MD_Batcave"]);
+        b.filter(&[], &all);
+        assert!(!b.all_picked() && !b.clear_all());
+        b.filter(&maps, &all);
+        assert_eq!(b.picks(), ["MD_Batcave"]);
     }
 
     #[test]

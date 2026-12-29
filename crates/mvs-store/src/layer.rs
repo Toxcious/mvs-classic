@@ -31,6 +31,12 @@ pub struct LayerMod {
     pub hash: String,
     /// Its last write time, in milliseconds since 1970 (a quick check before the hash).
     pub modified: u64,
+    /// Opaque path hint for the timestamp check. Older layers without one need a content check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<u64>,
+    /// The presence of 2024 sidecars makes the importer refuse a pak even when its bytes are unchanged.
+    #[serde(default)]
+    pub relaunch: bool,
 }
 
 /// `<store>/mods/manifest`.

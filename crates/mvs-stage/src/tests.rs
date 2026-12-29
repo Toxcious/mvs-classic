@@ -2,7 +2,7 @@ use super::*;
 use mvs_data::StageData;
 
 /// A base stage with the fields a stage data needs and one platform, its own floor and edges.
-fn base() -> StageData {
+pub(crate) fn base() -> StageData {
     serde_json::from_value(serde_json::json!({
         "name": "Map_Base", "units": "cm", "meshes": [], "materials": {},
         "spawns": [], "respawns": [], "waypoints": [], "lights": [],
@@ -82,6 +82,44 @@ fn composes_the_map() {
     assert_eq!(d.blast_boxes.len(), 1);
     assert_eq!(c.spawn_areas.len(), 1);
     assert_eq!(c.spawn_areas[0].big_object_x, [0.0]);
+}
+
+#[test]
+fn blank_uses_match_defaults_without_inheriting_the_level() {
+    let mut b = base();
+    b.meshes.push(mvs_data::stage::StageMesh {
+        name: "wall".into(),
+        shape: "box".into(),
+        loc: vec![0.; 3],
+        rot: vec![0.; 3],
+        scale: vec![1.; 3],
+        material: None,
+    });
+    b.post_process.push("tint".into());
+    b.radial_lights = Some(Vec::new());
+    let mut l = read(layout());
+    l.base = BLANK_BASE.into();
+    l.hide.clear();
+    l.platforms.clear();
+    l.pieces.clear();
+    let normal = compose_stage(&b, &[], &l, &bounds).unwrap().data;
+    assert_eq!(normal.meshes.len(), 1);
+    let mut source = serde_json::to_value(&l).unwrap();
+    assert!(source.get("blank").is_none());
+    source.as_object_mut().unwrap().remove("base");
+    assert!(Layout::read(&source.to_string()).is_err());
+    source["blank"] = true.into();
+    l = read(source);
+    assert_eq!(l.base, BLANK_BASE);
+    let empty = compose_stage(&b, &[], &l, &bounds).unwrap().data;
+    assert!(empty.meshes.is_empty() && empty.post_process.is_empty() && empty.radial_lights.is_none());
+    assert_eq!(empty.camera_center, b.camera_center);
+    assert_eq!(empty.spawns.len(), 4);
+    l.hide.push("wall".into());
+    assert!(check(&l).is_err());
+    l.hide.clear();
+    l.base = "other_stage".into();
+    assert!(check(&l).is_err());
 }
 
 #[test]

@@ -16,9 +16,17 @@ mod cards;
 
 pub(crate) fn result_map(d: &EndOfGame, view: &MenuView) -> Option<(String, String)> {
     let b = &view.bundle;
-    let map = b.menu.as_ref()?.maps.values().find(|m| {
-        m.levels.first().and_then(|l| b.stage_of_level(l)).is_some_and(|s| mvs_render::stage::stage_key(s) == d.stage)
-    })?;
+    let maps = &b.menu.as_ref()?.maps;
+    let map = if mvs_stage::is_custom_map(&d.stage) {
+        maps.get(&d.stage)?
+    } else {
+        maps.values().find(|m| {
+            m.levels
+                .first()
+                .and_then(|l| b.stage_of_level(l))
+                .is_some_and(|s| mvs_render::stage::stage_key(s) == d.stage)
+        })?
+    };
     Some((map.display_name.clone(), map.texture.clone()))
 }
 
@@ -189,17 +197,25 @@ pub fn show(screen: &mut MenuScreen, run: &mut MenuRun<'_>, eog: &EndOfGame, que
         }
         // A custom game's MatchFlowID is not LocalPlay and the local player is no spectator, so a banner's ColorType
         // is 1 on your team and 2 on another (Animate EOG Banner Entrance @104).
+        let roster = cx.view.local_roster();
         let record = |i: usize| {
             let info = eog.info(i);
-            PodiumRecord { key: info.character, skin: info.skin, color: eog.banner_colour(i), banner: info.banner }
+            let key = roster
+                .iter()
+                .find(|r| r.fighter.as_ref() == Some(&info.character))
+                .and_then(|r| r.variant_base.clone())
+                .unwrap_or(info.character);
+            PodiumRecord { key, skin: info.skin, color: eog.banner_colour(i), banner: info.banner }
         };
         // The level plays its sequences from its first frame; BPI_PodiumEvent goes to the UI steps.
+        let winner_models = on_w.iter().map(|&i| record(i)).collect();
+        let loser_models = on_l.iter().map(|&i| record(i)).collect();
         cx.scene(SceneCmd::Level(MenuLevel::Podium));
         cx.scene(SceneCmd::Sequence(SeqCmd::Podium(Box::new(PodiumStart {
             cards: eog.result_cards(),
             team_style: eog.team_style,
-            winners: on_w.iter().map(|&i| record(i)).collect(),
-            losers: on_l.iter().map(|&i| record(i)).collect(),
+            winners: winner_models,
+            losers: loser_models,
             // A spectator (TeamIndex 4) takes the planes by Winners[0].TeamIndex: 0 Blue, 1 Red (LB @1874, @2650).
             // Deviation: the build's team 2 / 3 sets (Team3 / Team4 materials) are not in the port's plane data;
             // those teams take the Red set.

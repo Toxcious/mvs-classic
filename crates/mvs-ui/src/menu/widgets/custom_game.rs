@@ -190,6 +190,9 @@ fn set_vis(cx: &mut Cx<'_>, name: &str, v: Vis) {
 
 /// The owner of the pictures the lobby holds ahead.
 const PICTURES_LOBBY: &str = "lobby";
+/// Keep every online candidate visible. Larger offline rotations keep their
+/// full list in the selector without asking the GPU for the entire library.
+const MAP_THUMBNAILS: usize = mvs_protocol::agreement::MAX_STAGES;
 /// EMapRotation names of the three custom rotations: the maps the lobby's picker shows (the lobby's style says which
 /// of them are available: `lobby_map_fits`).
 const LOBBY_MAP_ROTATIONS: [&str; 3] = ["CustomSolos", "CustomDuos", "CustomFreeForAll"];
@@ -234,6 +237,7 @@ const G_SELECT_MAPS: u32 = 8;
 const G_START: u32 = 9;
 const G_LEAVE_CONFIRMED: u32 = 10;
 const G_OPTION: u32 = 11;
+const G_CUSTOM_RULES: u32 = 38;
 const G_COPY_CODE: u32 = 12;
 const G_ROOM_SETTINGS: u32 = 13;
 const G_INVITED: u32 = 14;
@@ -253,6 +257,8 @@ const G_NAME_ENTERED: u32 = 26;
 const G_SIT_OUT: u32 = 27;
 /// (the port's own) The FIGHTERS button.
 const G_FIGHTERS: u32 = 28;
+const G_KEEP_SHARED: u32 = 36;
+const G_CHANGE_STAGES: u32 = 37;
 /// The Game target's keys of the two switch buttons' labels (spec 55 section 5).
 const KEY_JOIN_SPECTATORS: &str = "84F484F74EE15D116732858CAC064148";
 const KEY_JOIN_PLAYERS: &str = "1EA53EC9462B23A7BF042AAFCEA8B711";
@@ -349,6 +355,7 @@ pub struct CustomGame {
     map_thumbs: Vec<WidgetId>,
     /// CachedSelectedMaps.
     cached_selected_maps: Vec<String>,
+    select_maps_label: Option<String>,
     /// The ring-out drop's heading (CustomGames_2) as the tree has it (the stock rule shows its own).
     ringouts_label: String,
     /// The original time choices while the score-only rule hides the untimed one.
@@ -419,6 +426,7 @@ impl CustomGame {
             hiding: false,
             map_thumbs: Vec::new(),
             cached_selected_maps: Vec::new(),
+            select_maps_label: None,
             ringouts_label: String::new(),
             all_times: None,
             spectator_slots: Vec::new(),
@@ -1336,9 +1344,13 @@ impl CustomGame {
             return;
         };
         let name = |id: &str| self.lobby().rules().find(id).map_or_else(String::new, |p| p.username.clone());
-        let pair = match stop.pair.as_slice() {
-            [a, b] => custom_text::next_pair(&name(a), &name(b)),
-            _ => String::new(),
+        let pair = if let Some(reason) = self.lobby().net().and_then(NetLobby::content_blocker) {
+            reason
+        } else {
+            match stop.pair.as_slice() {
+                [a, b] => custom_text::next_pair(&name(a), &name(b)),
+                _ => String::new(),
+            }
         };
         let left = self.stop_ends.map_or(0.0, |t| (t - cx.now()).max(0.0));
         let count =
@@ -1398,7 +1410,10 @@ impl CustomGame {
                 self.update_context(cx, &ctx);
                 self.update_is_leader(cx);
             }
-            LobbyEvent::MatchDurationUpdated(_) => self.update_time(cx),
+            LobbyEvent::MatchDurationUpdated(_) => {
+                self.update_time(cx);
+                self.update_start_match_enabled(cx);
+            }
             LobbyEvent::NumRingoutsForWinUpdated(_) => self.update_ringouts(cx, None),
             LobbyEvent::AllowHazardsUpdated(b) => {
                 let t = find(cx, "Toggle_Hazards");
@@ -1406,7 +1421,10 @@ impl CustomGame {
             }
             LobbyEvent::EnabledMapsUpdated(maps) => {
                 self.update_maps(cx, &maps);
-                self.sync_weathers(cx);
+                if !self.lobby().net().is_some_and(NetLobby::has_proposal) {
+                    self.sync_weathers(cx);
+                }
+                self.update_start_match_enabled(cx);
             }
             LobbyEvent::OptionsUpdated => {
                 self.refresh_settings(cx);
@@ -1433,6 +1451,11 @@ impl CustomGame {
             LobbyEvent::ReadyPlayersUpdated => {
                 self.update_teams(cx);
                 self.update_start_match_enabled(cx);
+            }
+            LobbyEvent::AgreementUpdated => {
+                self.update_start_match_enabled(cx);
+                self.review_label(cx);
+                self.refresh_settings(cx);
             }
             LobbyEvent::NewLeader(id) => {
                 if id == self.lobby().my_id() {
@@ -1935,8 +1958,23 @@ impl CustomGame {
 
     /// Recheck the enabled maps when starting: the split or player count may have changed since selection.
     fn start_maps(&self, cx: &Cx<'_>) -> Vec<String> {
+        if self.lobby().net().is_some_and(NetLobby::has_proposal) {
+            // The checks cover the whole rotation. A leader in the spectator seats may lack a stage.
+            return self.lobby().enabled_maps().to_vec();
+        }
         let bundle = &cx.view.bundle;
-        self.lobby().rules().match_maps(&|m, s| map_plays(bundle, m, s))
+        Self::fitting_maps(self.lobby().rules(), &|m, s| map_plays(bundle, m, s))
+    }
+
+    /// Keep the build's filtering for standard maps. A downloaded stage can lose its last
+    /// free start when another player joins. Leave that pick visible and require an edit.
+    fn fitting_maps(rules: &LobbyRules, plays: &dyn Fn(&str, MatchShape) -> bool) -> Vec<String> {
+        let maps = rules.match_maps(plays);
+        let packages = |list: &[String]| list.iter().filter(|m| mvs_protocol::agreement::package_map(m)).count();
+        if maps.len() < rules.enabled_maps.len() && packages(&maps) != packages(&rules.enabled_maps) {
+            return Vec::new();
+        }
+        maps
     }
 
     /// (the port's own) The leader's game sends the enabled maps the lobby's style makes available (`lobby_map_fits`)
@@ -1947,6 +1985,12 @@ impl CustomGame {
     /// rule is not in the build.
     fn keep_fitting_maps(&mut self, cx: &Cx<'_>) {
         let Some(l) = self.lobby.as_ref().filter(|l| l.am_i_leader()) else { return };
+        if l.net().is_some_and(NetLobby::has_proposal)
+            || l.enabled_maps().iter().any(|m| mvs_protocol::agreement::package_map(m))
+        {
+            // Missing or incompatible picks stay visible until the leader explicitly edits the rotation.
+            return;
+        }
         let style = l.team_style();
         let bundle = &cx.view.bundle;
         let enabled = l.enabled_maps();
@@ -1978,6 +2022,12 @@ impl CustomGame {
             out.push(custom_text::BLOCKER_NO_BIG_MAP);
         }
         out.extend(l.get_start_match_blockers());
+        // Online checks the actual players' files, even when a spectator leads the lobby.
+        if !l.online()
+            && let Some(problem) = cx.view.rule_library.blocker(l.selected_rules(), l.rules())
+        {
+            out.push(problem);
+        }
         if l.players().iter().all(|p| p.is_bot) {
             out.push(custom_text::BLOCKER_NO_PLAYER);
         }
@@ -2009,8 +2059,9 @@ impl CustomGame {
         let (blockers, can) = (self.start_blockers(cx), self.can_start(cx));
         if leader {
             // Deviation: the players not ready are named, where the build says "Not all players are ready".
-            let line =
-                blockers.last().map(|b| if *b == BLOCKER_NOT_READY { self.waiting_line() } else { (*b).to_string() });
+            let line = self.lobby().net().and_then(NetLobby::content_blocker).or_else(|| {
+                blockers.last().map(|b| if *b == BLOCKER_NOT_READY { self.waiting_line() } else { (*b).to_string() })
+            });
             let error = find(cx, "ErrorInfoText");
             let w = wd(cx, error);
             match line {
@@ -2024,7 +2075,13 @@ impl CustomGame {
         } else {
             // (the line of one who led the lobby until now)
             let error = find(cx, "ErrorInfoText");
-            wd(cx, error).vis = Vis::Hidden;
+            if let Some(problem) = self.lobby().net().and_then(NetLobby::local_problem) {
+                let w = wd(cx, error);
+                w.text = problem;
+                w.vis = Vis::SelfHitTestInvisible;
+            } else {
+                wd(cx, error).vis = Vis::Hidden;
+            }
             let label = self.ready_label();
             let b = find(cx, "Btn_StartMatch");
             cx.visit::<ButtonMain, _>(b, |b, cx| b.set_label(cx, &label));
@@ -2086,7 +2143,9 @@ impl CustomGame {
             }
         }
         names.extend(cx.view.roster().iter().map(|r| r.portrait.clone()));
-        for m in cx.view.offline_maps() {
+        let selected =
+            l.enabled_maps().iter().take(MAP_THUMBNAILS).filter(|n| n.starts_with(mvs_stage::package::MAP_PREFIX));
+        for m in cx.view.offline_maps().iter().chain(selected) {
             if let Some(i) = cx.view.map(m) {
                 names.push(i.data.texture);
             }
@@ -2105,13 +2164,27 @@ impl CustomGame {
         self.cached_selected_maps.clear();
         self.hold_pictures(cx);
         let bx = find(cx, "MapWrapBox");
-        for name in enabled {
+        for (index, name) in enabled.iter().enumerate() {
+            if index >= MAP_THUMBNAILS {
+                if cx.view.bundle.menu.as_ref().is_some_and(|m| m.maps.contains_key(name)) {
+                    self.cached_selected_maps.push(name.clone());
+                }
+                continue;
+            }
             let m = cx.view.map(name);
             let weather = self.lobby.as_ref().map(|l| l.weather_of(name)).unwrap_or_default();
             let w = MenuView::create(cx, "WBP_CustomGameMapThumbnail");
             let known = m.is_some();
+            let missing = self
+                .lobby()
+                .net()
+                .and_then(|l| l.proposed_stage(name))
+                .map(|s| s.name.clone())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| name.clone());
             cx.visit::<CustomGameMapThumbnail, _>(w, |t, _| {
                 t.map_data = m;
+                t.missing_name = missing;
                 t.weather = weather;
             });
             MenuView::add_child(cx, bx, w, None);
@@ -2119,6 +2192,56 @@ impl CustomGame {
             if known {
                 self.cached_selected_maps.push(name.clone());
             }
+        }
+        if enabled.len() > MAP_THUMBNAILS {
+            let w = MenuView::create(cx, "WBP_CustomGameMapThumbnail");
+            cx.visit::<CustomGameMapThumbnail, _>(w, |t, _| {
+                t.missing_name = custom_text::stage_more(enabled.len() - MAP_THUMBNAILS);
+            });
+            MenuView::add_child(cx, bx, w, None);
+            self.map_thumbs.push(w);
+        }
+    }
+
+    fn review_label(&mut self, cx: &mut Cx<'_>) {
+        let b = find(cx, "SelectMapsButton");
+        let review = self.lobby().net().and_then(NetLobby::shared_stages).is_some();
+        let label = if review {
+            if self.select_maps_label.is_some() {
+                return;
+            }
+            let t = cx.view.tree();
+            self.select_maps_label = Some(t.widget(t.find_in(b, "label")).text.clone());
+            custom_text::REVIEW_STAGES.to_owned()
+        } else if let Some(original) = self.select_maps_label.take() {
+            original
+        } else {
+            return;
+        };
+        cx.visit::<ButtonSecondary, _>(b, |control, cx| control.set_label(cx, &label));
+    }
+
+    /// Dropping blocked picks is a lobby edit. Leave the local library and its switches untouched.
+    fn review_maps(&mut self, cx: &mut Cx<'_>) {
+        let Some(n) = self.lobby().net() else { return self.select_maps(cx) };
+        let Some(shared) = n.shared_stages() else { return self.select_maps(cx) };
+        let mut body = n.content_blocker().unwrap_or_default();
+        if shared.is_empty() {
+            body.push('\n');
+            body.push_str(custom_text::NO_SHARED);
+        }
+        let params = DialogParams {
+            title: custom_text::STAGE_CONFLICTS.into(),
+            body,
+            button_left_label: custom_text::CHANGE_STAGES.into(),
+            button_middle_label: if shared.is_empty() { String::new() } else { custom_text::KEEP_SHARED.into() },
+            button_right_label: custom_text::BACK_TO_LOBBY.into(),
+            ..Default::default()
+        };
+        let id = Manager::show_dialog(cx, params);
+        if let Some(dialog) = cx.view.dialog(id) {
+            dialog.button_left_clicked().add(Handler { owner: cx.w, id: G_CHANGE_STAGES });
+            dialog.button_middle_clicked().add(Handler { owner: cx.w, id: G_KEEP_SHARED });
         }
     }
 
@@ -2133,9 +2256,18 @@ impl CustomGame {
     fn select_maps(&mut self, cx: &mut Cx<'_>) {
         let style = self.lobby().team_style();
         let shape = self.lobby().rules().match_shape();
-        let maps = if shape.big { cx.view.offline_maps().to_vec() } else { cx.view.soft_maps(&LOBBY_MAP_ROTATIONS) };
+        let maps = if shape.big { cx.view.multiplayer_maps() } else { cx.view.soft_maps(&LOBBY_MAP_ROTATIONS) };
         let fits = |m: &String| {
-            if shape.big { map_plays(&cx.view.bundle, m, shape) } else { lobby_map_fits(&cx.view.bundle, m, style) }
+            if !self.lobby().selected_rules().is_empty()
+                && !(cx.view.rule_library.supports)(self.lobby().selected_rules(), m)
+            {
+                return false;
+            }
+            if shape.big || m.starts_with(mvs_stage::package::MAP_PREFIX) {
+                map_plays(&cx.view.bundle, m, shape)
+            } else {
+                lobby_map_fits(&cx.view.bundle, m, style)
+            }
         };
         let closed = maps.iter().filter(|m| !fits(m)).cloned().collect();
         let spec = StageSpec {
@@ -2144,6 +2276,7 @@ impl CustomGame {
             picked: self.cached_selected_maps.clone(),
             big: shape.big,
             multi: true,
+            max_picks: self.lobby().online().then_some(mvs_protocol::agreement::MAX_STAGES),
             rules: Self::rules_line(self.lobby().rules()),
             accept: Some(custom_text::CONFIRM_WORD),
             backdrop: true,
@@ -2197,6 +2330,10 @@ impl CustomGame {
         let me = cx.w;
         cx.visit::<CustomGameSettings, _>(w, |s, cx| {
             s.on_option.add(Handler { owner: me, id: G_OPTION });
+            if id == EXPERIMENTAL_MODAL {
+                s.rules.selected = self.lobby().selected_rules().to_vec();
+                s.rules.changed.add(Handler { owner: me, id: G_CUSTOM_RULES });
+            }
             s.bind(cx, view, page);
         });
     }
@@ -2206,7 +2343,12 @@ impl CustomGame {
         let view = self.lobby_view();
         for id in [SETTINGS_MODAL, EXPERIMENTAL_MODAL] {
             if let Some(w) = cx.view.manager.get_modal(id) {
-                cx.visit::<CustomGameSettings, _>(w, |s, cx| s.refresh(cx, Some(view)));
+                cx.visit::<CustomGameSettings, _>(w, |s, cx| {
+                    if id == EXPERIMENTAL_MODAL {
+                        s.rules.selected = self.lobby().selected_rules().to_vec();
+                    }
+                    s.refresh(cx, Some(view));
+                });
             }
         }
     }
@@ -2658,7 +2800,15 @@ impl Controller for CustomGame {
                 let id = self.base.modal_id.clone();
                 Manager::dismiss_modal(cx, &id);
             }
-            G_SELECT_MAPS => self.select_maps(cx),
+            G_SELECT_MAPS => self.review_maps(cx),
+            G_CHANGE_STAGES if self.lobby().am_i_leader() => self.select_maps(cx),
+            G_KEEP_SHARED => {
+                if let Some(shared) = self.lobby().net().and_then(NetLobby::shared_stages)
+                    && !shared.is_empty()
+                {
+                    self.set_map_picks(&shared);
+                }
+            }
             G_MAPS_SELECTED => {
                 if let Some(picks) = arg.downcast_ref::<Vec<StagePick>>() {
                     // (the port's own) each map with its stage's weather pick
@@ -2738,6 +2888,13 @@ impl Controller for CustomGame {
                 self.lobby_mut().sit_out(on);
             }
             G_FIGHTERS => self.open_fighters(cx),
+            G_CUSTOM_RULES => {
+                if self.lobby().am_i_leader()
+                    && let Some(rules) = arg.downcast_ref::<Vec<mvs_protocol::agreement::RuleRef>>()
+                {
+                    self.lobby_mut().set_rules(rules.clone());
+                }
+            }
             G_OPTION => {
                 if let Some((key, value)) = arg.downcast_ref::<super::custom_settings::OptionRequest>()
                     && let Some(l) = self.lobby.as_mut()
@@ -2786,11 +2943,18 @@ impl CustomGame {
     /// does not take is not sent again).
     fn sync_weathers(&mut self, cx: &Cx<'_>) {
         let Some(l) = self.lobby.as_ref().filter(|l| l.am_i_leader()) else { return };
+        if l.net().is_some_and(NetLobby::awaiting_proposal) {
+            return;
+        }
         let picks: Vec<(String, mvs_protocol::weather::Weather)> = l
             .enabled_maps()
             .iter()
             .map(|m| {
-                let stage = cx.view.map(m).and_then(|i| i.stage).unwrap_or_else(|| m.clone());
+                if let Some(agreed) = l.net().and_then(|n| n.fixed_weather(m)) {
+                    return (m.clone(), agreed);
+                }
+                let Some(info) = cx.view.map(m) else { return (m.clone(), l.weather_of(m)) };
+                let stage = stage_select::places::weather_key(&info);
                 (m.clone(), crate::menu::weather::kept(&cx.prefs.weather, &stage))
             })
             .collect();
@@ -2820,6 +2984,19 @@ mod switch_tests {
 
     fn team(n: usize) -> Vec<LobbyPlayer> {
         (0..n).map(|i| LobbyPlayer { account_id: format!("p{i}"), ..LobbyPlayer::default() }).collect()
+    }
+
+    #[test]
+    fn a_fifth_player_cannot_silently_drop_a_selected_stage_mod() {
+        let mut r = LobbyRules::new();
+        r.teams = vec![team(2), team(2)];
+        r.enabled_maps = vec!["map_a".into(), "map_stage_landing".into()];
+        let plays = |name: &str, shape: MatchShape| name == "map_a" || !shape.big;
+        assert_eq!(CustomGame::fitting_maps(&r, &plays), r.enabled_maps);
+        r.teams[0].push(LobbyPlayer::default());
+        assert!(CustomGame::fitting_maps(&r, &plays).is_empty());
+        r.enabled_maps[1] = "map_b".into();
+        assert_eq!(CustomGame::fitting_maps(&r, &plays), ["map_a"]);
     }
 
     #[test]

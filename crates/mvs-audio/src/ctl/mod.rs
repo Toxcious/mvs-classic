@@ -110,9 +110,9 @@ pub struct Ctl {
     pub(crate) reverb_fade: HashMap<i32, ReverbFade>,
     /// The buses a Mute action silenced.
     pub(crate) muted: Vec<Id>,
-    #[cfg(feature = "custom-fighters")]
+    #[cfg(feature = "package-audio")]
     pub(crate) package_paused: [bool; crate::package::BUSES.len()],
-    #[cfg(feature = "custom-fighters")]
+    #[cfg(feature = "package-audio")]
     pub(crate) package_hold: bool,
     /// Media that qualify play streamed (the voice tape records with streaming off).
     pub(crate) streaming: bool,
@@ -147,9 +147,9 @@ impl Ctl {
             reverb: Vec::new(),
             reverb_fade: HashMap::new(),
             muted: Vec::new(),
-            #[cfg(feature = "custom-fighters")]
+            #[cfg(feature = "package-audio")]
             package_paused: [false; crate::package::BUSES.len()],
-            #[cfg(feature = "custom-fighters")]
+            #[cfg(feature = "package-audio")]
             package_hold: false,
             streaming: true,
             music_seq: 0,
@@ -207,9 +207,9 @@ impl Ctl {
                 let _ = out.notes.push(Note::Free(crate::Garbage::MediaList(media)));
             }
             Cmd::Music(m) => music::cmd(m, out),
-            #[cfg(feature = "custom-fighters")]
+            #[cfg(feature = "package-audio")]
             Cmd::LabSample(_) | Cmd::StopLabSample { .. } | Cmd::StopLabEvent { .. } => unreachable!("mixed directly"),
-            #[cfg(feature = "custom-fighters")]
+            #[cfg(feature = "package-audio")]
             Cmd::HoldLabSamples(held) => self.package_hold = held,
             Cmd::SetVolume(_) | Cmd::KoZoom(_) | Cmd::PrepareKoZoom(_) => unreachable!("handled directly by the mixer"),
             Cmd::Resume => {}

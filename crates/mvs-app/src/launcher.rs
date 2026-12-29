@@ -12,7 +12,12 @@
 //!
 //! Deviation: no Account tab in the settings (the Online tab: online.rs), no stats export.
 
+pub mod archive;
+mod content;
 pub(crate) mod folders;
+pub(crate) mod managed;
+pub use content::activate;
+pub(crate) use content::apply_rules;
 mod fort;
 pub mod game;
 pub mod host;
@@ -201,7 +206,6 @@ pub struct Launcher {
     mods: mods::Mods,
     #[cfg(feature = "custom-fighters")]
     fighters: crate::packages::install::Library,
-    #[cfg(feature = "custom-fighters")]
     drops: mods::Drops,
     /// The paks the last apply that ended well was built from, and the ones of the apply going on (file, size,
     /// time): Play starts the game on a layer built from the paks as they are now even when the state still calls it
@@ -312,14 +316,12 @@ impl Launcher {
             mods: mods::Mods::new(&host.data),
             #[cfg(feature = "custom-fighters")]
             fighters: crate::packages::install::Library::open(&host.data),
-            #[cfg(feature = "custom-fighters")]
             drops: mods::Drops::default(),
             mods_built: None,
             mods_applying: None,
             game_mods_on: false,
         };
-        #[cfg(feature = "custom-fighters")]
-        l.ui.set_cosmetic_tab(host.settings.launcher.cosmetic_tab);
+        l.ui.set_mod_tab(host.settings.launcher.mod_tab);
         host.window.accept_drops();
         l.mods.read_report(&Self::store(host));
         l.log(w::LAUNCHER_OPENED, Tone::Plain, w::EM_STARTED);
@@ -663,6 +665,7 @@ impl Launcher {
             force,
             threads: 0,
             mods: Vec::new(),
+            mod_data: None,
             store: None,
         };
         self.m.build = Build::default();
@@ -744,7 +747,9 @@ impl Launcher {
                     self.log(w::MODS_CURRENT, Tone::Ok, w::MODS);
                     self.mods.read_report(&Self::store(host));
                     self.mods.failed = None;
-                    self.mods_built = self.mods_applying.take();
+                    self.mods.rescan();
+                    let current = mods::stamp(&self.mods.paks().0);
+                    self.mods_built = self.mods_applying.take().filter(|started| *started == current);
                     self.ask_state(host, Then::Ended { then_play });
                     return;
                 }
@@ -885,9 +890,10 @@ impl Launcher {
             return;
         }
         let dir = Self::store(host);
+        let data = host.data.clone();
         let (tx, rx) = mpsc::channel();
         let read = move || {
-            let bytes = mvs_store::Store::open(&dir)
+            let bytes = crate::import::cosmetics::open(&dir, &data)
                 .and_then(|st| st.kind(PICTURE_KIND))
                 .and_then(|p| p.bytes(HOME_PICTURE))
                 .map_err(|e| e.to_string());
@@ -976,10 +982,13 @@ impl Launcher {
             return;
         }
         let dir = Self::store(host);
+        let data = host.data.clone();
         let asked = want.clone();
         let (tx, rx) = mpsc::channel();
         let read = move || {
-            let kind = mvs_store::Store::open(&dir).and_then(|st| st.kind(PICTURE_KIND)).map_err(|e| e.to_string());
+            let kind = crate::import::cosmetics::open(&dir, &data)
+                .and_then(|st| st.kind(PICTURE_KIND))
+                .map_err(|e| e.to_string());
             for k in want {
                 let bytes = kind.clone().and_then(|p| p.bytes(PICTURES[k]).map_err(|e| e.to_string()));
                 if tx.send((k, bytes)).is_err() {
@@ -1058,12 +1067,20 @@ impl Launcher {
         if self.run.is_some() || self.existing_game(host, true) {
             return false;
         }
+        let changing = self.drops.busy() || self.drops.content.changing() || self.mods.adding();
+        #[cfg(feature = "custom-fighters")]
+        let changing = changing || self.fighters.view.checking || self.fighters.view.replace.is_some();
+        if changing {
+            self.play_failed(host, PlayProblem::Play(w::library::BUSY.into()));
+            return false;
+        }
         if self.join.is_some() && self.online.testing() {
             self.boot = Some(Then::Ended { then_play: true });
             self.home(host);
             return false;
         }
         self.m.home.play_problem = None;
+        self.mods.rescan();
         match play_step(self.state.as_ref(), self.mods_pending(host)) {
             PlayStep::Setup => {
                 self.log(w::NOT_READY, Tone::Warn, "");
@@ -1101,7 +1118,7 @@ impl Launcher {
     /// state says so; not when the last apply was built from the paks on as they are now, nor with no mods on and no
     /// layer to take out.
     fn mods_pending(&self, host: &Host) -> bool {
-        let (paks, _) = self.mods.paks();
+        let paks = self.mods.cached_paks();
         if paks.is_empty() && !mvs_import::mods::layer_dir(&Self::store(host)).exists() {
             return false;
         }
@@ -1128,6 +1145,7 @@ impl Launcher {
             data_root: root,
             then_play: true,
             mods: paks,
+            mod_data: Some(host.data.clone()),
             store: host.store.clone(),
             ..Default::default()
         };
@@ -1581,7 +1599,11 @@ impl Launcher {
             }
             #[cfg(feature = "custom-fighters")]
             Action::Fighters(a) => self.fighters.change(&host.data, a),
+            Action::Stages(a) => self.drops.content.change(mvs_settings::ModTab::Stages, a),
+            Action::Rules(a) => self.drops.content.change(mvs_settings::ModTab::Rules, a),
+            Action::InstallArchive(yes) => self.drops.content.archive(yes),
             Action::ModsOpened => {
+                self.drops.content.refresh();
                 #[cfg(feature = "custom-fighters")]
                 self.fighters.refresh(&host.data);
                 self.mods.rescan();
@@ -1625,12 +1647,6 @@ impl Launcher {
             }
             Action::OpenModsFolder => {
                 let dir = self.mods.dir().to_path_buf();
-                #[cfg(feature = "custom-fighters")]
-                let dir = if self.ui.mods_open() && !self.ui.cosmetic_tab() {
-                    host.data.join(folders::FIGHTERS)
-                } else {
-                    dir
-                };
                 let opened =
                     std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|()| setup_os::open_folder(&dir));
                 if let Err(e) = opened {
@@ -1701,8 +1717,13 @@ impl Launcher {
             }
         }
         self.run_events(host);
-        #[cfg(feature = "custom-fighters")]
-        self.drops.poll(&host.data, &mut self.ui, &mut self.fighters, &mut self.mods);
+        self.drops.poll(
+            &host.data,
+            &mut self.ui,
+            #[cfg(feature = "custom-fighters")]
+            &mut self.fighters,
+            &mut self.mods,
+        );
         if self.mods.poll() {
             self.mods_changed(host);
         }
@@ -1777,10 +1798,7 @@ impl Launcher {
         // (the port's own) files dropped on the window: added to the mods folder, the Mods page opened on Home
         let dropped = host.window.take_dropped();
         if !dropped.is_empty() {
-            #[cfg(feature = "custom-fighters")]
             self.drops.queue(dropped);
-            #[cfg(not(feature = "custom-fighters"))]
-            self.mods.add(&dropped);
             if self.m.screen == Screen::Home {
                 #[cfg(feature = "custom-fighters")]
                 self.fighters.refresh(&host.data);
@@ -1790,12 +1808,12 @@ impl Launcher {
         let stale = self.state.as_ref().is_some_and(|s| s.mods_stale);
         let applying = self.run.as_ref().is_some_and(|(_, v)| v.mods.is_some());
         self.m.mods = self.mods.view(stale, applying);
-        self.m.adding_mod = self.mods.adding();
+        self.m.adding_mod = self.mods.adding() || self.drops.busy();
+        self.drops.content.show(&mut self.m);
         #[cfg(feature = "custom-fighters")]
         {
-            self.m.adding_mod |= self.drops.busy();
             self.fighters.poll(&host.data);
-            if self.ui.mods_open() && !self.ui.cosmetic_tab() {
+            if self.ui.mods_open() && self.ui.mod_tab() == mvs_settings::ModTab::Fighters {
                 self.fighters.watch(&host.data);
             }
             self.m.fighters.clone_from(&self.fighters.view);
@@ -1807,7 +1825,7 @@ impl Launcher {
                 && self.game.is_none()
                 && matches!(self.m.home.state, HomeState::Ready | HomeState::Update | HomeState::Updating)
             {
-                self.fort = fort::Worker::start(Self::store(host)).ok();
+                self.fort = fort::Worker::start(Self::store(host), host.data.clone()).ok();
             }
             if !self.fort.as_mut().is_none_or(|f| f.poll(&host.gpu, &mut self.ui)) {
                 self.showcase = false;
@@ -1818,9 +1836,8 @@ impl Launcher {
             self.ui.set_feature_art(None);
         }
         let actions = self.ui.frame(&host.gpu, host.swap.back_buffer(), &self.m, pointer, &keys, &typed, t)?;
-        #[cfg(feature = "custom-fighters")]
-        if host.settings.launcher.cosmetic_tab != self.ui.cosmetic_tab() {
-            host.settings.launcher.cosmetic_tab = self.ui.cosmetic_tab();
+        if host.settings.launcher.mod_tab != self.ui.mod_tab() {
+            host.settings.launcher.mod_tab = self.ui.mod_tab();
             if let Err(e) = host.save_settings() {
                 self.log(&w::not_saved(&e.to_string()), Tone::Warn, "");
             }

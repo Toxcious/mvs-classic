@@ -9,7 +9,7 @@ use crate::{
         pan::{PAN_DIRS, att_curve, att_lin, speaker_volumes},
         voice::bus_under,
     },
-    package::{AuxSend, BUSES, Play, Response},
+    package::{AuxSend, BUSES, Mix, Play, Response},
 };
 use mvs_data::sound::{Att, Curve, Id};
 
@@ -22,6 +22,11 @@ type Notes = rtrb::Producer<Note>;
 impl Play {
     fn route(&self) -> usize {
         self.settings.mix.map_or_else(|| usize::from(self.voice), |m| m as usize)
+    }
+
+    fn paused(&self, ctl: &Ctl) -> bool {
+        // A replay seek or review holds fighter cues. Music keeps its own clock.
+        ctl.package_paused[self.route()] || (ctl.package_hold && self.settings.mix != Some(Mix::Music))
     }
 
     pub(super) fn bus(&self) -> Id {
@@ -181,6 +186,7 @@ impl Voice {
         }
         let data = &self.play.samples;
         let wraps = self.play.looping || self.play.repeat_frames.is_some();
+        let start = (self.play.level.loop_start as usize).min(data.len() - 1);
         let (l, r) = out.split_at_mut(1);
         for (x, y) in l[0].as_mut().iter_mut().zip(r[0].as_mut()) {
             if self.play.delay_frames > 0 {
@@ -205,7 +211,7 @@ impl Voice {
             let b = if i + 1 < data.len() {
                 data.frame(i + 1)
             } else if wraps {
-                data.frame(0)
+                data.frame(start)
             } else {
                 // A pitched one-shot interpolates its last frame towards silence.
                 [0.; 2]
@@ -226,7 +232,7 @@ impl Voice {
                 if !wraps {
                     return true;
                 }
-                self.pos %= data.len() as f64;
+                self.pos = start as f64 + (self.pos - data.len() as f64) % (data.len() - start) as f64;
             }
         }
         self.fade.as_ref().is_some_and(|f| f.left == 0)
@@ -338,8 +344,7 @@ impl Voices {
                     && v.fade.as_ref().is_none_or(|f| f.left > 0)
                     && v.play.delay_frames == 0
                     && !v.play.voice
-                    && !ctl.package_hold
-                    && !ctl.package_paused[v.play.route()]
+                    && !v.play.paused(ctl)
                     && !bus_under(ctl, Some(v.play.bus()), &ctl.muted)
             })
             .map(|v| v.play.level.peak(v.pos as f32) + v.play.response(ctl).2)
@@ -347,7 +352,7 @@ impl Voices {
     }
     pub(super) fn place(&mut self, ctl: &Ctl) {
         for v in self.0.iter_mut().flatten() {
-            v.paused = ctl.package_hold || ctl.package_paused[v.play.route()];
+            v.paused = v.play.paused(ctl);
             if !ctl.muted.is_empty() && bus_under(ctl, Some(v.play.bus()), &ctl.muted) {
                 v.gains = [0.; 2];
             } else {
@@ -448,6 +453,68 @@ mod tests {
             distance: 0,
             looping: false,
         }
+    }
+
+    #[test]
+    fn stage_music_uses_the_music_slider_and_loops_after_an_intro() {
+        use crate::{Cmd, GameObj, QUANTUM, RtpcMirror, mix::Mixer};
+        use mvs_data::sound::{Pt, Rtpc, Scaling, short_id};
+
+        // The imported music bus inherits the menu_slider_mus MakeUpGain curve from its parent.
+        let mut init = InitBank::default();
+        let slider = short_id("menu_slider_mus");
+        let parent = 2_086_042_571;
+        let curve = Rtpc {
+            id: slider,
+            param: 7,
+            scaling: Scaling::Db,
+            accum: None,
+            pts: vec![Pt { x: 0., y: -1., curve: Curve::Linear }, Pt { x: 1., y: 0., curve: Curve::Linear }],
+        };
+        init.buses.insert(2_054_245_787, Bus { parent: Some(parent), ..Bus::default() });
+        init.buses.insert(parent, Bus { rtpc: vec![curve], ..Bus::default() });
+        init.rtpc_defaults.insert(slider, 1.);
+        let init = Arc::new(init);
+        let (mut audio, commands) = crate::tests::bare(Default::default());
+        let stage = Arc::new(crate::package::Bank::default());
+        audio.attach_bank(5100, &stage);
+        let (notes, _rx) = rtrb::RingBuffer::new(32);
+        let mut mixer = Mixer::new(init.clone(), commands, notes, Arc::new(RtpcMirror::new(&init)), 2);
+        let key = Key::new("stageAmbience:music");
+        let mut play = sample(5100);
+        play.samples = Arc::new(Pcm16::Stereo(Box::new([[8192, 0], [16384, -16384], [0, -8192]])));
+        play.key = Some(key);
+        play.looping = true;
+        play.level.loop_start = 1;
+        play.settings.mix = Some(Mix::Music);
+        mixer.take(Cmd::LabSample(play));
+        let mut out = [0.; 4 * QUANTUM];
+        mixer.render(&mut out);
+        assert_eq!(&out[..8], &[0.0625, 0., 0.125, -0.125, 0., -0.0625, 0.125, -0.125]);
+
+        // Lab respawn rebinds the fighter banks, then stops all but the
+        // stage group. The next frame is mid-loop, not silence or the intro.
+        audio.bind_roster(1, std::iter::empty(), Some(5100));
+        audio.send(1, Cmd::StopAll { keep: Some(Key::group("stageAmbience")), fade: 0.1 });
+        mixer.render(&mut out);
+        assert_eq!(&out[..4], &[0., -0.0625, 0.125, -0.125]);
+
+        // A seek keeps the track running. Changing volume to zero must
+        // silence the output, and raising it must not replay the intro.
+        mixer.take(Cmd::StopAll { keep: Some(Key::group("stageAmbience")), fade: 0. });
+        mixer.take(Cmd::HoldLabSamples(true));
+        for gain in [0., 0.5, 1.] {
+            mixer.take(Cmd::SetRtpc { id: slider, obj: GameObj::GLOBAL, value: gain, interp_ms: 0. });
+            mixer.render(&mut out);
+            let peak = out[2 * QUANTUM..].iter().copied().fold(0., f32::max);
+            assert!((peak - gain as f32 * 0.125).abs() < 1e-5, "gain {gain} peak {peak}");
+            assert_eq!(out[2 * QUANTUM], 0.);
+        }
+        mixer.take(Cmd::StopKey { key, fade: 0., curve: None });
+        mixer.render(&mut out);
+        // An unshaped stop still fades for the first 10 ms.
+        assert!(out[..960].iter().any(|&x| x != 0.));
+        assert!(out[960..].iter().all(|&x| x == 0.));
     }
 
     #[test]

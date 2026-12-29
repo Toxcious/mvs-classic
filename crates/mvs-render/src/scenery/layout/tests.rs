@@ -59,6 +59,29 @@ fn all_draw(_: &str) -> std::result::Result<bool, LayoutError> {
 }
 
 #[test]
+fn blank_clears_the_base_and_can_borrow_an_explicit_piece_from_any_stage() {
+    let mut s = base();
+    let mut l = layout(serde_json::json!({
+        "blank": true, "base": mvs_stage::BLANK_BASE, "blocks": [], "hide": [],
+        "pieces": [], "platforms": []
+    }));
+    apply(&mut s, &l, &mut no_source, &mut all_draw).unwrap();
+    assert!(s.instances.is_empty() && s.meshes.is_empty() && s.skeletal.is_empty());
+    assert!(s.emitters.is_empty() && s.decals.is_empty() && s.decal_receivers.is_empty());
+    assert!(s.lightmaps.is_empty() && s.rest.is_empty());
+    l.pieces.push(
+        serde_json::from_value(serde_json::json!({
+            "stage": mvs_stage::BLANK_BASE, "instance": "Slab", "loc": [0, 0, 0], "light": "movable"
+        }))
+        .unwrap(),
+    );
+    apply(&mut s, &l, &mut |_| Ok(base()), &mut all_draw).unwrap();
+    assert_eq!(s.instances.len(), 1);
+    assert_eq!(s.instances[0].name, "Slab");
+    assert!(s.instances[0].lm.is_none());
+}
+
+#[test]
 fn hides_remap_the_receivers_and_a_platform_piece_is_added() {
     let mut s = base();
     let l = layout(serde_json::json!({ "hide": ["Main", "Slab", "Arm", "Donut", "Fire"] }));

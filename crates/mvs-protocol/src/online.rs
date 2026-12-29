@@ -161,6 +161,15 @@ pub struct QueueParty {
 /// The most players in a party.
 pub const PARTY_MAX: usize = 2;
 
+/// A player's stock pick for this search if the group cannot use their custom fighter.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueueBackup {
+    pub character: String,
+    pub skin: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loadout: Option<crate::loadout::NetLoadout>,
+}
+
 /// A cosmetic as the pre-match takes it: its slug and its asset's name (the path's basename, '' with none).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CosmeticRef {
@@ -222,6 +231,14 @@ pub struct QueueFoundMsg {
     pub match_id: String,
     pub mode: QueueMode,
     pub map_pick: u32,
+    /// The intersection of all the humans' enabled packages for this whole set.
+    #[serde(default, deserialize_with = "crate::fighters::read_rows", skip_serializing_if = "Vec::is_empty")]
+    pub fighters: Vec<crate::fighters::FighterRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stages: Vec<crate::agreement::StageRef>,
+    /// A chosen fighter is unavailable without a backup. Every human picks in pm.begin before perks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repick: bool,
     pub players: Vec<QueuePlayer>,
     pub me: u32,
     /// The receiving game's own queue.join `draw`: which of its joins the match answers. One of an earlier search is
@@ -236,7 +253,7 @@ pub struct PmPick {
     pub skin: String,
 }
 
-/// A pre-match's kind: a custom lobby's start, or a queue set's rematch.
+/// A pre-match's kind: a custom lobby's start, or a queue set's repick or rematch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PmKind {
@@ -262,6 +279,8 @@ pub struct PmBegin {
     pub mode: Option<QueueMode>,
     pub team_style: u8,
     pub map: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<crate::agreement::MatchContent>,
     pub players: Vec<QueuePlayer>,
     /// The receiver's slot; a spectator's: `crate::match_wire::MAX_SLOTS` (past every slot).
     pub me: u32,
@@ -271,7 +290,7 @@ pub struct PmBegin {
     /// and is not waited for. Absent: a player's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watcher: Option<u32>,
-    /// The enabled fighters pinned at admission for everyone in a lobby or queue match and its rematches.
+    /// The lobby roster or the queue's shared fighters, pinned through rematches.
     #[serde(default, deserialize_with = "crate::fighters::read_rows", skip_serializing_if = "Vec::is_empty")]
     pub fighters: Vec<crate::fighters::FighterRow>,
 }
@@ -288,6 +307,8 @@ pub struct MatchStartMsg<S> {
     pub slot: u32,
     pub usernames: Vec<String>,
     pub map: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<crate::agreement::MatchContent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map_pick: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -367,6 +388,7 @@ mod tests {
             mode: None,
             team_style: 1,
             map: String::new(),
+            content: None,
             players: vec![],
             me: 0,
             rematch: None,
@@ -390,6 +412,7 @@ mod tests {
             slot: 0,
             usernames: vec![],
             map: "map_a".into(),
+            content: None,
             map_pick: None,
             local: None,
             match_id: None,

@@ -69,6 +69,9 @@ pub(super) fn apply(
     };
     let invalid = |why: String| Err(LayoutError::Invalid(why));
     mvs_stage::check(layout)?;
+    if layout.blank {
+        *s = Scenery::default();
+    }
     for h in &layout.hide {
         let known = s.instances.iter().any(|i| &i.name == h)
             || s.skeletal.iter().any(|k| &k.name == h)
@@ -142,7 +145,7 @@ pub(super) fn apply(
             check_movable(i, p)?;
             continue;
         }
-        let src = if stage == layout.base {
+        let src = if !layout.blank && stage == layout.base {
             original.iter().find(|i| i.name == p.instance).cloned()
         } else {
             if !borrowed.iter().any(|(k, _)| k == stage) {
@@ -308,10 +311,7 @@ impl PieceBounds {
                     sc.meshes.get(&i.mesh).ok_or_else(|| bad(&what, format!("no mesh {}", i.mesh)))?.path.clone()
                 }
             };
-            let path = &path;
-            let bytes = store.kind("mesh")?.bytes(path)?;
-            let h: BoundsHeader = JsonBin::split(b"MVM1", &bytes, path)?.parse(path)?;
-            by_piece.push((layout.piece_name(p), MeshBounds { origin: h.bounds.origin, extent: h.bounds.extent }));
+            by_piece.push((layout.piece_name(p), mesh_bounds(store, &path)?));
         }
         Ok(PieceBounds { by_piece })
     }
@@ -323,26 +323,123 @@ impl PieceBounds {
     }
 }
 
+/// Untransformed local bounds for a placement in a creator's palette.
+pub fn mesh_bounds(store: &mvs_store::Store, path: &str) -> Result<MeshBounds> {
+    let bytes = store.kind("mesh")?.bytes(path)?;
+    let h: BoundsHeader = JsonBin::split(b"MVM1", &bytes, path)?.parse(path)?;
+    Ok(MeshBounds { origin: h.bounds.origin, extent: h.bounds.extent })
+}
+
+/// Check the same local scenery and material references a stage load uses, without a device.
+pub fn check_layout(store: &mvs_store::Store, layout: &Layout) -> Result<()> {
+    let mut scene = if layout.blank { Scenery::default() } else { read_scenery(store, &layout.base)? };
+    apply_from_store(&mut scene, layout, store)
+}
+
+/// Validate imported references using the same snapshot used for the scene uploads.
+pub fn check_scene(store: &mvs_store::Store, p: &mvs_stage::package::Package) -> Result<()> {
+    if let Some(scene) = &p.scene
+        && !scene.used_materials.is_empty()
+    {
+        check_materials(store, &p.layout.base, scene)?;
+    }
+    Ok(())
+}
+
+/// Named parameters of a usable stage surface. Keep cooked values and texture contents local.
+pub fn surface_info(store: &mvs_store::Store, path: &str) -> Result<Option<Value>> {
+    let pack = store.kind("material")?;
+    let Ok(mvs_material::Entry::Material(entry)) = mvs_material::read_entry(&pack, path) else { return Ok(None) };
+    let lit = surface_draws(&entry, true);
+    let unbaked = surface_draws(&entry, false);
+    if !lit && !unbaked {
+        return Ok(None);
+    }
+    let u = &entry.uniforms;
+    Ok(Some(serde_json::json!({
+        "blend":entry.state.blend,"shading":entry.state.shading_model,
+        "volumetric":lit,"noLightmap":unbaked,
+        "scalars":u.scalars.iter().map(|s|&s.name).collect::<Vec<_>>(),
+        "vectors":u.vectors.iter().map(|s|&s.name).collect::<Vec<_>>(),
+        "textures":u.textures.iter().filter(|s|s.texture_type==mvs_material::material::TextureType::Texture2d).map(|s|&s.name).collect::<Vec<_>>(),
+    })))
+}
+
+fn check_materials(store: &mvs_store::Store, base: &str, scene: &mvs_stage::scene::Scene) -> Result<()> {
+    let pack = store.kind("material")?;
+    let volumetric = crate::stage::stage_lightmap_scene(store, base)?.volumetric_lightmap;
+    for key in &scene.used_materials {
+        let m = scene.materials.get(key);
+        let path = m.map_or(key, |m| &m.base);
+        let Ok(mvs_material::Entry::Material(entry)) = mvs_material::read_entry(&pack, path) else {
+            return Err(bad(path, "no such material in the local import"));
+        };
+        if !surface_draws(&entry, volumetric) {
+            return Err(bad(path, "missing movable base pass"));
+        }
+        if let Some(m) = m {
+            let params = &entry.uniforms;
+            if let Some(name) =
+                m.scalars
+                    .keys()
+                    .find(|k| !params.scalars.iter().any(|s| s.name == **k))
+                    .or_else(|| m.vectors.keys().find(|k| !params.vectors.iter().any(|s| s.name == **k)))
+                    .or_else(|| {
+                        m.textures.keys().find(|k| {
+                            !params.textures.iter().any(|s| {
+                                s.name == **k && s.texture_type == mvs_material::material::TextureType::Texture2d
+                            })
+                        })
+                    })
+            {
+                return Err(bad(path, format!("unknown material parameter {name}")));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Whether a material draws as a movable static mesh in a lit level: its shader map holds the local vertex factory's
 /// base pass of the volumetric lightmap policy with the sky light for a lit material, of no light map for an unlit
 /// one (`material::light_map_policy`), the pass a `locallm` slot takes. A piece made movable whose material lacks it
 /// does not draw.
 pub fn has_movable_base_pass(m: &mvs_material::Material) -> bool {
+    surface_draws(m, true)
+}
+
+// Use the same lighting policy and translucent shader selection as MaterialInstance::make_pass.
+fn surface_draws(m: &mvs_material::Material, volumetric: bool) -> bool {
     use crate::material::LightMapPolicy;
+    if m.state.shading_model == "MSM_ThinTranslucent" {
+        return false;
+    }
+    let translucent = !matches!(m.state.blend.as_str(), "BLEND_Opaque" | "BLEND_Masked");
     let unlit = m.state.shading_model == "MSM_Unlit";
-    let policy =
-        if unlit { LightMapPolicy::NoLightMap } else { LightMapPolicy::PrecomputedIrradianceVolumeIndirectLighting };
+    let policy = if unlit || !volumetric {
+        LightMapPolicy::NoLightMap
+    } else {
+        LightMapPolicy::PrecomputedIrradianceVolumeIndirectLighting
+    };
     let p = policy.type_suffix();
-    let sky = if unlit { "" } else { "Skylight" };
+    let vf = crate::material::VertexFactory::Local.type_name();
+    let sky = if unlit
+        || (translucent
+            && (!volumetric || m.shaders.pass(Some(vf), None, &[(&format!("TBasePassPS{p}Skylight"), 0)]).is_none()))
+    {
+        ""
+    } else {
+        "Skylight"
+    };
     let (vs, ps) = (format!("TBasePassVS{p}"), format!("TBasePassPS{p}{sky}"));
     let pipeline = format!("BasePassPipeline{p}{sky}");
-    let vf = crate::material::VertexFactory::Local.type_name();
     m.shaders.pass(Some(vf), Some(&pipeline), &[(&vs, 0), (&ps, 0)]).is_some()
 }
 
 /// An instance of a stage's scenery a piece can come from, as the stage editor's palette lists it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PaletteItem {
+    /// Ordered material slots, including empty slots.
+    pub materials: Vec<Option<String>>,
     /// Its name in its stage's scenery (a piece's `instance`).
     pub name: String,
     /// Its mesh's object path.
@@ -422,6 +519,7 @@ pub fn palette(store: &mvs_store::Store, key: &str) -> Result<Vec<PaletteItem>> 
         let Some(mesh) = sc.meshes.get(&i.mesh) else { continue };
         let movable = i.materials.iter().flatten().all(|m| draws(m.split_once('?').map_or(m.as_str(), |x| x.0)));
         out.push(PaletteItem {
+            materials: i.materials.clone(),
             name: i.name.clone(),
             mesh: mesh.path.clone(),
             loc: i.loc,

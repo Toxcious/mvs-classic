@@ -10,6 +10,10 @@ use crate::consts::{
 use crate::events::{Event, NotifyRef, PopKind};
 use crate::fighter::body::{Bounds, blocks_wall_jump, cap_half, cap_radius, def, plat};
 use crate::fighter::match_side::{move_fx, sfx, tutorial_event_of};
+use crate::fighter::{
+    PlatformRef,
+    traces::solids::{poly_block, with_poly},
+};
 use crate::input::Btn;
 use crate::math::ue;
 use crate::math::{max, min, sign};
@@ -91,7 +95,17 @@ pub fn wall_trace(w: &World, f: FighterId) -> bool {
     }
     w.fighter(f).platforms.platforms.iter().any(|&pr| {
         let p = plat(w, pr);
-        !p.dead && blocks_wall_jump(w, &p) == Some(true) && wall_box_hit(w, f, &p.ground(), z0, z1)
+        if p.dead || blocks_wall_jump(w, &p) != Some(true) {
+            return false;
+        }
+        if let PlatformRef::Poly(i) = pr {
+            let b = &w.fighter(f).body;
+            let dx = b.facing_dir * (cap_radius(w, f) + WALL_SLIDE_TRACE_REACH);
+            return with_poly(w, i, |p| {
+                poly_block(w, p).sweep(b.x, (z0 + z1) * 0.5, dx, 0., 0., WALL_SLIDE_TRACE_HALF, 0.).is_some()
+            });
+        }
+        wall_box_hit(w, f, &p.ground(), z0, z1)
     })
 }
 
@@ -277,7 +291,15 @@ pub fn trace_block(w: &World, f: FighterId, x0: Real, y0: Real, x1: Real, y1: Re
         if p.dead || blocks_wall_jump(w, &p) != Some(true) {
             continue;
         }
-        let h = trace_box(&p.ground(), x0, y0, x1, y1);
+        let h = if let PlatformRef::Poly(i) = pr {
+            with_poly(w, i, |p| poly_block(w, p).ray(x0, y0, x1, y1)).map(|hit| LineHit {
+                x: crate::math::narrow(hit.x),
+                ny: crate::math::narrow(hit.ny),
+                t: crate::math::narrow(hit.time),
+            })
+        } else {
+            trace_box(&p.ground(), x0, y0, x1, y1)
+        };
         if let Some(h) = h
             && best.is_none_or(|b| h.t < b.t)
         {

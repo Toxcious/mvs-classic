@@ -213,8 +213,14 @@ pub fn platforms_of_frame(w: &mut World) {
 /// `platformsOfFrame`'s list past the ships: the stage's boxes, the live actors' solids, the projectiles' boxes
 /// (placed where each stands), the run-time Floor boxes, the stage solids' polygons.
 fn frame_platforms(w: &mut World, out: &mut Vec<PlatformRef>) {
-    let n = w.stage_run.as_ref().map_or(0, |r| r.boxes.len());
-    out.extend((0..n).map(|i| PlatformRef::Solid(u32::try_from(i).expect("a box index"))));
+    if let Some(run) = &w.stage_run {
+        for (i, b) in run.boxes.iter().enumerate() {
+            // A turning box keeps its slot but enters the list as a polygon below.
+            if run.solids[b.solid as usize].rotation.angle.is_none() {
+                out.push(PlatformRef::Solid(u32::try_from(i).expect("a box index")));
+            }
+        }
+    }
     // The live actors' `solids`.
     crate::world::spawned_platform::actor_platforms(w, out);
     // The projectiles' boxes, placed here where each projectile stands.

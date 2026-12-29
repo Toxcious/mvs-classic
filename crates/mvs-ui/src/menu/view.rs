@@ -269,6 +269,8 @@ pub struct MenuView {
     pub manager: Manager,
     /// What the menus keep across screens (`Shell` hands it in and takes it back, session.rs).
     pub session: super::session::Session,
+    /// Enabled custom game rules in this launch. The lobby holds its own selection.
+    pub rule_library: super::widgets::custom_settings::RuleLibrary,
     tree: Tree,
     ctls: Ctls,
     /// `tick`'s controllers as last collected (the tree's walk is done again only when its shape or the controllers
@@ -364,6 +366,7 @@ impl MenuView {
             text,
             manager: Manager::new(),
             session: Default::default(),
+            rule_library: Default::default(),
             tree,
             ctls: Ctls::default(),
             tick_order: None,
@@ -559,7 +562,9 @@ impl MenuView {
     pub fn map(&self, name: &str) -> Option<MapInfo> {
         let m = self.bundle.menu.as_ref()?.maps.get(name)?;
         let level = m.levels.first().map_or("", String::as_str);
-        let stage = self.bundle.stage_of_level(level).map(str::to_owned);
+        let stage = mvs_stage::package::find(name)
+            .map(|p| p.layout.base.clone())
+            .or_else(|| self.bundle.stage_of_level(level).map(str::to_owned));
         Some(MapInfo { name: name.to_string(), data: m.clone(), stage })
     }
 
@@ -571,16 +576,16 @@ impl MenuView {
     /// UI_Functions GetSoftMaps(Rotations): the maps of each rotation in turn, each once. Unverified: native
     /// GetMapsForRotation is read as "the MapData assets whose MapRotations hold it", in asset name order.
     pub fn soft_maps(&self, rotations: &[&str]) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        let Some(m) = &self.bundle.menu else { return out };
+        let Some(m) = &self.bundle.menu else { return Vec::new() };
+        let mut out = indexmap::IndexSet::new();
         for r in rotations {
             for (n, d) in &m.maps {
-                if d.rotations.iter().any(|x| x == r) && !out.contains(n) {
-                    out.push(n.clone());
+                if d.rotations.iter().any(|x| x == r) {
+                    out.insert(n);
                 }
             }
         }
-        out
+        out.into_iter().cloned().collect()
     }
 
     pub fn offline_maps(&self) -> &[String] {
@@ -589,6 +594,16 @@ impl MenuView {
 
     pub fn offline_maps_local(&self) -> &[String] {
         self.bundle.menu.as_ref().map_or(&[], |m| &m.offline_maps_local)
+    }
+
+    /// The Lab and large Local Play and custom matches offer every layout, including
+    /// downloaded stages. Keep the offline list the solo modes read unchanged.
+    pub fn multiplayer_maps(&self) -> Vec<String> {
+        let mut maps = self.offline_maps().to_vec();
+        maps.extend(
+            self.offline_maps_local().iter().filter(|n| n.starts_with(mvs_stage::package::MAP_PREFIX)).cloned(),
+        );
+        maps
     }
 
     pub fn class_info(&self, class: &str) -> Option<&ClassInfo> {

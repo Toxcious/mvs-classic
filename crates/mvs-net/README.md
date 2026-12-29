@@ -26,6 +26,14 @@ the host core and the referee run, read `crates/mvs-protocol/README.md` first.
 9. `events.rs`: showing each sim event once under rollback. `codes.rs`: the lobby codes players paste.
 
 ## How a match runs
+Queue discovery uses the mode and base game compatibility ID. Each player's join advertises their enabled
+fighters and eligible external stages. Epic peers replay the complete join when changing host. Relay clients
+append their round trip while preserving the leading message tag, which admits joins over 4096 bytes.
+The host intersects compatible revisions for the set and sends the shared lists in `queue.found`.
+A missing fighter uses the player's chosen original backup before perks. Only a missing fighter
+without a backup still opens `pm.begin` to choose again in the same session.
+Custom lobbies, including direct LAN games, still check the exact fighter roster at admission.
+
 1. The pre-match ends and the host core tells the referee to start. The game builds its World from the `MatchSetupWire`
    it was sent, and a `Session::new(&world, config, now)`.
 2. Each frame the game calls `Session::advance(world, bots, device_input, now)`. It sends its own input to the
@@ -94,6 +102,9 @@ All are environment variables read by tests; none is needed to run the game.
   (`tests/common/tape.rs`).
 - `MVS_TEST_RELAY=127.0.0.1:<port>`: `relay_client.rs` runs against a relay you started. `MVS_RELAY_AT=host:port`:
   `relay_queue.rs` runs against a deployed relay.
+- `MVS_TEST_MATCH_42_PORT=<port>` lets `path_referee.rs` run `a_modded_queue_match_uses_a_format_two_secondary`
+  with a 0.5.0 relay you started on 127.0.0.1 as the match server. It checks protocol 42 and match format 2.
+  Without the switch both servers run the current code on loopback.
 - `MVS_EOS_DLL`, `MVS_EOS_CREDENTIALS`, `MVS_EOS_PAIR_ROLE`: the Epic tests (`eos_pair.rs`, `eos_path.rs`) contact
   Epic's servers and run only with the first two set. The guest's fresh Device ID replaces the Windows user's.
 
@@ -107,6 +118,9 @@ All are environment variables read by tests; none is needed to run the game.
 
 ## Check your change
 - `cargo dev check -p mvs-net --tests`
+- For queue discovery, `netproc_queue::peer_discovery_ignores_mods_and_replays_both_catalogs`
+  uses two memory peers and needs no SDK or store. The full catalog and mixed party cases in
+  `relay_queue.rs` and the direct admission case in `direct_checks.rs` use loopback sockets.
 - `cargo test --release -p mvs-net --test all -- sessions:: rollback_fuzz::` (needs the store) for rollback
   after a change to `session.rs`.
 - A change to the sim that is meant to leave matches alone: `cargo dev trace` (see `crates/mvs-sim-trace/README.md`).

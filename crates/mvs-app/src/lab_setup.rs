@@ -23,6 +23,10 @@ pub struct LabMusic {
     pub timer: f64,
     pub match_point: bool,
     pub skin: String,
+    /// Posts that survive a roster change on the same level. A completed
+    /// one-shot song must stay completed, and inactive layers stay off.
+    pub stage_music_started: bool,
+    pub stage_layers: Vec<bool>,
 }
 
 /// TrainGameMode.GetMatchPlayerDataInputs's roll: per slot the random fighter of a Random slot (None where the slot
@@ -323,7 +327,10 @@ pub fn lab_setup(i: &mut LabInputs<'_>, c: &LabConfig, rolled: &LabRoll) -> Matc
         TeamStyle::OneVsOne
     };
     let mut players = Vec::new();
-    for &n in &slots {
+    // Deviation: a custom stage only promises two duel starts. Empty panels can leave
+    // the dummy in slot three or four. Keep its menu slot but assign starts in player order.
+    let compact = team_style == TeamStyle::OneVsOne && mvs_stage::is_custom_map(&c.selected_map);
+    for (index, &n) in slots.iter().enumerate() {
         let lp = &c.players[n];
         let character = lp
             .character
@@ -336,7 +343,7 @@ pub fn lab_setup(i: &mut LabInputs<'_>, c: &LabConfig, rolled: &LabRoll) -> Matc
             perks: lab_perks(i, &character, lp.character.is_none(), &lp.perks),
             character: Some(character),
             team: Some(u8::try_from(lp.team_index).unwrap_or(0)),
-            start: Some(u8::try_from(n).unwrap_or(0)),
+            start: Some(u8::try_from(if compact { index } else { n }).unwrap_or(0)),
             starting_damage: Some(mvs_sim::math::narrow(lp.starting_damage)),
             skin: (!skin.is_empty()).then_some(skin),
             ..MatchPlayer::default()
@@ -651,6 +658,28 @@ mod tests {
         assert_eq!(c.selected_map, "map_training");
         assert!(setup.allow_hazards && c.allow_hazards);
         assert!(lab_setup(&mut i, &c, &LabRoll::default()).allow_hazards);
+    }
+
+    #[test]
+    fn a_downloaded_duel_uses_the_two_validated_starts_even_with_empty_panels() {
+        let settings = Settings::default();
+        let fighters = Fighters::new();
+        let mut rng = || 0.5;
+        let pool = BotPool::default();
+        let mut i =
+            LabInputs { settings: &settings, fighters: &fighters, pool: &pool, random: &mut rng, first: [None, None] };
+        let setup = lab_first_setup(&mut i, false, None);
+        let mut c = first_config(&fighters, &settings, &setup, "Me", true);
+        c.players.swap(1, 3);
+        assert_eq!(lab_setup(&mut i, &c, &LabRoll::default()).players[1].start, Some(3));
+        for map in ["map_stage_switchyard", "map_custom_moonbridge"] {
+            c.selected_map = map.into();
+            let setup = lab_setup(&mut i, &c, &LabRoll::default());
+            assert_eq!(lab_slots(&c), [0, 3], "the bot still belongs to panel four");
+            assert_eq!(setup.team_style, TeamStyle::OneVsOne);
+            assert!(setup.players[1].bot);
+            assert_eq!(setup.players[1].start, Some(1));
+        }
     }
 
     #[test]
