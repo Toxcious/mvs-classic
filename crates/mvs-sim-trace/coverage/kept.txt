@@ -1,5 +1,5 @@
 # The default set of a plain sim-trace run: each match runs a region of the sim no other kept match runs
-# (tools/check/sim-coverage.js, 279166 regions over 163 matches, at commit 8ea9fab08962d4a012c1c9ca2dfe7a96f588c1b6).
+# (tools/check/sim-coverage.js, 279298 regions over 163 matches, at commit cb3bab42af64147b232b2bbbad77755b575da4de).
 arya-arya
 arya-combat
 arya-shaggy
@@ -17,10 +17,10 @@ bot-ffa-c
 bot-garnet
 bot-gizmo
 bot-jake
+bot-lab-2
 bot-lab-3
 bot-lab-7
 bot-lab-8
-bot-lvl3
 bot-marvin
 bot-steven
 bot-stripe
@@ -28,7 +28,7 @@ bot-superman
 bot-tomandjerry
 bugs-bugs
 bugs-combat
-creature-combat
+bugs-shaggy
 creature-creature
 ffa-items-a
 ffa-items-b
@@ -36,6 +36,7 @@ ffa-items-c
 ffa-items-d
 finn-combat
 finn-finn
+finn-shaggy
 garnet-combat
 garnet-garnet
 garnet-shaggy
@@ -48,7 +49,6 @@ harley-harley
 harley-shaggy
 irongiant-combat
 irongiant-irongiant
-irongiant-shaggy
 jake-combat
 jake-jake
 jake-shaggy
@@ -63,6 +63,7 @@ marvin-marvin
 marvin-shaggy
 morty-combat
 morty-morty
+morty-shaggy
 mut-chargefreeze
 mut-giant
 mut-greyhealth
