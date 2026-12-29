@@ -353,7 +353,7 @@ pub struct SkinnedActor {
     /// The bone names as the particle side keys a bone (bones_world), made once.
     keys: Vec<Arc<str>>,
     /// The bones bound to the clips the actor plays (None until the first play).
-    rig: Option<Rig>,
+    rig: Option<Arc<Rig>>,
     /// The pose on the bones.
     bones: Pose,
     pose: Pose,
@@ -406,7 +406,7 @@ impl SkinnedActor {
     /// The skeleton an [`crate::actor_anim`] runner poses, its rig bound to `clips` (the actor plays from one clip
     /// set: the rig is bound to the first one given).
     pub fn skeleton(&mut self, clips: &Clips) -> crate::actor_anim::ActorSkeleton<'_> {
-        let rig = self.rig.get_or_insert_with(|| Rig::bind(clips, self.names.clone()));
+        let rig = self.rig.get_or_insert_with(|| clips.actor_rig(&self.names));
         crate::actor_anim::ActorSkeleton { rig, rest: &self.rest, root: self.root, parents: &self.parents }
     }
 
@@ -415,7 +415,7 @@ impl SkinnedActor {
     pub fn play(&mut self, clips: &mut Clips, c: usize, time: f64, looped: bool) {
         let len = clips.clips[c].anim.length;
         let t = if looped && len > 0.0 { time % len } else { time.min(len) };
-        let rig = self.rig.get_or_insert_with(|| Rig::bind(clips, self.names.clone()));
+        let rig = self.rig.get_or_insert_with(|| clips.actor_rig(&self.names));
         let mut pose = std::mem::replace(&mut self.pose, Pose::new(0));
         sample_clip(clips, c, rig, &self.rest, t, &mut pose, self.root);
         self.show(&pose);

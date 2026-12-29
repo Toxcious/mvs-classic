@@ -2635,7 +2635,11 @@ pub(crate) fn build_rec(m: RecMake<'_>, clips: &mut Clips, blend: &BlendSpaces, 
         part_bones.push(body_info.part_map(info.bones())?);
         parts.push(ViewMesh { mats: mats(l), info });
     }
-    let rig = Rig::bind(clips, body_bones);
+    let rig = if minion.is_none() && second.is_none() {
+        clips.bind_body(body_bones)
+    } else {
+        Arc::new(Rig::bind(clips, body_bones))
+    };
     let mesh_scale = minion.and_then(|m| m.mesh_scale).unwrap_or(cd.boxes.mesh_scale);
     let mut view = CharView::new(&body_info, rig, mesh_scale, cd.boxes.mesh_z);
     if render.turns {

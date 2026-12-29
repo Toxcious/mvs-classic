@@ -3,6 +3,8 @@
 //! ticks, the bones' component-space walk, and the props hung on its bones. The view's space (metres, Y up) as the
 //! view keeps it; the poser turns the result into UE's.
 
+use std::sync::Arc;
+
 use mvs_sim::names::Name;
 
 use crate::anim::{Clips, HeadScaleStep, Pose, Rig, apply_additive, blend_pose, sample_clip};
@@ -344,7 +346,7 @@ pub type BoneScales = &'static [(&'static str, [f64; 3])];
 /// `CharacterView`'s pose and placement.
 #[derive(Debug)]
 pub struct CharView {
-    pub rig: Rig,
+    pub rig: Arc<Rig>,
     pub rest: Pose,
     /// Per bone its parent bone, -1 a top bone.
     pub parents: Vec<i32>,
@@ -428,7 +430,8 @@ pub struct CharView {
 
 impl CharView {
     /// A view of the main mesh `body` (skeletal) on `rig` (its bones bound to the clips).
-    pub fn new(body: &MeshInfo, rig: Rig, mesh_scale: f64, mesh_z: f64) -> CharView {
+    pub fn new(body: &MeshInfo, rig: impl Into<Arc<Rig>>, mesh_scale: f64, mesh_z: f64) -> CharView {
+        let rig = rig.into();
         let sk = body.skeleton.as_ref().expect("a view's main mesh is skeletal");
         let n = sk.bones.len();
         let parents = sk.parents.clone();

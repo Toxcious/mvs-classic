@@ -3,7 +3,7 @@
 //! into it, the blends and the additive accumulate. Blend spaces, virtual bones and the rotator nodes come with the
 //! characters whose graphs use them.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use indexmap::IndexMap;
 use mvs_anim::clip::{AnimClip, ROOT_LOCK_FIRST_FRAME, ROOT_LOCK_REF_POSE, ROOT_LOCK_ZERO};
@@ -280,9 +280,29 @@ pub struct Clips {
     pub skeletons: Vec<ClipSkeleton>,
     pub clips: Vec<RenderClip>,
     pub by_name: IndexMap<String, usize>,
+    // The library's skeletons and track order are fixed before the first body binds.
+    // Keep only weak references so an unused costume can leave with its view.
+    bodies: Vec<Weak<Rig>>,
 }
 
 impl Clips {
+    pub(crate) fn bind_body(&mut self, names: Vec<String>) -> Arc<Rig> {
+        let rig = Arc::new(Rig::bind(self, names));
+        self.bodies.retain(|r| r.strong_count() != 0);
+        self.bodies.push(Arc::downgrade(&rig));
+        rig
+    }
+
+    /// Jerry can play on the same bones as the full fighter. Only the binding is shared.
+    /// Each actor keeps its own reference pose, root and animation state.
+    pub(crate) fn actor_rig(&self, names: &[String]) -> Arc<Rig> {
+        self.bodies
+            .iter()
+            .filter_map(Weak::upgrade)
+            .find(|r| r.names == names)
+            .unwrap_or_else(|| Arc::new(Rig::bind(self, names.to_vec())))
+    }
+
     /// Bind an in-memory library of converted MVA3 clips to a single skeleton.
     #[cfg(feature = "custom-fighters")]
     pub fn embedded(skeleton: SkeletonEntry, library: Vec<(String, Vec<u8>)>) -> Result<Clips> {
@@ -775,5 +795,35 @@ impl HeadScaleStep {
                 p.s[i3 + 2] = (sz * f) as f32;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn actors_reuse_only_live_body_bindings_in_their_own_clip_library() {
+        let mut clips = Clips::default();
+        let body = clips.bind_body(vec!["root".into(), "wrist".into()]);
+        let other = clips.bind_body(vec!["root".into(), "neck".into()]);
+        assert!(Arc::ptr_eq(&body, &clips.actor_rig(&body.names)));
+        assert!(Arc::ptr_eq(&other, &clips.actor_rig(&other.names)));
+        assert!(!Arc::ptr_eq(&body, &Clips::default().actor_rig(&body.names)));
+
+        for names in [["wrist", "root"], ["root", "Wrist"]] {
+            let names = names.map(String::from);
+            let rig = clips.actor_rig(&names);
+            assert_eq!(rig.names, names);
+        }
+
+        let actor = clips.actor_rig(&body.names);
+        let weak = Arc::downgrade(&body);
+        drop(body);
+        assert!(Arc::ptr_eq(&actor, &clips.actor_rig(&actor.names)));
+        drop(actor);
+        assert!(weak.upgrade().is_none());
+        let next = clips.bind_body(vec!["root".into(), "wrist".into()]);
+        assert!(Arc::ptr_eq(&next, &clips.actor_rig(&next.names)));
     }
 }
