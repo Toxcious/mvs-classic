@@ -213,16 +213,17 @@ builds the rule itself, as it builds a queue match's tables).
   core does (`mvs-host`), so every member's match has the same rule.
 - Two at once: in the last minute of a timed match, at match point of a stock match, or with a team one
   knockout from the win, each change draws a second mutator as well (never the first's), on for the same window.
-  The card shows it on a line of its own under the name, once the reel has landed.
-- HUD (`mvs-ui` `hud/wheel.rs`): a card under the scoreboard's clock (above it with the HUD at the bottom), at
-  the scoreboard's scale and opacity, in its fonts: a label, the mutator's name and a bar that runs down over the
-  window. The first window reads GET READY over the rule's name. When the next mutator is drawn the label reads
-  NEXT and the name spins through the pool, landing on the drawn one by half the warning; the spin is a function
-  of the ticks left, so a step simulated again shows the same. At the change the mutator's name shows once as a
-  screen banner, with the parameters of the Silly selector's pick. The countdown card names the rule on a second
-  line.
-- Sounds: one of the build's UI events at the draw and one at the change (`ROLL_SOUND`, `CHANGE_SOUND`), both
-  from the banks every match keeps loaded. The beta has no sound for the rule; the two are picked by name.
+  The two names spin side by side and each has a hint. Where the double draw would cross a portrait,
+  it moves past the row of player names.
+- The card (`mvs-ui` `hud/wheel.rs`, `hud/wheel/badge.rs`) sits below the clock or above it with the HUD at
+  the bottom. The wheel turns one notch per name. The hub counts down to the change. Halfway through the
+  warning the pointer stops on the first pick's colour and a line under each name explains the effect.
+  The ink flares behind the wheel for 26 ticks on landing. The hint stays until the next spin.
+  Add a hint in `hud/custom_text.rs` (`wheel_hint`) for every new key.
+  The bar shows the time to the next change, including after an instant event like Shuffle.
+- The motion follows the match ticks. Only the sound cues keep a history, so a rollback across the landing
+  doesn't ring the bell again. The wheel loads its own UI effects for the spin, the clicks, the bell with
+  the first pick's tier sound, and activation. A single-entry pool skips the spin and goes straight to the bell.
 - A window of Random Items needs the items' sounds, so a match with the rule loads them with the match's own.
 
 ## KO Zoom (`koZoom`)

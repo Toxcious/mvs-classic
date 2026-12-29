@@ -1486,8 +1486,9 @@ impl Hud {
         if seen.click {
             self.sounds.push(wheel::CLICK_SOUND.to_owned());
         }
-        if seen.landed {
-            self.sounds.extend(wheel::LAND_SOUNDS.map(String::from));
+        if let Some(i) = seen.landed {
+            self.sounds.push(wheel::BELL_SOUND.to_owned());
+            self.sounds.push(wheel::land_sound(i).to_owned());
         }
         if seen.changed.is_some() {
             self.sounds.push(wheel::CHANGE_SOUND.to_owned());
@@ -2424,11 +2425,10 @@ impl Hud {
             gauntlet::draw(g, at, f.size, layer, &style, fonts, out);
         }
         // (the port's own) the Chaos Wheel's card, under the clock just painted
-        if let Some(c) = &mut self.wheel_card {
-            let place = self.scoreboard.clock_place();
-            if c.draw(self.wheel.as_ref(), place, self.setup.ui.hud_position_bottom, fonts, out) {
-                self.drawn.push(Part::Wheel);
-            }
+        if let Some(c) = &mut self.wheel_card
+            && c.draw(self.wheel.as_ref(), &self.scoreboard, &self.setup, fonts, out)
+        {
+            self.drawn.push(Part::Wheel);
         }
         // UI_VictoryText: UI_Game's next child.
         if let Some(v) = &mut self.victory {

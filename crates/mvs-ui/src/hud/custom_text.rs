@@ -108,13 +108,65 @@ pub fn waves_clock(seconds: f64, hundredths: bool) -> String {
     if hundredths { format!("{m}:{s:02}.{:02}", cs % 100) } else { format!("{m}:{s:02}") }
 }
 
-/// (Chaos Wheel) The rule's name: the card's label while a mutator is on, its name line in the plain first window,
+/// (Chaos Wheel) The rule's name in the first window
 /// and the countdown card's line under the win condition.
 pub const WHEEL_RULE: &str = "CHAOS WHEEL";
 /// (Chaos Wheel) The card's label in the plain first window.
 pub const WHEEL_FIRST: &str = "GET READY";
 /// (Chaos Wheel) The card's label once the next mutator is drawn.
 pub const WHEEL_NEXT: &str = "NEXT";
+/// (Chaos Wheel) The badge under the wheel when a rule is on, or has already happened.
+pub const WHEEL_LIVE: &str = "LIVE";
+pub const WHEEL_ONCE: &str = "INSTANT";
+
+/// The line below a landed name. A one-off event changes the match at the bell, not for the whole window.
+pub fn wheel_hint(key: &str) -> &'static str {
+    match key {
+        "Mutator_Giant" => "Grow 70%, take 15% less knockback",
+        "Mutator_Miniature" => "Shrink 40%, take 25% more knockback",
+        "Mutator_BigHeadAbilityBoost" => "Abilities recharge 4x as fast",
+        "Mutator_LowGravity" => "Jump 20% higher and fall slower",
+        "Mutator_Boost_UnlimitedJumps" => "Keep jumping without landing",
+        "Mutator_Boost_CooldownReductionLarge" => "Abilities recharge 10x as fast",
+        "Mutator_Boost_AttacksBreakArmor" => "Break armor, +40% knockback",
+        "Mutator_Boost_WeakenOnHit" => "Every hit deals double damage",
+        "Mutator_Boost_ChargeFreeze" => "Charge past half to freeze on hit",
+        "Mutator_Boost_IceGauntlets" => "Every third hit you land freezes",
+        "Mutator_Boost_AdditionalAirSpecial" => "Chain air specials without landing",
+        "Mutator_GreyHealth" => "Regain 50 grey health after 4s safe",
+        "Mutator_RandomItemSpawns" => "An item drops every 3 seconds",
+        "Mutator_GrowWithDamage" => "Land hits to grow and hit harder",
+        "Mutator_InstantKill" => "+200 damage and 100x knockback",
+        "Mutator_ShrinkBlastBoxLastPoint" => "The ring-out lines close in",
+        "Chaos_MoonJump" => "Jump twice as high",
+        "Chaos_Featherweight" => "Take 50% more knockback",
+        "Chaos_Heavyweight" => "Take 40% less knockback",
+        "Chaos_Vampire" => "Heal half the damage you deal",
+        "Chaos_DodgeFrenzy" => "Dodge for free, even in midair",
+        "Chaos_BombRain" => "A bomb drops every 2 seconds",
+        "Chaos_ProjectileParty" => "Throwables drop every 2 seconds",
+        "Chaos_LavaFloor" => "Lava deals 10 and launches you",
+        "Chaos_Ghosts" => "Attacks and hits reveal you",
+        "Chaos_IceRink" => "Slide with 90% less friction",
+        "Chaos_Wind" => "Gusts push harder in midair",
+        "Chaos_Magnet" => "The core deals 12 and launches you",
+        "Chaos_Flood" | "Chaos_StormFlood" => "Jump to swim, hold down to dive",
+        "Chaos_DamageSwap" => "Highest and lowest damage swap",
+        "Chaos_Shuffle" => "Everyone swaps positions",
+        "Chaos_FreshStart" => "Heal half your current damage",
+        "Chaos_Underdog" => "Fewest KOs gets Giant + 2x damage",
+        "Chaos_HotPotato" => "Deal damage to pass the bomb",
+        "Chaos_BodySwap" => "Trade fighters, keep your score",
+        "Chaos_Blackout" => "Spotlights follow each fighter",
+        _ => "",
+    }
+}
+
+/// The first window, or the rest between two spins of a single-entry pool.
+pub fn wheel_wait(seconds: u32) -> String {
+    format!("Next spin in {seconds}s")
+}
+
 /// (Chaos Wheel) Hot Potato's pop text over the bomb's holder.
 pub const HOT_POTATO: &str = "HOT POTATO!";
 /// (Parry) The pop text over a parrier, in DODGED's place.

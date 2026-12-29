@@ -345,7 +345,7 @@ fn a_wheel_card_stands_under_the_clock_and_shows_the_change() {
     // the landing: its sounds once
     step(&mut hud, Some(status(None, Some(3), Some(90))), 4.5);
     step(&mut hud, Some(status(None, Some(3), Some(89))), 4.6);
-    assert_eq!(hud.take_sounds(), wheel::LAND_SOUNDS.map(String::from).to_vec());
+    assert_eq!(hud.take_sounds(), vec![wheel::BELL_SOUND.to_owned(), wheel::land_sound(3).to_owned()]);
     // the change: its sound, the card's name and no text over the screen
     let before = hud.pops.pops().len();
     step(&mut hud, Some(status(Some(3), None, Some(1200))), 5.0);
@@ -354,6 +354,22 @@ fn a_wheel_card_stands_under_the_clock_and_shows_the_change() {
     draw(&mut hud, 5.0);
     let card = hud.wheel_card.as_ref().unwrap();
     assert_eq!(card.t.widget(card.t.find("WheelName")).text, "LOW GRAVITY");
+    assert_eq!(card.t.widget(card.t.find("WheelHint")).text, custom_text::wheel_hint("Mutator_LowGravity"));
+    // Both names get hints on a double draw. The reel itself never reveals the next hint.
+    let mut double = status(None, Some(3), Some(160));
+    double.also_next = Some(0);
+    step(&mut hud, Some(double), 6.0);
+    draw(&mut hud, 6.0);
+    let card = hud.wheel_card.as_ref().unwrap();
+    assert!(card.t.widget(card.t.find("WheelHint")).text.is_empty());
+    assert!(card.t.widget(card.t.find("WheelAlsoHint")).text.is_empty());
+    assert!(!card.t.widget(card.t.find("WheelAlso")).text.is_empty());
+    double.ticks_left = Some(60);
+    step(&mut hud, Some(double), 6.2);
+    draw(&mut hud, 6.2);
+    let card = hud.wheel_card.as_ref().unwrap();
+    assert_eq!(card.t.widget(card.t.find("WheelHint")).text, custom_text::wheel_hint("Mutator_LowGravity"));
+    assert_eq!(card.t.widget(card.t.find("WheelAlsoHint")).text, custom_text::wheel_hint("Mutator_Giant"));
     // the world mutators' texts: the shrink's line from the player's Game.locres, the selector's pick as sent
     let w = &h.w;
     let shrink = Event::MutatorPopText {
@@ -366,7 +382,7 @@ fn a_wheel_card_stands_under_the_clock_and_shows_the_change() {
         field: w.lit("ModeText"),
         text: Some(w.lit("ModeText")),
     };
-    hud.observe(w, &[shrink, pick], 6.0, 6.0);
+    hud.observe(w, &[shrink, pick], 7.0, 7.0);
     let pops = hud.pops.pops();
     let (a, b) = (&pops[pops.len() - 2].p, &pops[pops.len() - 1].p);
     assert!(!a.text.is_empty());
