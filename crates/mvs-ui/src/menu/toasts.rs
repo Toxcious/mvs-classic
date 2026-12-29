@@ -75,9 +75,6 @@ pub struct Toasts {
     /// reads.
     window: f64,
     last_toastee: String,
-    /// The names of the players who toasted this one, by id (the toast message's name): the notification's player
-    /// row when the online lists do not have the toaster.
-    senders: Vec<(String, String)>,
 }
 
 impl Default for Toasts {
@@ -90,7 +87,6 @@ impl Default for Toasts {
             recently: HashSet::new(),
             window: -1.0,
             last_toastee: String::new(),
-            senders: Vec::new(),
         }
     }
 }
@@ -104,11 +100,6 @@ impl Toasts {
     /// Whether `id` was toasted within the ToastedRecently window (TOAST BACK hides for it).
     pub fn toasted_recently(&self, id: &str) -> bool {
         self.recently.contains(id)
-    }
-
-    /// The name the toast message of `id` gave, if one came.
-    pub fn sender_name(&self, id: &str) -> Option<&str> {
-        self.senders.iter().find(|(s, _)| s == id).map(|(_, n)| n.as_str())
     }
 
     /// The Delay's clock.
@@ -192,11 +183,6 @@ impl Toasts {
         if from.is_empty() {
             return None;
         }
-        let senders = &mut cx.view.session.toasts.senders;
-        match senders.iter_mut().find(|(s, _)| s == from) {
-            Some(s) => s.1 = name.to_string(),
-            None => senders.push((from.to_string(), name.to_string())),
-        }
         let params = NotificationParams {
             screen_time: SCREEN_TIME,
             allow_dismissal: true,
@@ -209,6 +195,7 @@ impl Toasts {
             },
             button_label2: if count > 0 { String::new() } else { cx.view.game_text(BUY_MORE).to_string() },
             account_id: from.to_string(),
+            account_name: name.to_string(),
             show_timer: false,
             timing: 0,
             extra_widget: TOAST_EXTRA.into(),

@@ -255,6 +255,8 @@ pub struct NotificationParams {
     pub button_label1: String,
     pub button_label2: String,
     pub account_id: String,
+    /// The sender's name when the player is absent from both social lists.
+    pub account_name: String,
     pub show_timer: bool,
     pub timing: i32,
     pub extra_widget: String,
@@ -272,6 +274,7 @@ impl Default for NotificationParams {
             button_label1: String::new(),
             button_label2: String::new(),
             account_id: String::new(),
+            account_name: String::new(),
             show_timer: false,
             timing: 0,
             extra_widget: String::new(),

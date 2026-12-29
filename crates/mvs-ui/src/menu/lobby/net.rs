@@ -285,7 +285,7 @@ impl NetLobby {
                     self.emit(LobbyEvent::Error(LobbyNote::FighterFiles(why.clone())));
                 }
                 // Unverified: listeners are taken to belong to the session opened; a Closed here carries no session,
-                // so while opening, the page's own close (`join`'s Close) and an open's replace (`Replaced`) are taken
+                // so while opening, the previous lobby's Close and an open's replace (`Replaced`) are taken
                 // as the previous session's and the open goes on. A later open by another screen that replaces this
                 // one's leaves it opening.
                 OnlineEvent::Closed(ClosedWhy::Left | ClosedWhy::Replaced) if self.opening => {}
@@ -604,15 +604,6 @@ impl NetLobby {
         } else if !self.opening {
             self.open(join);
         }
-    }
-
-    /// An invitation accepted while this lobby's screen is up: this session is left for the other lobby's.
-    pub fn join(&mut self, code: &str) {
-        if self.session.is_some() {
-            self.out.push(OnlineCmd::Close);
-        }
-        self.session = None;
-        self.open(Some(code.to_string()));
     }
 
     pub fn set_team_style(&mut self, style: LobbyStyle) {

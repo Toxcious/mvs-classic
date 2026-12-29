@@ -16,7 +16,6 @@ use crate::menu::online::{LobbyInvite, OnlineCmd, OnlineEvent, OnlineNotice, Par
 use crate::menu::online_text::{ask_text, notice_text};
 use crate::menu::widgets::common::fill_page;
 use crate::menu::widgets::controls::slot_z_order;
-use crate::menu::widgets::custom_game::CustomGame;
 use crate::menu::widgets::home::Homescreen;
 use crate::slate::{Vis, WidgetId};
 use mvs_net::service::api::InviteKind;
@@ -59,19 +58,11 @@ const MM_OPEN_FOLDER: u32 = 8;
 /// The first handler id of an invite toast's four events (action 1, action 2, timed out, dismissed).
 const MM_TOAST: u32 = 0x100;
 
-/// What the main menus keep across screens: the invitations that came with no
-/// main menu up, the toasts shown, the party toasts up.
+/// What the main menus keep across screens.
 #[derive(Debug, Default)]
 pub struct MainMenuState {
-    /// The main menu that is up (MainMenu.live; AccessorLibrary GetMainMenu).
-    pub live: Option<WidgetId>,
     /// OnReceivedCustomGameInvite: kept under the inviter while no main menu is up (QueuedCustomGameInvites).
     queued: Vec<LobbyInvite>,
-    /// The invite toasts' keys (kind and inviter) and when each was shown (s).
-    shown: Vec<(String, f64)>,
-    /// The party invite toasts up, for JoinParty's DismissAllPartyInvites (@47896): toast id, its widget.
-    party_toasts: Vec<(u32, WidgetId)>,
-    next_toast: u32,
     /// The queue the main menu's Confirm asked for, taken by the program with the PreMatch
     /// level it opens; `last_queue` the queues of the last Confirm (a queue match's PLAY AGAIN searches them again).
     pub queue: Option<Vec<mvs_protocol::online::QueueMode>>,
@@ -98,11 +89,12 @@ impl MainMenuState {
     }
 }
 
-/// What a toast's handler ids stand for.
+/// A live invitation and the first of its notification's four handler ids.
 #[derive(Debug)]
-enum ToastKind {
-    Custom { lobby: String },
-    Party { lobby: String },
+struct InviteToast {
+    id: u32,
+    widget: WidgetId,
+    invite: LobbyInvite,
 }
 
 /// UI_MainMenu.
@@ -111,8 +103,9 @@ pub struct MainMenu {
     /// The question shown and its dialog (None: none), and the last question answered (not shown again).
     ask: Option<(u32, DialogId)>,
     answered: Option<u32>,
-    /// The invite toasts' handler ids.
-    toasts: Vec<(u32, ToastKind)>,
+    /// Only this menu's notifications can still be clicked.
+    toasts: Vec<InviteToast>,
+    next_toast: u32,
     /// The code of the invitation whose lobby screen opens at the next MM_REOPEN_LOBBY.
     reopen: Option<String>,
     /// The folder of the last desync note's report, which its OPEN FOLDER opens.
@@ -201,14 +194,18 @@ impl MainMenu {
     /// Deviation: Should Show Invite? (block list, friends-only preference) and the waiting cover of the join are not
     /// ported, the lobby screen's own loading cover shows instead.
     fn open_invite(&mut self, cx: &mut Cx<'_>, invite: &LobbyInvite) {
-        let now = cx.now();
-        let st = &mut cx.view.session.main_menu;
-        st.shown.retain(|(_, at)| now - at < INVITE_SCREEN_TIME);
-        let key = format!("{}:{}", if invite.kind == InviteKind::Party { "party" } else { "custom" }, invite.from_id);
-        if st.shown.iter().any(|(k, _)| *k == key) {
-            return;
+        let shown = cx.view.manager.notifications_shown();
+        self.toasts.retain(|t| shown.contains(&t.widget));
+        if let Some(at) =
+            self.toasts.iter().position(|t| t.invite.kind == invite.kind && t.invite.from_id == invite.from_id)
+        {
+            if self.toasts[at].invite.lobby == invite.lobby {
+                return;
+            }
+            // Keep Join pointed at the sender's latest room.
+            let old = self.toasts.remove(at);
+            Self::dismiss_invite(cx, old.widget);
         }
-        st.shown.push((key, now));
         if invite.kind == InviteKind::Party {
             self.open_party_invite(cx, invite);
         } else {
@@ -216,22 +213,27 @@ impl MainMenu {
         }
     }
 
-    /// A toast's four handler ids, bound to the notification `n`.
-    fn bind_toast(&mut self, cx: &mut Cx<'_>, n: WidgetId, kind: ToastKind, action2: bool) -> u32 {
-        let st = &mut cx.view.session.main_menu;
-        let id = MM_TOAST + st.next_toast * 4;
-        st.next_toast += 1;
+    /// Bind the invitation to the notification's actions and expiry.
+    fn bind_toast(&mut self, cx: &mut Cx<'_>, widget: WidgetId, invite: &LobbyInvite) {
+        let id = MM_TOAST + self.next_toast * 4;
+        self.next_toast += 1;
         let me = cx.w;
-        if let Some(note) = cx.view.notification(n) {
-            note.on_action1().add(Handler { owner: me, id });
-            if action2 {
-                note.on_action2().add(Handler { owner: me, id: id + 1 });
-                note.on_timed_out().add(Handler { owner: me, id: id + 2 });
-                note.on_dismissed().add(Handler { owner: me, id: id + 3 });
-            }
+        let Some(note) = cx.view.notification(widget) else { return };
+        note.on_action1().add(Handler { owner: me, id });
+        if invite.kind == InviteKind::Party {
+            note.on_action2().add(Handler { owner: me, id: id + 1 });
         }
-        self.toasts.push((id, kind));
-        id
+        note.on_timed_out().add(Handler { owner: me, id: id + 2 });
+        note.on_dismissed().add(Handler { owner: me, id: id + 3 });
+        self.toasts.push(InviteToast { id, widget, invite: invite.clone() });
+    }
+
+    fn dismiss_invite(cx: &mut Cx<'_>, widget: WidgetId) {
+        cx.visit_dyn(widget, |c, cx| {
+            if let Some(n) = c.as_notification() {
+                n.exit(cx);
+            }
+        });
     }
 
     /// PandaGameInstance OpenPartyInvite's toast (@51308-54649): AccountToPartyID[inviter] = the party, then a toast
@@ -256,12 +258,12 @@ impl MainMenu {
             button_label1: cx.view.game_text(PARTY_ACCEPT).to_string(),
             button_label2: cx.view.game_text(PARTY_DECLINE).to_string(),
             account_id: invite.from_id.clone(),
+            account_name: invite.from_name.clone(),
             show_timer: true,
             ..NotificationParams::default()
         };
         let Some(n) = Manager::show_notification(cx, params) else { return };
-        let id = self.bind_toast(cx, n, ToastKind::Party { lobby: invite.lobby.clone() }, true);
-        cx.view.session.main_menu.party_toasts.push((id, n));
+        self.bind_toast(cx, n, invite);
     }
 
     /// PandaGameInstance OpenCustomGameInvite: a toast with the inviter's row, a 15 s timer bar and "Join" (no
@@ -279,65 +281,42 @@ impl MainMenu {
             tag: invite.lobby.clone(),
             button_label1: cx.view.game_text(INVITE_JOIN).to_string(),
             account_id: invite.from_id.clone(),
+            account_name: invite.from_name.clone(),
             show_timer: true,
             ..NotificationParams::default()
         };
         let Some(n) = Manager::show_notification(cx, params) else { return };
-        self.bind_toast(cx, n, ToastKind::Custom { lobby: invite.lobby.clone() }, false);
+        self.bind_toast(cx, n, invite);
     }
 
-    /// A toast's handler: Accept of a party's, Join of a custom game's, or the end of a party toast.
+    /// Accept, Join, or the end of an invitation.
     fn toast_event(&mut self, cx: &mut Cx<'_>, id: u32) {
         let base = id - (id - MM_TOAST) % 4;
-        let which = (id - MM_TOAST) % 4;
-        let Some(at) = self.toasts.iter().position(|(i, _)| *i == base) else { return };
-        let me = cx.w;
-        let st = &mut cx.view.session.main_menu;
-        if which != 0 {
-            st.party_toasts.retain(|(i, _)| *i != base);
+        let Some(at) = self.toasts.iter().position(|t| t.id == base) else { return };
+        let invite = self.toasts.remove(at).invite;
+        if id != base {
             return;
         }
-        match &self.toasts[at].1 {
-            ToastKind::Party { lobby } => {
-                let lobby = lobby.clone();
-                st.party_toasts.retain(|(i, _)| *i != base);
-                let others: Vec<WidgetId> = std::mem::take(&mut st.party_toasts).into_iter().map(|(_, w)| w).collect();
-                for w in others {
-                    cx.visit_dyn(w, |c, cx| {
-                        if let Some(n) = c.as_notification() {
-                            n.exit(cx);
-                        }
-                    });
-                }
-                if cx.view.manager.get_modal("customGame").is_some() {
-                    Manager::dismiss_modal(cx, "customGame");
-                }
-                cx.online(OnlineCmd::Party(PartyCmd::Join { code: lobby }));
-            }
-            ToastKind::Custom { lobby } => {
-                let lobby = lobby.clone();
-                // the lobby screen that is up moves its online lobby to the other one (CustomGame.joinInvited)
-                let up = cx.view.manager.get_modal("customGame");
-                if up.and_then(|w| cx.visit::<CustomGame, _>(w, |g, cx| g.join_invited(cx, &lobby))) == Some(true) {
-                    return;
-                }
-                // else the lobby screen of that code in place of the one that is up (NetLobby.pendingJoin, set as
-                // the screen opens: a screen that does not open leaves no join waiting)
-                self.reopen = Some(lobby);
+        match invite.kind {
+            InviteKind::Party => {
+                self.toasts.retain(|t| {
+                    if t.invite.kind == InviteKind::Party {
+                        Self::dismiss_invite(cx, t.widget);
+                        return false;
+                    }
+                    true
+                });
                 Manager::dismiss_modal(cx, "customGame");
-                cx.view.delay(0.0, Handler { owner: me, id: MM_REOPEN_LOBBY });
+                cx.online(OnlineCmd::Party(PartyCmd::Join { code: invite.lobby }));
             }
+            InviteKind::Custom => self.join_lobby(cx, invite.lobby),
         }
     }
 
-    /// A join link's lobby screen: the one up is closed and the screen opens on the link's code (NetLobby.pendingJoin,
-    /// set as it opens), the way a custom game invitation's Join reopens it.
-    fn open_link_join(&mut self, cx: &mut Cx<'_>) {
-        let Some(code) = cx.view.session.main_menu.link_join.take() else { return };
+    /// An invitation or join link starts with a fresh lobby, without the previous room's chat and settings.
+    fn join_lobby(&mut self, cx: &mut Cx<'_>, code: String) {
         self.reopen = Some(code);
-        if cx.view.manager.get_modal("customGame").is_some() {
-            Manager::dismiss_modal(cx, "customGame");
-        }
+        Manager::dismiss_modal(cx, "customGame");
         cx.view.delay(0.0, Handler { owner: cx.w, id: MM_REOPEN_LOBBY });
     }
 
@@ -398,7 +377,7 @@ impl MainMenu {
 impl Controller for MainMenu {
     fn construct(&mut self, cx: &mut Cx<'_>) {
         let me = cx.w;
-        cx.view.session.main_menu.live = Some(me);
+        cx.view.main_menu_widget = Some(me);
         // CanvasRoot's slot ZOrders (UI_MainMenu: Homescreenv2 and UI_Characters 0; ScaleBox_0, the nav and the social
         // panel 1), which the bundle does not carry into the paint order: a widget added at 0 (the pre-match,
         // AddWidgetToCanvas) paints under the last three. Their order among themselves is the child order as before.
@@ -428,8 +407,8 @@ impl Controller for MainMenu {
     }
 
     fn destruct(&mut self, cx: &mut Cx<'_>) {
-        if cx.view.session.main_menu.live == Some(cx.w) {
-            cx.view.session.main_menu.live = None;
+        if cx.view.main_menu_widget == Some(cx.w) {
+            cx.view.main_menu_widget = None;
         }
         if let Some((_, d)) = self.ask.take() {
             self.exit_dialog(cx, d);
@@ -495,10 +474,10 @@ impl Controller for MainMenu {
 /// tick.
 pub fn online_frame(cx: &mut Cx<'_>) {
     // (a join link's code, held by the session until a main menu is up)
-    if cx.view.session.main_menu.link_join.is_some()
-        && let Some(w) = cx.view.session.main_menu.live
+    if let Some(w) = cx.view.main_menu_widget
+        && let Some(code) = cx.view.session.main_menu.link_join.take()
     {
-        cx.visit::<MainMenu, _>(w, |m, cx| m.open_link_join(cx));
+        cx.visit::<MainMenu, _>(w, |m, cx| m.join_lobby(cx, code));
     }
     if cx.view.session.online.events.is_empty() {
         return;
@@ -511,7 +490,7 @@ pub fn online_frame(cx: &mut Cx<'_>) {
                 crate::menu::toasts::Toasts::received(cx, count, from, name);
             }
             OnlineEvent::Invited(_) | OnlineEvent::Notice(_) | OnlineEvent::NameTaken { .. } => {
-                match cx.view.session.main_menu.live {
+                match cx.view.main_menu_widget {
                     Some(w) => {
                         cx.visit::<MainMenu, _>(w, |m, cx| m.on_event(cx, ev));
                     }

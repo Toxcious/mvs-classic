@@ -1036,22 +1036,6 @@ impl CustomGame {
         });
     }
 
-    /// An invitation accepted while this lobby's screen is up: the online lobby moves to the other one.
-    pub fn join_invited(&mut self, cx: &mut Cx<'_>, lobby_id: &str) -> bool {
-        if !self.lobby.as_ref().and_then(Lobby::net).is_some_and(NetLobby::alive) {
-            return false;
-        }
-        Self::leave_full_party(cx);
-        self.loaded = false;
-        self.toggle_loading(cx, true, true);
-        Self::set_start_interactable(cx, false);
-        if let Some(n) = self.lobby_mut().net_mut() {
-            n.join(lobby_id);
-        }
-        self.flush(cx);
-        true
-    }
-
     /// PGI OnJoinCustomLobbyResult @109848-110106: a full party (GetPartyData.IsPartyFull) is left
     /// (PartyManager.RemakeParty) before the lobby's setup, with no dialog; the party ends for the other member,
     /// who is told "Party Disbanded" (hub.rs).
@@ -2711,12 +2695,27 @@ impl Controller for CustomGame {
         cx.view.manager.unregister_scrollbox(sb);
         let me = cx.w;
         cx.view.manager.on_submit3.remove(Handler { owner: me, id: G_SUBMIT3 });
-        // (the lobby's settings go with it)
+        // The room's dialogs belong to it even when an invitation opens another room over them.
+        Manager::dismiss_modal(cx, "socialInvite");
+        Manager::dismiss_modal(cx, stage_select::MODAL_ID);
+        Manager::dismiss_modal(cx, SPECTATE_MODAL);
         Manager::dismiss_modal(cx, SETTINGS_MODAL);
         Manager::dismiss_modal(cx, EXPERIMENTAL_MODAL);
         Manager::dismiss_modal(cx, NAME_MODAL);
         Manager::dismiss_modal(cx, lobby_fighters::MODAL);
-        let me = cx.w;
+        // Leave and stage review bind their left button to this lobby. Other prompts can belong to the menu.
+        for id in cx.view.manager.dialog_stack.clone() {
+            if let Some(d) = cx.view.dialog(id)
+                && !d.is_exiting()
+                && d.button_left_clicked().handlers().iter().any(|h| h.owner == me)
+            {
+                cx.visit_dyn(id.0, |c, cx| {
+                    if let Some(d) = c.as_dialog() {
+                        d.exit(cx);
+                    }
+                });
+            }
+        }
         cx.view.manager.on_key_input.remove(Handler { owner: me, id: G_KEY });
         if let Some(c) = self.chat.take() {
             c.destroy(cx);

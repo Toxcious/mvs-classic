@@ -940,9 +940,8 @@ impl MenuHost {
         }
         if let Some(h) = online.as_ref() {
             // (a main menu that stays: the one a party's member follows its leader's queue from)
-            let idle = matches!(self.level, Level::Menu)
-                && exit.is_none()
-                && self.screen.view.session.main_menu.live.is_some();
+            let idle =
+                matches!(self.level, Level::Menu) && exit.is_none() && self.screen.view.main_menu_widget.is_some();
             online_after(h, settings, ui, &mut self.screen.view, &mut go, idle);
             // (the online pre-match's or the queue's match, at the screen's level)
             let to_match = matches!(&exit, Some(MenuExit::OpenLevel { level, .. })
@@ -1649,7 +1648,7 @@ fn online_before(shell: &mut Shell, view: &mut MenuView) {
     view.session.online = h.frame(crate::online::glue::prefs_of(&shell.settings), now);
     // A background catalog check can repair the list before the main menu can show the notice.
     #[cfg(feature = "custom-fighters")]
-    if view.session.main_menu.live.is_some() && crate::packages::install::take_recovery(&shell.data) {
+    if view.main_menu_widget.is_some() && crate::packages::install::take_recovery(&shell.data) {
         use mvs_ui::menu::online::{OnlineEvent, OnlineNotice};
         let why = mvs_ui::launcher::words::fighters::DAMAGED;
         view.session.online.events.push(OnlineEvent::Notice(OnlineNotice::Host(why.to_owned())));

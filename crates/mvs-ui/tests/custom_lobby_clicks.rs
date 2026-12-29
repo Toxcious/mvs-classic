@@ -279,6 +279,148 @@ fn the_chat_hint_shows_only_on_an_empty_box_without_the_keys() {
     assert!(l.hint_shown(), "the hint is back on the empty box without the keys");
 }
 
+fn invite(code: &str) -> OnlineEvent {
+    OnlineEvent::Invited(mvs_ui::menu::online::LobbyInvite {
+        kind: mvs_net::service::api::InviteKind::Custom,
+        lobby: code.into(),
+        from_id: "host".into(),
+        from_name: "Host".into(),
+    })
+}
+
+impl Lobby {
+    fn open_invite_list(&mut self) {
+        let team = self.find("customGame", "WBP_CustomGameTeam_1");
+        let t = self.screen.view.tree();
+        let button = t.find_in(t.find_in(team, "EmptySlot1"), "btn_InvitePlayer");
+        self.click(button);
+        assert!(self.up("socialInvite"));
+    }
+
+    fn home(mut env: Env) -> Lobby {
+        env.prefs.profile.name = "Tester".into();
+        let view = MenuView::new(env.bundle.clone(), env.text.clone(), view_size());
+        let mut screen = MenuScreen::new(view, &mut env.run());
+        screen.view.session.online = OnlineView { session: None, ..online(Vec::new()) };
+        screen.with_cx(&mut env.run(), |cx| MenuView::add(cx, "UI_MainMenu"));
+        Lobby { env, screen, out: ElementList::default(), n: 0, online_ms: 0.0 }
+    }
+
+    fn change_screen(&mut self, home: bool) {
+        self.screen.remove(&mut self.env.run());
+        let mut view = MenuView::new(self.env.bundle.clone(), self.env.text.clone(), view_size());
+        view.session = std::mem::take(&mut self.screen.view.session);
+        self.screen = MenuScreen::new(view, &mut self.env.run());
+        self.n = 0;
+        if home {
+            self.screen.with_cx(&mut self.env.run(), |cx| MenuView::add(cx, "UI_MainMenu"));
+        }
+    }
+
+    fn accept_invite(&mut self, code: &str) {
+        let notes = self.screen.view.manager.notifications_shown();
+        assert_eq!(notes.len(), 1, "one invite is on screen");
+        let button = self.screen.view.tree().find_in(notes[0], "buttonAction1");
+        assert!(self.screen.view.manager.handle_input);
+        self.click(button);
+        self.frames(24, &[]);
+        let cmds = self.screen.view.take_online_cmds();
+        assert!(cmds.contains(&OnlineCmd::Open(mvs_net::service::api::SessionTarget::Join(code.into()))), "{cmds:?}");
+        assert!(self.up("customGame"));
+    }
+}
+
+#[test]
+fn the_lobby_invite_button_sends_the_selected_player_the_room_code() {
+    use mvs_ui::menu::online::OnlinePlayer;
+    let Some(mut l) = Lobby::new(env()) else { return };
+    l.open_invite_list();
+    l.screen.view.session.online.listed =
+        vec![OnlinePlayer { id: "guest".into(), name: "Guest".into(), present: true, ..Default::default() }];
+    l.frames(30, &[]);
+    let list = l.find("socialInvite", "UI_SocialList_friends");
+    let t = l.screen.view.tree();
+    let row = t.widget(t.find_in(list, "container")).children[0];
+    l.click(row);
+    let send = l.find("socialInvite", "buttonInvite");
+    assert!(l.takes_clicks(send), "selecting a guest enables Invite");
+    l.click(send);
+    l.frames(20, &[]);
+    assert!(!l.up("socialInvite"));
+    let cmds = l.screen.view.take_online_cmds();
+    let grant = ClientMessage::LobbyInvite { id: "guest".into(), spectator: false };
+    assert!(cmds.contains(&OnlineCmd::Send(Box::new(grant))), "{cmds:?}");
+    assert!(cmds.contains(&OnlineCmd::Invite { to: "guest".into() }), "{cmds:?}");
+}
+
+#[test]
+fn a_custom_invite_from_an_unlisted_player_shows_their_name_and_joins() {
+    let Some(e) = env() else { return };
+    let mut l = Lobby::home(e);
+    l.screen.view.session.online.events = vec![invite("XYZ123"), invite("ABC123")];
+    l.frames(100, &[]); // past the home screen's input lock
+    let note = l.screen.view.manager.notifications_shown()[0];
+    let t = l.screen.view.tree();
+    let row = t.find_in(note, "UI_SocialPlayer");
+    let name = t.widget(t.find_in(row, "username")).text.clone();
+    l.accept_invite("ABC123");
+    assert_eq!(name, "Host");
+}
+
+#[test]
+fn a_custom_invite_survives_a_screen_change_and_a_new_menu_clock() {
+    let Some(e) = env() else { return };
+    let mut l = Lobby::home(e);
+    l.n = 60 * 120;
+    l.screen.view.session.online.events = vec![invite("OLD123"), invite("OLD123")];
+    l.frames(60, &[]);
+    assert_eq!(l.screen.view.manager.notifications_shown().len(), 1);
+    l.change_screen(false);
+    l.online_ms += 60_000.0;
+    l.screen.view.session.online.events = vec![invite("NEW123")];
+    l.frames(1, &[]);
+    l.change_screen(true);
+    l.frames(100, &[]);
+    l.accept_invite("NEW123");
+}
+
+#[test]
+fn a_custom_invite_closes_the_previous_rooms_dialogs() {
+    for dialog in ["socialInvite", "mapSelector", "leave"] {
+        let Some(e) = env() else { return };
+        let mut l = Lobby::home(e);
+        l.frames(30, &[]);
+        l.screen.with_cx(&mut l.env.run(), |cx| Manager::show_modal(cx, "WBP_CustomGame", "customGame", "", ""));
+        let mut state = started();
+        if dialog == "leave"
+            && let OnlineEvent::Server(msg) = &mut state
+            && let ServerMessage::LobbyState { data, .. } = msg.as_mut()
+        {
+            data.teams[1].push(LobbyPlayer { account_id: "other".into(), username: "Other".into(), ..me() });
+        }
+        l.screen.view.session.online = online(vec![OnlineEvent::Opened, state]);
+        l.frames(60, &[]);
+        match dialog {
+            "socialInvite" => l.open_invite_list(),
+            "mapSelector" => {
+                let b = l.find("customGame", "SelectMapsButton");
+                l.click(b);
+                assert!(l.up(dialog));
+            }
+            _ => {
+                let b = l.find("customGame", "CancelCustomGameButton");
+                l.click(b);
+                assert!(Manager::is_dialog_active(&mut l.screen.view));
+            }
+        }
+        l.screen.view.session.online.events = vec![invite("ABC123")];
+        l.frames(60, &[]);
+        l.accept_invite("ABC123");
+        assert!(!l.up(dialog), "{dialog} went with the old room");
+        assert!(!Manager::is_dialog_active(&mut l.screen.view));
+    }
+}
+
 #[test]
 fn a_click_on_the_social_tab_opens_the_panel() {
     let Some(mut l) = Lobby::new(env()) else { return };

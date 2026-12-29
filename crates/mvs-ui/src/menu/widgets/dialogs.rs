@@ -1082,8 +1082,7 @@ enum Leave {
 /// = bottom right), moves down for each later one, leaves on its RemoveTimer, a button or the X.
 /// Deviation, not ported: icon, AccountList rows, the pre-map-load exit.
 /// The account row (UI_SocialPlayer) shows the player of params.account_id (@801-1047: Get or Create Social Player
-/// Data For Account, SetData, Visible): one met recently or on the online list, else the toaster the toast message
-/// named.
+/// Data For Account, SetData, Visible): one met recently or on the online list, else the name in the invitation or toast.
 #[derive(Debug)]
 pub struct NotificationToast {
     params: NotificationParams,
@@ -1235,18 +1234,14 @@ impl NotificationToast {
     /// Construct's look of the row first (@3494-3956: username at size 24 in the dark colour, the platform indicator
     /// dark, the status brush green-grey, iconContainer Collapsed), which the build sets after Init and before its own
     /// UpdateAppearance: the same end state.
-    fn account_row(cx: &mut Cx<'_>, row: WidgetId, id: &str) {
+    fn account_row(cx: &mut Cx<'_>, row: WidgetId, id: &str, name: &str) {
         const DARK: [f64; 4] = [0.042311, 0.057805, 0.099899, 1.0];
         let data = (!id.is_empty()).then(|| {
             let online = &cx.view.session.online;
             let known = online.players.iter().chain(&online.listed).find(|p| p.id == id);
             match known {
                 Some(p) => SocialPlayerData::from(p),
-                None => SocialPlayerData {
-                    id: id.to_string(),
-                    name: cx.view.session.toasts.sender_name(id).unwrap_or_default().to_string(),
-                    ..SocialPlayerData::default()
-                },
+                None => SocialPlayerData { id: id.to_string(), name: name.to_owned(), ..SocialPlayerData::default() },
             }
         });
         let Some(data) = data else {
@@ -1318,7 +1313,7 @@ impl Notification for NotificationToast {
         let d = find(cx, "buttonDismiss");
         wd(cx, d).vis = if p.allow_dismissal { Vis::Visible } else { Vis::Collapsed };
         if let Some(row) = cx.view.tree().find_opt(cx.w, "UI_SocialPlayer") {
-            Self::account_row(cx, row, &p.account_id);
+            Self::account_row(cx, row, &p.account_id, &p.account_name);
         }
         let t = find(cx, "timer");
         wd(cx, t).vis = if p.show_timer { Vis::Visible } else { Vis::Collapsed };

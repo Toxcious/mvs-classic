@@ -267,6 +267,8 @@ pub struct MenuView {
     pub bundle: Arc<Bundle>,
     pub text: Arc<GameText>,
     pub manager: Manager,
+    /// The main menu widget belongs to this view, even when the session moves to another screen.
+    pub main_menu_widget: Option<WidgetId>,
     /// What the menus keep across screens (`Shell` hands it in and takes it back, session.rs).
     pub session: super::session::Session,
     /// Enabled custom game rules in this launch. The lobby holds its own selection.
@@ -365,6 +367,7 @@ impl MenuView {
             bundle,
             text,
             manager: Manager::new(),
+            main_menu_widget: None,
             session: Default::default(),
             rule_library: Default::default(),
             tree,

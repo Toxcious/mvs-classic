@@ -209,14 +209,33 @@ fn to_the_go(ps: &mut [P], epoch: Instant) -> (u8, u8, String, String) {
     ps[0].next("welcome");
     ps[0].say("lobby.enter", json!({}), epoch);
     until(ps, epoch, "the host's lobby.state", |ps| ps[0].has("lobby.state", |_| true));
-    ps[1].post(NetRequest::Open(SessionTarget::Join(code.clone())), epoch);
+    let g = ps[1].me.clone();
+    ps[0].say("lobby.setOption", json!({ "key": "invitedOnly", "value": true }), epoch);
+    ps[0].say("lobby.invite", json!({ "id": g, "spectator": false }), epoch);
+    ps[0].post(NetRequest::Invite { to: g.clone(), name: "Host".into() }, epoch);
+    until(ps, epoch, "the guest receives an invitation before joining", |ps| {
+        ps[1].events.iter().any(|e| matches!(e, NetEvent::Invited { .. }))
+    });
+    let invitation = ps[1]
+        .events
+        .iter()
+        .find_map(|e| match e {
+            NetEvent::Invited { kind: mvs_net::service::api::InviteKind::Custom, code, from_id, from_name }
+                if *from_id == ps[0].me && from_name == "Host" =>
+            {
+                Some(code.clone())
+            }
+            _ => None,
+        })
+        .expect("the host's custom game invite");
+    assert_eq!(invitation, code);
+    ps[1].post(NetRequest::Open(SessionTarget::Join(invitation)), epoch);
     until(ps, epoch, "the guest's server message", |ps| ps[1].has("server", |_| true));
     ps[1].say("hello", json!({}), epoch);
     until(ps, epoch, "the guest's welcome", |ps| ps[1].has("welcome", |_| true));
     ps[1].next("welcome");
     ps[1].say("lobby.join", json!({ "lobby": code }), epoch);
     until(ps, epoch, "the guest in the lobby", |ps| ps[1].has("lobby.state", |m| m["ev"] == "started"));
-    let g = ps[1].me.clone();
     // (the core on the relay tells the maker on a link of its own: it may come after the guest's)
     until(ps, epoch, "join: the guest is in the core's lobby, under its relay id", |ps| {
         ps[0].msgs().iter().any(|(_, m)| m["t"] == "lobby.state" && m["data"].to_string().contains(&g))
@@ -225,16 +244,6 @@ fn to_the_go(ps: &mut [P], epoch: Instant) -> (u8, u8, String, String) {
     ps[0].say("lobby.setMaps", json!({ "maps": ["map_a"] }), epoch);
     ps[1].say("lobby.setReady", json!({ "on": true }), epoch);
     pump(ps, epoch, 100.0);
-
-    // an invite: the other player's page is told the code and who sent it
-    ps[0].post(NetRequest::Invite { to: g.clone(), name: "Velma".into() }, epoch);
-    let host = ps[0].me.clone();
-    until(ps, epoch, "the invite", |ps| {
-        ps[1].events.iter().any(|e| {
-            matches!(e, NetEvent::Invited { code: c, from_id, from_name, .. }
-                if *c == code && *from_id == host && from_name == "Velma")
-        })
-    });
 
     // the match to its go
     ps[0].say("lobby.startMatch", json!({}), epoch);
@@ -284,7 +293,15 @@ fn the_relay_referees_the_hosts_match() {
         P::new(&address, "Host", epoch, NetFaults::default()),
         P::new(&address, "Guest", epoch, NetFaults::default()),
     ];
+    // The release relay sends short invitations. The other cases use a relay with a full address in the code.
+    for p in &mut ps {
+        p.svc.configure(
+            ServiceConfig { relay: Some(address.clone()), default_relay: Some(address.clone()), ..Default::default() },
+            ms(epoch),
+        );
+    }
     let (sh, sg, _, _) = to_the_go(&mut ps, epoch);
+    assert!(ps[1].events.iter().any(|e| matches!(e, NetEvent::Invited { code, .. } if mvs_net::codes::is_short(code))));
 
     // both pages' packets go to the relay's referee, its packets to both pages, `from` -1
     ps[0].post(NetRequest::Send(input(sh, 2, 7)), epoch);
