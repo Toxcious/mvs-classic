@@ -918,7 +918,7 @@ fn clone_pose_mix(
     }
     let k = w.fighter(f).body.size_scale;
     if k != 1.0 {
-        sampler_of(w, d.from).scale(&mut out, k);
+        sampler_of(w, d.from).scale_clone(&mut out, k);
     }
     Some(out)
 }

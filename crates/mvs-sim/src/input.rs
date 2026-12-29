@@ -46,6 +46,9 @@ pub enum AttackBtn {
 #[derive(State, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Order {
     pub len: u8,
+    /// A release before that button's new press in this read. It ends a charge already
+    /// listening to InputReleased, but leaves ButtonStates down for the next charge.
+    pub repressed: Option<AttackBtn>,
     pub btns: [Option<Btn>; 5],
 }
 
@@ -96,6 +99,47 @@ pub struct InputState {
     /// A bot task called the pawn's MoveX / MoveY this tick.
     pub call_x: bool,
     pub call_y: bool,
+}
+
+impl InputState {
+    pub(crate) fn released(&self, b: AttackBtn) -> bool {
+        self.force_release == Some(b) || self.order.is_some_and(|o| o.repressed == Some(b))
+    }
+
+    /// Merge the ordered presses and releases of a paused or unsent frame into this read.
+    /// Keep a newer release after a tap, and distinguish an older release before a fresh press.
+    pub fn carry_edges(&mut self, prior: &Self) {
+        let earlier = prior.force_release.filter(|&b| self.attack_press(b));
+        if earlier.is_none() {
+            self.force_release = self.force_release.or(prior.force_release);
+        }
+        if self.order.is_none() && prior.order.is_none() && earlier.is_none() {
+            return;
+        }
+        let mut order = prior.order.unwrap_or_default();
+        let latest = self.order.unwrap_or_default();
+        order.repressed = latest.repressed.or(earlier).or(order.repressed).filter(|b| self.force_release != Some(*b));
+        for b in latest.iter().chain(earlier.map(|b| match b {
+            AttackBtn::Attack => Btn::Attack,
+            AttackBtn::Special => Btn::Special,
+        })) {
+            if !order.iter().any(|k| k == b) && usize::from(order.len) < order.btns.len() {
+                order.btns[usize::from(order.len)] = Some(b);
+                order.len += 1;
+            }
+        }
+        self.order = Some(order);
+    }
+
+    /// An attack action pressed this tick, even if a different binding held the same button.
+    /// The one forced direction can belong to a simultaneous press of the other button.
+    pub(crate) fn attack_press(&self, attack: AttackBtn) -> bool {
+        let (down, button) = match attack {
+            AttackBtn::Attack => (self.attack, Btn::Attack),
+            AttackBtn::Special => (self.special, Btn::Special),
+        };
+        self.force_press == Some(attack) || (down && self.order.is_some_and(|o| o.iter().any(|b| b == button)))
+    }
 }
 
 /// `NO_INPUT`.
@@ -279,7 +323,13 @@ pub fn encode_input(i: &InputState, out: &mut [u8]) {
     let mut ob: u16 = if i.order.is_some() { 0x8000 } else { 0 };
     if let Some(order) = &i.order {
         for (n, k) in order.iter().take(5).enumerate() {
-            let at = BTNS.iter().position(|&x| x == k).expect("a button of BTNS");
+            // The order stores five three-bit button numbers. 5 and 6 are Attack and Special
+            // pressed after a release. All other reads keep their original 22 bytes.
+            let at = match (order.repressed, k) {
+                (Some(AttackBtn::Attack), Btn::Attack) => 5,
+                (Some(AttackBtn::Special), Btn::Special) => 6,
+                _ => BTNS.iter().position(|&x| x == k).expect("a button of BTNS"),
+            };
             ob |= u16::try_from(at).expect("a button index") << (3 * n);
         }
     }
@@ -335,8 +385,19 @@ pub fn decode_input(d: &[u8]) -> InputState {
     let f = |at: usize| f64::from(f32::from_le_bytes([d[at], d[at + 1], d[at + 2], d[at + 3]]));
     let mut order = Order::default();
     for n in 0..(b2 >> 5).min(5) {
-        let k = usize::from((o >> (3 * u16::from(n))) & 7).min(4);
-        order.btns[usize::from(n)] = Some(BTNS[k]);
+        let k = usize::from((o >> (3 * u16::from(n))) & 7);
+        let b = match k {
+            5 => {
+                order.repressed = Some(AttackBtn::Attack);
+                Btn::Attack
+            }
+            6 => {
+                order.repressed = Some(AttackBtn::Special);
+                Btn::Special
+            }
+            _ => BTNS[k.min(4)],
+        };
+        order.btns[usize::from(n)] = Some(b);
         order.len = n + 1;
     }
     InputState {
@@ -425,6 +486,14 @@ mod tests {
         let mut b = [0u8; INPUT_BYTES];
         encode_input(&i, &mut b);
         assert_eq!(decode_input(&b), canon_input(&i));
+        for (button, attack) in [(Btn::Attack, AttackBtn::Attack), (Btn::Special, AttackBtn::Special)] {
+            order.btns[1] = Some(button);
+            order.repressed = Some(attack);
+            let repressed = InputState { order: Some(order), special: true, ..i };
+            encode_input(&repressed, &mut b);
+            assert_eq!(decode_input(&b), repressed);
+            assert!(!held(&repressed).released(attack));
+        }
         encode_input(&NO_INPUT, &mut b);
         assert_eq!(decode_input(&b), canon_input(&NO_INPUT));
     }

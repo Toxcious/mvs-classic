@@ -484,7 +484,13 @@ fn run_projectile(w: &mut World, pr: ProjectileId, vic: FighterId, mid_frame: bo
         projectile_hit_enemy(w, pr, vic, mid_frame);
     }
     if destroy && hit {
-        crate::world::spawning::destroy_projectile(w, pr, false);
+        // ParentProjectilePhysics HitEnemyPlayer @243 waits for the dealer's pause. The splitter's own
+        // destroy_on_enemy_hit calls K2_DestroyActor @4888 even when the parent requested that wait.
+        if w.actors.projectiles.get(pr).is_some_and(|p| p.hit_pause.is_some() && !p.destroy_on_enemy_hit) {
+            crate::world::spawning::destroy_spawned_actor(w, a, 0.0);
+        } else {
+            crate::world::spawning::destroy_projectile(w, pr, false);
+        }
     }
 }
 
@@ -1123,6 +1129,12 @@ fn order_of(s: &WorldSphere) -> Real {
     crate::real(s.order.expect("a hit shape's order"))
 }
 
+/// Only the two Cannonball landings ask for a line of sight among the beta's Hitframes.
+/// Neither has entry buff rows. Authored melee keeps its own contact rules.
+pub(super) fn melee_needs_sight(w: &World, att: FighterId, p: &HitPacket) -> bool {
+    p.do_los_check == Some(true) && !mvs_data::is_package_key(w.names.str(w.fighter(att).ch))
+}
+
 /// `meleeTest`'s `deal`: the hit `s` of Hitframe `h` on `vic`; `open`: it came through the activation test, with
 /// the previous frame's bones (`vacuumSocket`).
 #[allow(clippy::too_many_arguments, reason = "the function's captures")]
@@ -1138,6 +1150,25 @@ fn deal(
     pending: &mut Vec<PendingHit>,
 ) {
     let (aid, vid) = (w.fighter(att).id, w.fighter(vic).id);
+    if melee_needs_sight(w, att, &h.p) {
+        // pfgDoDamage @410-782: an ongoing dodge needs only the overlap for the handler's tick.
+        // Clear any other dodge before the trace @3298, even if it blocks the hit.
+        let tick = w.flow.tick;
+        if hits::invulnerable(w.fighter(vic))
+            && let Some(e) = w.fighter_mut(att).evade.dodge.as_mut().and_then(|d| d.fighters.get_mut(&vid))
+            && e.id == Some(h.id)
+        {
+            e.seen.insert(h.id, tick);
+            e.at = tick;
+            return;
+        }
+        dodge_over(w, ActorRef::Fighter(att), vic);
+        let (x, y) = (w.fighter(att).body.x, crate::fighter::actor_y(w, att));
+        let (vx, vy) = (w.fighter(vic).body.x, crate::fighter::actor_y(w, vic));
+        if los_blocked(w, x, y, vx, vy) {
+            return;
+        }
+    }
     let once = h.p.hit_only_one_fighter.unwrap_or(false);
     let (ax, ay) = s.place();
     let at = V2 { x: ax, y: ay };
@@ -1316,9 +1347,8 @@ fn root_capsule_hit(
 }
 
 /// `losBlocked`: pfgDoDamage DoLOSCheck (3298-3778, 6852-7067): LineTraceSingle on
-/// trace type 4 (ProjectileExplode) from the hitbox owner's actor location to the victim's. Only the Floor collision
-/// profile blocks that channel, so the hit is dropped exactly when the stage floor box cuts the segment or holds its
-/// start, or a stage solid whose collision blocks the channel does (a polygon solid: by its own line trace).
+/// trace type 4 (ProjectileExplode) from the hitbox owner's actor location to the victim's. The stage floor
+/// and solids that block this channel stop the hit if they cut the segment or contain its start.
 pub fn los_blocked(w: &mut World, x0: Real, y0: Real, x1: Real, y1: Real) -> bool {
     let why = crate::name!("the DoLOSCheck trace");
     let gs = crate::world::stage_query::static_shapes(w, crate::consts::SOLID_EXPLODE, why);

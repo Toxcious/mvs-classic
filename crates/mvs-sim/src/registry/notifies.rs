@@ -1045,7 +1045,10 @@ pub(crate) fn move_command_begin(w: &mut World, f: FighterId, n: NotifyRef, idx:
 }
 
 pub(crate) fn move_command_end(w: &mut World, f: FighterId, n: NotifyRef, idx: i32) {
-    if w.fighter(f).branching.defer_queued_ends && tick_of(w, f, n) != NotifyTick::BranchingPoint {
+    // A pre-mesh interruption leaves the queued command live until TriggerAnimNotifies.
+    // The pawn's HandleNewJumpMovement can still read its direction during that interval.
+    let branch = &w.fighter(f).branching;
+    if (branch.defer_queued_ends || branch.stop_ahead) && tick_of(w, f, n) != NotifyTick::BranchingPoint {
         w.fighter_mut(f).branching.pending_move_ends.push(idx);
     } else {
         complete_remove_move(w, f, idx);

@@ -834,6 +834,9 @@ pub fn pawn_tick_own(w: &mut World, f: FighterId, in_world: bool) {
         h(w, f);
     }
     // The actor's latent actions, after ReceiveTick whatever the state (AActor::Tick, on the world's delta).
+    let fm = w.fighter_mut(f);
+    fm.jump.double_jump_gate.tick();
+    fm.evade.gate.tick();
     if w.fighter(f).jump.end_jump_latent {
         moves::end_jump_rerun(w, f);
     }

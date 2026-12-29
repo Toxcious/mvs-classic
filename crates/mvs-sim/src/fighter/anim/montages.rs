@@ -1138,10 +1138,10 @@ fn stop_main(w: &mut World, f: FighterId, blend: Option<f64>, owed: Option<&mut 
         fi.montages.fade_ends = if fade { Some(Vec::new()) } else { None };
         super::montage_blending_out(w, f, uid);
         let fi = w.fighter_mut(f);
-        fi.crouch.stop_ahead = !fi.root.anim_updated;
+        fi.branching.stop_ahead = !fi.root.anim_updated;
         with_player(w, f, uid, SinkKind::Fighter, 0, |h| h.stop());
         let fi = w.fighter_mut(f);
-        fi.crouch.stop_ahead = false;
+        fi.branching.stop_ahead = false;
         fi.branching.defer_queued_ends = false;
         let ends = fi.montages.fade_ends.take();
         let proxy = state_ref(w, f, uid).map_or(0, |s| s.proxy);

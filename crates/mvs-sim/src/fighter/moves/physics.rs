@@ -725,6 +725,7 @@ pub fn physics(w: &mut World, f: FighterId) {
     }
     w.fighter_mut(f).air.was_attacking = attacking;
     jump_timers(w, f, attacking);
+    let delay_pending = w.fighter(f).fast_fall.ff_check_tick >= 0;
     fast_fall_tick(w, f, attacking, true);
     let pvy = w.fighter(f).platforms.pawn_vy;
     body::handle_platform_collision(w, f, pvy);
@@ -734,7 +735,10 @@ pub fn physics(w: &mut World, f: FighterId) {
         && let Some(b) = fi.platforms.base
         && ignores_platform(w, f, b)
     {
-        w.fighter_mut(f).platforms.walk_drop = true;
+        // OnMovementModeChanged (142936f60) imparts the old base's velocity on entering Falling.
+        let platforms = &mut w.fighter_mut(f).platforms;
+        platforms.walk_drop = true;
+        platforms.walk_base = Some(b);
         set_grounded(w, f, false);
     }
     let drop = w.fighter(f).platforms.walk_drop;
@@ -750,7 +754,28 @@ pub fn physics(w: &mut World, f: FighterId) {
             rm = Some((b.vx, b.vy));
         }
     }
+    let started_on_floor = w.fighter(f).body.on_floor;
     mode_physics(w, f, dt, force, &flags, drop, rm);
+    // DownPressedLogic @3777 tests GetIsInAir after movement. Platform drops need the press
+    // before collision. Reconcile only the new delay at a landing or walk-off, leaving earlier
+    // latent calls alone.
+    let fi = w.fighter(f);
+    if !started_on_floor
+        && fi.body.on_floor
+        && !delay_pending
+        && fi.fast_fall.ff_check_tick >= 0
+        && fi.crouch.down_stick
+        && !crate::fighter::in_air(w, f)
+    {
+        w.fighter_mut(f).fast_fall.ff_check_tick = -1;
+    } else if started_on_floor
+        && !fi.body.on_floor
+        && fi.crouch.down_stick
+        && !fi.fast_fall.ff_triggered
+        && !fi.platforms.dropping_down
+    {
+        down_pressed(w, f, false, attacking, true);
+    }
 }
 
 /// `noCollisionMove`: no collision, so no floor (Falling) and nothing to hit.

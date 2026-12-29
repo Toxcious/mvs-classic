@@ -264,6 +264,8 @@ pub struct Branching {
     pub br_axis_x: Real,
     pub br_axis_y: Real,
     pub br_stick_x: Real,
+    /// An interrupted montage before this frame's queued notify dispatch.
+    pub stop_ahead: bool,
     pub defer_queued_ends: bool,
     pub pending_move_ends: Vec<i32>,
     pub pending_ends: Vec<(NotifyRef, i32)>,

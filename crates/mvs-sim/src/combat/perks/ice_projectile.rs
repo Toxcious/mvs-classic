@@ -22,7 +22,7 @@ use crate::combat::elem::{
 };
 use crate::combat::{BuffClass, BuffRef, HitPacket};
 use crate::fighter::FighterId;
-use crate::fighter::common::{buff_def, lit, lookup_owner, peers};
+use crate::fighter::common::{allies, buff_def, lit, lookup_owner};
 use crate::name;
 use crate::registry::entries::{ActorBuffHooks, BuffHooks};
 use crate::registry::signals::{ActorBuffArg, ActorBuffSignal};
@@ -79,8 +79,7 @@ fn ice_dealt(w: &mut World, a: ActorRef, i: u32, v: ActorRef, h: &HitPacket, hit
 // (CurrentStackAmount - 1) x GrayHealthPerExtraStack @1888-2022 (float32 steps); the actor's GetInstigator's
 // Comp_Actor_Destructible.GetAllies @2323; each ally other than that Instigator @886 with a Comp_Armor @1044 (every
 // fighter): AddTempHealthPack(AllyGrayHealth) @1193 (ProjectileAlly, CanOverride, Time 3). No decay gate, no range,
-// no pack for the instigator himself. GetAllies (Comp_Actor_Destructible): the team mates other than the owner, a
-// knocked-out one out of the list until its respawn.
+// no pack for the instigator himself. GetAllies returns the other live players on the team.
 // Unverified: the Instigator is the actor's owner (after a reflect the reflector, whose buffs the actor then
 // carries; a thrown item's thrower); the Allies order is the fighters' order (each gets the same pack; the packs'
 // TempHealthAdded signals come in that order).
@@ -114,15 +113,13 @@ fn gray_on_hit(w: &mut World, a: ActorRef, i: u32) {
     };
     let can_override = flag(g, "CanOverride");
     let time = num(g, "Time");
-    let team = w.fighter(inst).team.team;
-    // `for (const o of inst.peers)`: by place, as a pack's TempHealthAdded handlers may write the World.
-    for k in 0..peers(w).len() {
-        let o = peers(w)[k];
-        if o == inst || w.fighter(o).team.team != team || w.fighter(o).life.dead > 0.0 {
-            continue;
-        }
-        add_temp_health_pack(w, o, kind, amount, can_override, time);
+    // Keep the GetAllies result while each pack broadcasts TempHealthAdded.
+    let mut recipients = crate::world::pawns::take_fighters(w);
+    recipients.extend(allies(w, inst));
+    for &ally in &recipients {
+        add_temp_health_pack(w, ally, kind, amount, can_override, time);
     }
+    crate::world::pawns::put_fighters(w, recipients);
 }
 
 fn gray_begin(w: &mut World, a: ActorRef, i: u32, _from: Option<FighterId>) -> bool {

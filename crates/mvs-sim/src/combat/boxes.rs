@@ -19,8 +19,9 @@ use crate::names::{Name, Names};
 use crate::world::World;
 use mvs_data::value::Value;
 
-/// The axis of a frame's number (`AX_UP`, `AX_RS`; 0: a fwd or a depth number).
+/// The axis of a frame's number (0: forward or depth, AX_FIXED: a size independent of actor scale).
 const AX_UP: u8 = 1;
+const AX_FIXED: u8 = 2;
 const AX_RS: u8 = 3;
 
 /// The collision object types (ECollisionChannel as the engine's DefaultEngine.ini names them, the object types of
@@ -175,6 +176,23 @@ impl BoxSampler {
         Ok(s)
     }
 
+    /// Absolute scale in the attach chain (14298b070) replaces the size after the socket has moved
+    /// the centre. The build's 2D hit shapes store a radius scale or three half-extent vectors.
+    /// Packages keep their authored scaling.
+    pub(crate) fn for_fighter(data: &mvs_data::CharData, names: &mut Names) -> Result<Self, String> {
+        let mut sampler = Self::new(&data.boxes, names)?;
+        if !mvs_data::is_package_key(&data.key) {
+            for (sh, &o) in data.boxes.shapes.iter().zip(&sampler.offsets) {
+                if sh.kind == BoxKind::Hit && sh.is_2d && !sh.capsule && sh.abs_scale == Some(true) {
+                    let start = at(o) + 3;
+                    let len = if sh.is_box == Some(true) { 9 } else { 1 };
+                    sampler.axes[start..start + len].fill(AX_FIXED);
+                }
+            }
+        }
+        Ok(sampler)
+    }
+
     /// `channels`: the index is a fighter's, whose channels the hit tests read (a hit test reads them and
     /// fails on a bad one; an actor's index is never read, so its shapes are not checked: C020's Meeseeks GolfHitBox).
     fn build(
@@ -277,30 +295,32 @@ impl BoxSampler {
     /// `scale`: a sampled pose at the actor scale k (Comp_SizeManager's SizeScale); a socket on a virtual bone
     /// whose world scale the AnimBP replaces by 1 keeps its offset from the bone.
     pub fn scale(&self, s: &mut [f32], k: Real) {
-        for v in s.iter_mut() {
-            *v = f32_store(crate::real(*v) * k);
-        }
-        for p in self.unscaled.as_chunks::<2>().0 {
-            let (o, b) = (at(p[0]), at(p[1]));
-            s[o] = f32_store(crate::real(s[b]) + (crate::real(s[o]) - crate::real(s[b])) / k);
-            s[o + 1] = f32_store(crate::real(s[b + 1]) + (crate::real(s[o + 1]) - crate::real(s[b + 1])) / k);
-        }
+        self.scale3(s, k, k);
+    }
+
+    /// Buff_Disguise SetupDisguiseMesh adds new shapes and copies the relative transform (@12091).
+    /// Unverified: the clone templates keep inheriting the owner's scale.
+    pub(super) fn scale_clone(&self, s: &mut [f32], k: Real) {
+        self.scale_axes(s, k, k, k);
     }
 
     /// `scale3`: a sampled pose at a non-uniform actor scale (X and Y by xy, Z by z): the up numbers times z, a
-    /// radius scale times min(xy, z), the rest times xy.
+    /// radius scale times min(xy, z), the rest times xy. Absolute hit sizes stay in world units.
     /// Deviation: UCapsuleComponent takes the radius times min(X, Y) and the half height times Z of its own world
     /// scale, which a bone's rotation mixes; the port's capsule is its two end points, which take the axes as they
     /// are, and one radius.
     pub fn scale3(&self, s: &mut [f32], xy: Real, z: Real) {
+        self.scale_axes(s, xy, z, 1.0);
+    }
+
+    fn scale_axes(&self, s: &mut [f32], xy: Real, z: Real, fixed: Real) {
         let r = js::min(xy, z);
         for (v, &a) in s.iter_mut().zip(&self.axes) {
-            let k = if a == AX_UP {
-                z
-            } else if a == AX_RS {
-                r
-            } else {
-                xy
+            let k = match a {
+                AX_UP => z,
+                AX_FIXED => fixed,
+                AX_RS => r,
+                _ => xy,
             };
             *v = f32_store(crate::real(*v) * k);
         }

@@ -244,11 +244,13 @@ pub fn tick_charge_ramp(w: &mut World, f: FighterId) {
 /// charge is measured in world time. StartAttackChargeClient reads the button when the notify begins (@2065-2120), so
 /// the level test here is the release event.
 pub fn charge_release_input(w: &mut World, f: FighterId) {
-    let c = &w.fighter(f).charge;
+    let me = w.fighter(f);
+    let c = &me.charge;
     if c.charge_notify >= 0
         && owner_of(w, f, crate::real(c.charge_notify)).is_some()
         && !c.charge_released
-        && charge_held(w, f) == Some(false)
+        && (matches!(me.branching.charge_btn, Some(ChargeBtn::Attack(b)) if me.controls.inp.released(b))
+            || charge_held(w, f) == Some(false))
     {
         release_charge(w, f, None);
     }
@@ -261,11 +263,13 @@ pub fn charge_held(w: &World, f: FighterId) -> Option<bool> {
     let inp = &me.controls.inp;
     Some(match me.branching.charge_btn? {
         ChargeBtn::Attack(b) => {
-            let down = match b {
-                AttackBtn::Attack => inp.attack,
-                AttackBtn::Special => inp.special,
+            let (held, mask) = match b {
+                AttackBtn::Attack => (inp.attack, 1),
+                AttackBtn::Special => (inp.special, 2),
             };
-            down && inp.force_release != Some(b)
+            // InputReleased may run before button_releases. At a later charge notify, a different
+            // binding can still hold the physical level even though ButtonRelease @131572 cleared it.
+            held && inp.force_release != Some(b) && me.branching.button_states.is_none_or(|s| s & mask != 0)
         }
         ChargeBtn::Jump => inp.jump,
         ChargeBtn::Dodge => inp.dodge,

@@ -171,6 +171,39 @@ pub fn latent_frames(s: Real) -> Real {
     n
 }
 
+/// BaseFighter's DoubleJumpAvailable and EvadeGate. Delay (142b17040) ignores a second call
+/// with the same UUID. Each site can reopen the gate while the others are still pending.
+#[derive(crate::State, Debug)]
+pub struct DelayGate<const N: usize> {
+    pub closed: bool,
+    pub remaining: [u8; N],
+}
+
+impl<const N: usize> Default for DelayGate<N> {
+    fn default() -> Self {
+        Self { closed: false, remaining: [0; N] }
+    }
+}
+
+impl<const N: usize> DelayGate<N> {
+    pub(crate) fn close(&mut self, site: usize, seconds: Real) {
+        self.closed = true;
+        if self.remaining[site] == 0 {
+            let frames = math::to_int32(latent_frames(seconds));
+            self.remaining[site] = u8::try_from(frames).expect("jump and evade delays fit in a byte");
+        }
+    }
+
+    pub(crate) fn tick(&mut self) {
+        for left in &mut self.remaining {
+            if *left == 1 {
+                self.closed = false;
+            }
+            *left = left.saturating_sub(1);
+        }
+    }
+}
+
 /// `timerFrames`: a world timer of rate T set outside the timer tick is pending until
 /// that frame's timer tick, which starts it without counting the frame: one more tick than `timerTicks`.
 pub fn timer_frames(t: Option<Real>) -> Real {

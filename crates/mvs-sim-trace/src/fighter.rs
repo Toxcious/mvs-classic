@@ -342,7 +342,7 @@ pub fn put(f: &Fighter, x: &Wx) -> FighterRecord {
         seq_delta: anim.seq_delta,
         seq_from: anim.seq_from,
         starting_damage: stats.starting_damage,
-        stop_ahead: crouch.stop_ahead,
+        stop_ahead: branching.stop_ahead,
         stun_source: attackers.stun_source,
         suspended: buffs.suspended,
         taunt_slot: controls.taunt_slot,
@@ -739,7 +739,7 @@ pub fn load(f: &mut Fighter, r: &FighterRecord, l: &mut Lx) {
         seq_delta: anim.seq_delta,
         seq_from: anim.seq_from,
         starting_damage: stats.starting_damage,
-        stop_ahead: crouch.stop_ahead,
+        stop_ahead: branching.stop_ahead,
         stun_source: attackers.stun_source,
         suspended: buffs.suspended,
         taunt_slot: controls.taunt_slot,
@@ -1376,6 +1376,20 @@ plain_struct!(mvs_sim::fighter::moves::InputOverrideState {
 
 // `FireWallComp`: `{walls, wait}` and `max` once SetMaxFireWalls wrote it.
 plain_struct!(mvs_sim::combat::shapes::FireWallComp { "walls" = walls, "wait" = wait, "max" ~ max });
+// A delay at another site can outlive an open gate. Omit only the fully idle state.
+impl<const N: usize> crate::conv::Unset for mvs_sim::fighter::common::DelayGate<N> {
+    fn unset(&self) -> bool {
+        !self.closed && self.remaining == [0; N]
+    }
+
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+plain_struct!(mvs_sim::fighter::common::DelayGate<2> { "closed" = closed, "remaining" = remaining });
+plain_struct!(mvs_sim::fighter::common::DelayGate<3> { "closed" = closed, "remaining" = remaining });
+
 // `ChargeTimer`: a charge under a ChargeMultiplier other than 1 with a section override (Ice Charge's faster charge).
 plain_struct!(mvs_sim::fighter::control::ChargeTimer { "left" = left, "sec" = sec, "ticks" = ticks });
 
@@ -1757,6 +1771,7 @@ fn rest_put(f: &Fighter, x: &Wx) -> Value {
         "disableDash" ~ moves.disable_dash,
         "wallBounceForceVertMin" ~ hit.wall_bounce_force_vert_min,
         "wallBounceForcedVertMinAmount" ~ hit.wall_bounce_forced_vert_min_amount,
+        "diStick" ~ hit.di_stick,
         "launchOnHit" ~ hit.launch_on_hit,
         "headScale" ~ pose.head_scale,
         "animBounce" ~ hit.anim_bounce,
@@ -1767,6 +1782,7 @@ fn rest_put(f: &Fighter, x: &Wx) -> Value {
         "winEnds" ~ branching.win_ends,
         "buttonStates" ~ branching.button_states,
         "fading" = montages.fading,
+        "evadeGate" ~ evade.gate,
         "blockEvadeMontage" ~ evade.block_evade_montage,
         "moveNone" ~ moves.move_none,
         "noGroundEvade" ~ evade.no_ground_evade,
@@ -1789,6 +1805,7 @@ fn rest_put(f: &Fighter, x: &Wx) -> Value {
         "proxyOwed" = montages.proxy_owed,
         "netLate" = moves.net_late,
         "gravityOverride" ~ moves.gravity_override,
+        "doubleJumpGate" ~ jump.double_jump_gate,
         "groundJump" = moves.ground_jump,
         "friction" ~ moves.friction,
         "inputOv" ~ moves.input_ov,
@@ -1942,6 +1959,7 @@ fn rest_load(f: &mut Fighter, v: &Value, l: &mut Lx) {
         "disableDash" ~ moves.disable_dash,
         "wallBounceForceVertMin" ~ hit.wall_bounce_force_vert_min,
         "wallBounceForcedVertMinAmount" ~ hit.wall_bounce_forced_vert_min_amount,
+        "diStick" ~ hit.di_stick,
         "launchOnHit" ~ hit.launch_on_hit,
         "headScale" ~ pose.head_scale,
         "animBounce" ~ hit.anim_bounce,
@@ -1952,6 +1970,7 @@ fn rest_load(f: &mut Fighter, v: &Value, l: &mut Lx) {
         "winEnds" ~ branching.win_ends,
         "buttonStates" ~ branching.button_states,
         "fading" = montages.fading,
+        "evadeGate" ~ evade.gate,
         "blockEvadeMontage" ~ evade.block_evade_montage,
         "moveNone" ~ moves.move_none,
         "noGroundEvade" ~ evade.no_ground_evade,
@@ -1974,6 +1993,7 @@ fn rest_load(f: &mut Fighter, v: &Value, l: &mut Lx) {
         "proxyOwed" = montages.proxy_owed,
         "netLate" = moves.net_late,
         "gravityOverride" ~ moves.gravity_override,
+        "doubleJumpGate" ~ jump.double_jump_gate,
         "groundJump" = moves.ground_jump,
         "friction" ~ moves.friction,
         "inputOv" ~ moves.input_ov,
@@ -2134,6 +2154,7 @@ fn rest_load(f: &mut Fighter, v: &Value, l: &mut Lx) {
         "disableDash" ~ moves.disable_dash,
         "wallBounceForceVertMin" ~ hit.wall_bounce_force_vert_min,
         "wallBounceForcedVertMinAmount" ~ hit.wall_bounce_forced_vert_min_amount,
+        "diStick" ~ hit.di_stick,
         "launchOnHit" ~ hit.launch_on_hit,
         "headScale" ~ pose.head_scale,
         "animBounce" ~ hit.anim_bounce,
@@ -2144,6 +2165,7 @@ fn rest_load(f: &mut Fighter, v: &Value, l: &mut Lx) {
         "winEnds" ~ branching.win_ends,
         "buttonStates" ~ branching.button_states,
         "fading" = montages.fading,
+        "evadeGate" ~ evade.gate,
         "blockEvadeMontage" ~ evade.block_evade_montage,
         "moveNone" ~ moves.move_none,
         "noGroundEvade" ~ evade.no_ground_evade,
@@ -2166,6 +2188,7 @@ fn rest_load(f: &mut Fighter, v: &Value, l: &mut Lx) {
         "proxyOwed" = montages.proxy_owed,
         "netLate" = moves.net_late,
         "gravityOverride" ~ moves.gravity_override,
+        "doubleJumpGate" ~ jump.double_jump_gate,
         "groundJump" = moves.ground_jump,
         "friction" ~ moves.friction,
         "inputOv" ~ moves.input_ov,

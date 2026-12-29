@@ -1933,7 +1933,13 @@ impl Rec<LateBranchRecord> for LateBranch {
 // ------------------------------------------------------------------ the input
 
 fn order_put(o: &Order, x: &Wx) -> Vec<String> {
-    o.iter().map(|b| b.put(x)).collect()
+    o.iter()
+        .map(|b| match (o.repressed, b) {
+            (Some(AttackBtn::Attack), Btn::Attack) => "attackAgain".to_owned(),
+            (Some(AttackBtn::Special), Btn::Special) => "specialAgain".to_owned(),
+            _ => b.put(x),
+        })
+        .collect()
 }
 
 fn order_load(r: &[String], l: &mut Lx) -> Option<Order> {
@@ -1943,7 +1949,17 @@ fn order_load(r: &[String], l: &mut Lx) -> Option<Order> {
         return None;
     }
     for (i, b) in r.iter().enumerate() {
-        o.btns[i] = Some(Btn::make(b, l)?);
+        o.btns[i] = Some(match b.as_str() {
+            "attackAgain" => {
+                o.repressed = Some(AttackBtn::Attack);
+                Btn::Attack
+            }
+            "specialAgain" => {
+                o.repressed = Some(AttackBtn::Special);
+                Btn::Special
+            }
+            _ => Btn::make(b, l)?,
+        });
     }
     o.len = u8::try_from(r.len()).expect("checked");
     Some(o)

@@ -107,3 +107,50 @@ fn a_frame_that_sends_with_nothing_kept_is_its_own_input() {
     let next = InputState { x: 0.25, special: true, ..NO_INPUT };
     assert_eq!(carry_frame(None, &next, &NO_INPUT).0, next);
 }
+
+#[test]
+fn an_earlier_release_stays_before_its_buttons_new_press() {
+    // Another binding keeps the button down even after its release.
+    let before = InputState { attack: true, special: true, ..NO_INPUT };
+    for (family, button, other) in
+        [(AttackBtn::Attack, Btn::Attack, Btn::Special), (AttackBtn::Special, Btn::Special, Btn::Attack)]
+    {
+        let released = InputState { force_release: Some(family), ..before };
+        let held = InputState { order: Some(order(&[])), ..before };
+        let unrelated = InputState { order: Some(order(&[other])), ..before };
+        let pressed = InputState { order: Some(order(&[button])), ..before };
+        assert_eq!(carry_unsent(&released, &held, &before).force_release, Some(family));
+        assert_eq!(carry_unsent(&released, &unrelated, &before).force_release, Some(family));
+        let mut again = order(&[button]);
+        again.repressed = Some(family);
+        assert_eq!(carry_unsent(&released, &pressed, &before), InputState { order: Some(again), ..pressed });
+        let forced = InputState { force_press: Some(family), force_dir: Some(0), force: true, ..before };
+        assert_eq!(carry_unsent(&released, &forced, &before), InputState { order: Some(again), ..forced });
+        // A release on the new read follows its press and still wins.
+        let tap = InputState { force_release: Some(family), ..pressed };
+        assert_eq!(carry_unsent(&released, &tap, &before), tap);
+        assert_eq!(carry_unsent(&tap, &held, &before), tap);
+    }
+}
+
+#[test]
+fn an_ordinary_press_keeps_the_earlier_directional_press() {
+    let before = InputState { special: true, ..NO_INPUT };
+    let unsent = InputState {
+        attack: true,
+        order: Some(order(&[Btn::Attack])),
+        force_press: Some(AttackBtn::Attack),
+        force_dir: Some(1),
+        force: true,
+        force_release: Some(AttackBtn::Special),
+        ..before
+    };
+    let next = InputState { order: Some(order(&[Btn::Special])), ..before };
+    let i = carry_unsent(&unsent, &next, &before);
+    assert!(i.attack && i.special);
+    let mut presses = order(&[Btn::Attack, Btn::Special]);
+    presses.repressed = Some(AttackBtn::Special);
+    assert_eq!(i.order, Some(presses));
+    assert_eq!((i.force_press, i.force_dir, i.force), (Some(AttackBtn::Attack), Some(1), true));
+    assert_eq!(i.force_release, None);
+}

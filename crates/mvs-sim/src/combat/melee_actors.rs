@@ -70,10 +70,25 @@ fn team(w: &World, f: FighterId) -> i32 {
     w.fighter(f).team.team
 }
 
-/// `entryStops`: pfgDoDamage of a fighter's Hitframe on a spawned actor, behind the hit-once record: the entry rows
-/// (@842-2821), then the stops with the dealer in hitstun (@5257, IgnoreHitStun @4848) and HitOnlyOneFighter
-/// (@3236-3288). True: the call goes on.
-fn entry_stops(w: &mut World, att: FighterId, p: &HitPacket, met: &WorldSphere) -> bool {
+/// pfgDoDamage traces to the target's root @3321 before recording a hit @5290.
+/// Then run the entry rows and check hitstun and HitOnlyOneFighter. True if the hit can proceed.
+fn record_and_stops(w: &mut World, att: FighterId, h: &Active, key: i32, target: ActorRef, met: &WorldSphere) -> bool {
+    let p = &h.p;
+    if phases::melee_needs_sight(w, att, p) {
+        let (x, y) = (w.fighter(att).body.x, crate::fighter::actor_y(w, att));
+        let root = if matches!(target, ActorRef::Stage(_)) {
+            Some(sa::stage_actor_place(w, target))
+        } else {
+            crate::actors::world_actor::actor_place(w, target).map(|(x, y, _)| V2 { x, y })
+        };
+        // Unverified: as in hit_box_actor_hits, skip the trace for a class without a location.
+        if let Some(v) = root
+            && phases::los_blocked(w, x, y, v.x, v.y)
+        {
+            return false;
+        }
+    }
+    phases::hit_set_add(w, att, h.key, key);
     if !p.on_hit_buffs.is_empty() {
         hits::hit_buffs_call(w, att, &p.on_hit_buffs);
     }
@@ -209,8 +224,7 @@ fn melee_one_projectile(
             .cloned();
         phases::give_spheres(w, spheres);
         let Some(over) = over else { continue };
-        phases::hit_set_add(w, att, h.key, key);
-        if !entry_stops(w, att, &h.p, &over) {
+        if !record_and_stops(w, att, h, key, prr, &over) {
             continue;
         }
         // @5617-5904: the dealer's dealt pass with the projectile as Victim, ahead of the direction.
@@ -370,8 +384,7 @@ fn melee_projectile_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
                 if hb.bx.is_some() { shape_over_box(s, &hb) } else { sphere_meets(s, hb.x, hb.y, hb.r) }
             });
             let Some(met) = met else { continue };
-            phases::hit_set_add(w, att, h.key, key);
-            if !entry_stops(w, att, &h.p, &met) {
+            if !record_and_stops(w, att, h, key, bref, &met) {
                 continue;
             }
             let q = buff::apply_dealt_damage_mods(w, att, bref, &h.p, true); // @5617-5904
@@ -466,7 +479,7 @@ fn hits_projectile(
     // @15158-15462, gated on the HitActor's IsProjectile (@15084-15144): a success broadcasts the handler's
     // ReflectedProjectile and ends the call, a failure goes on to @15491.
     if p.reflect_projectiles.unwrap_or(false)
-        && hits::dealer_is_projectile(w, &hits::dealer(w, prr))
+        && hits::reflectable_projectile(w, &hits::dealer(w, prr))
         && reflect::reflect_projectile(w, att, prr, V2 { x: -dx, y: dy }, None)
     {
         if let Some(h) = w.fighter(att).hooks.char.reflected_projectile {
@@ -609,8 +622,7 @@ fn melee_item_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
                     || ((c & i32::from(CH_PROJ)) != 0 && br > 0.0 && sphere_meets(s, x, y, br))
             });
             let Some(over) = over else { continue };
-            phases::hit_set_add(w, att, h.key, key);
-            if !entry_stops(w, att, &h.p, &over) {
+            if !record_and_stops(w, att, h, key, ir, &over) {
                 continue;
             }
             let q = buff::apply_dealt_damage_mods(w, att, ir, &h.p, true); // @5617-5904
@@ -933,13 +945,6 @@ fn pawn_sphere(w: &World, f: FighterId, d: &boxes::PawnHitSphere) -> WorldSphere
 
 // ---- the damage boxes, the World.actors pawns and the stage's actors
 
-/// The shared tail of `meleeDamageBoxTest`, `meleeActorTest` and `meleeStageActorTest`: the hit-once record, the
-/// entry rows and the stops; true: the call goes on.
-fn record_and_stops(w: &mut World, att: FighterId, h: &Active, key: i32, met: &WorldSphere) -> bool {
-    phases::hit_set_add(w, att, h.key, key);
-    entry_stops(w, att, &h.p, met)
-}
-
 /// `meleeDamageBoxTest`: a fighter's Hitframes over a spawned actor's own BoxComponent
 /// on the HitBox channel (the projectile kind's `damage_box`: SeismicReactor's DamageBox, object type Pawn) run
 /// pfgDoDamage with the actor as HitActor: its Comp_Actor_Destructible keeps IsProjectile false, so @15084 goes to
@@ -983,7 +988,7 @@ fn melee_damage_box_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
             };
             let met = phases::hit_sphere_find(w, att, &h.p, pv, CH_DAMAGE, |s| shape_over_box(s, &db));
             let Some(met) = met else { continue };
-            if !record_and_stops(w, att, h, key, &met) {
+            if !record_and_stops(w, att, h, key, prr, &met) {
                 continue;
             }
             if sh::cannot_take_damage(w, prr) {
@@ -1113,7 +1118,7 @@ fn melee_actor_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
                 met = phases::hit_sphere_find(w, att, &h.p, pv, ch, |s| shape_over_capsule(s, &hurt));
             }
             let Some(met) = met else { continue };
-            if !record_and_stops(w, att, h, key, &met) {
+            if !record_and_stops(w, att, h, key, bref, &met) {
                 continue;
             }
             let q = buff::apply_dealt_damage_mods(w, att, bref, &h.p, true); // @5617-5904
@@ -1182,7 +1187,7 @@ fn melee_stage_actor_test_with(w: &mut World, att: FighterId, pose: &mut Pose) {
             };
             let met = phases::hit_sphere_find(w, att, &h.p, pv, ch, |s| sa::stage_hurt_over(s, &body));
             let Some(met) = met else { continue };
-            if !record_and_stops(w, att, h, key, &met) {
+            if !record_and_stops(w, att, h, key, bref, &met) {
                 continue;
             }
             if !sa::stage_vulnerable(w, kind, bref) {

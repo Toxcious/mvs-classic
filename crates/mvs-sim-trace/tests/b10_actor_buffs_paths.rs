@@ -3,11 +3,13 @@
 //! On Max Stacks and Silenced on a spawned actor (`chars::gizmo::music`), and Buff_C018WarpFighterHit on an actor
 //! (`chars::marvin::swap`). Without a store the tests check nothing.
 
+use mvs_anim::montage::PROXY_NONE;
 use mvs_sim::actors::world_actor::{WorldActorState, actor_entry};
 use mvs_sim::actors::{ActorId, ActorRef};
 use mvs_sim::combat::BuffClass;
 use mvs_sim::combat::elem::{elem_of, slow_hit_anything, slow_projectile, spawn_actor_buff};
 use mvs_sim::events::Event;
+use mvs_sim::fighter::anim::montages::start_montage;
 use mvs_sim::input::NO_INPUT;
 use mvs_sim::registry::entries::ActorHooks;
 use mvs_sim::setup::{MatchPlayer, MatchSetup};
@@ -86,8 +88,13 @@ fn barrier(h: &Harness) -> Option<ActorId> {
 /// The barrier's `hurt_box` is StopProjectiles' sphere (r 325) at the actor; the melee test meets it through it.
 #[test]
 fn the_barrier_has_a_hurt_box_on_its_stop_projectiles_sphere() {
-    let Some(h) = harness::at_baseline("lebron-shaggy", 1460) else { return };
-    let Some(id) = barrier(&h) else { panic!("a barrier at frame 1460") };
+    let Some(mut h) = fresh(vec![player("lebron", 0), player("shaggy", 1)]) else { return };
+    // Box Out's frame-zero notify attaches C016ProjectileBarrier_C to LeBron.
+    let f = h.fighter(0);
+    let m = h.w.lit("C016_Special_BoxOut_Montage");
+    start_montage(&mut h.w, f, m, &PROXY_NONE, None);
+    h.step(&[NO_INPUT; 2]);
+    let id = barrier(&h).expect("Box Out spawns LeBron's barrier");
     let e = actor_entry(&h.w, ActorRef::Actor(id)).expect("the barrier's entry");
     let ActorHooks::World(k) = &e.hooks else { panic!("a world actor kind") };
     let hb = (k.hurt_box.expect("a hurt_box hook"))(&h.w, id).expect("a placed barrier has its sphere");

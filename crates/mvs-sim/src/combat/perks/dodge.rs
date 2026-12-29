@@ -18,7 +18,7 @@ use crate::combat::defense::add_timed_armor_pack;
 use crate::combat::melee_actors::{fighter_hits_actor, fighter_hits_item, fighter_hits_projectile};
 use crate::combat::{BuffClass, BuffRef, DataVec, HitPacket};
 use crate::fighter::FighterId;
-use crate::fighter::common::{latent_frames, peers, timer_frames, warn_once};
+use crate::fighter::common::{allies, latent_frames, timer_frames, warn_once};
 use crate::fighter::control::update_ability_cooldown;
 use crate::fighter::moves::V2;
 use crate::name;
@@ -38,22 +38,19 @@ const DEFAULT_DIR: Real = 5.0;
 // SelectFloat(Stacked, Unstacked, CurrentStackAmount >= 2); a valid owner AbilityManager;
 // UpdateAbilityCooldownServer(i, false, 0.0, percent) for every index of its Abilities @1338 / @1292, then the owner
 // Destructible's GetAllies and, for each one with an AbilityManager, every index of its Abilities @753
-// (updateAbilityCooldown). GetAllies: the other fighters of the team not knocked out, in the
-// sim's order (as the ally reads, unverified).
+// (updateAbilityCooldown). GetAllies returns the other live players on the team.
 fn refund_all(w: &mut World, f: FighterId, b: BuffRef) {
     let d = def(w, b);
     let k = if stacks(w, b) >= 2.0 { "StackedAbilityRefundPercent" } else { "UnstackedAbilityRefundPercent" };
     let pct = num(d, k);
     refund_slots(w, f, pct);
-    let team = w.fighter(f).team.team;
-    // `for (const o of f.peers)`: by place, as a refund's handlers may write the World.
-    for i in 0..peers(w).len() {
-        let o = peers(w)[i];
-        if o == f || w.fighter(o).team.team != team || w.fighter(o).life.dead > 0.0 {
-            continue;
-        }
-        refund_slots(w, o, pct);
+    // Keep the GetAllies result while each refund runs its callbacks.
+    let mut recipients = crate::world::pawns::take_fighters(w);
+    recipients.extend(allies(w, f));
+    for &ally in &recipients {
+        refund_slots(w, ally, pct);
     }
+    crate::world::pawns::put_fighters(w, recipients);
 }
 
 fn refund_slots(w: &mut World, f: FighterId, pct: Real) {

@@ -79,7 +79,7 @@ fn full_charge(c: &str, perks: &[&str], x: f32, y: f32) -> Option<(Vec<f32>, boo
         if t == 0 {
             let mut btns = [None; 5];
             btns[0] = Some(Btn::Attack);
-            i.order = Some(Order { len: 1, btns });
+            i.order = Some(Order { len: 1, btns, ..Order::default() });
         }
         let before = h.w.fighter(v).stats.damage;
         h.step(&[i, NO_INPUT]);

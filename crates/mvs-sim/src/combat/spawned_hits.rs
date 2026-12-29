@@ -1138,7 +1138,7 @@ fn victim_x(w: &World, b: ActorRef) -> Real {
 /// `dealerIsProjectile(b)` of a spawned victim.
 fn victim_is_projectile(w: &World, b: ActorRef) -> bool {
     match b {
-        ActorRef::Projectile(_) | ActorRef::Item(_) => hits::dealer_is_projectile(w, &hits::dealer(w, b)),
+        ActorRef::Projectile(_) | ActorRef::Item(_) => hits::reflectable_projectile(w, &hits::dealer(w, b)),
         _ => false,
     }
 }

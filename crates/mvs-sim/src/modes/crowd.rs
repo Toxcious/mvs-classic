@@ -180,8 +180,8 @@ pub fn spawn_enemy(w: &mut World, e: EnemySpawn) -> FighterId {
     f
 }
 
-/// An enemy rung out leaves the match for good: the holds it is the instigator of end with it (a match ends them at
-/// the respawn, which never comes), its projectiles, items and actors go with it (a respawn would end the Die With
+/// An enemy rung out leaves the match for good. End any remaining holds it instigated. Its
+/// projectiles, items and actors go with it (a respawn would end the Die With
 /// Instigator ones, and the rest would play on with no owner in the match: a Garnet marker's bolt, a Bugs
 /// dispenser's pies), then its pawn (`despawn_pawn`, keeping its arena slot).
 pub fn despawn(w: &mut World, f: FighterId) {

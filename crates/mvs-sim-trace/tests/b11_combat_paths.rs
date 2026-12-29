@@ -2,10 +2,11 @@
 //! ShieldBreakHit at Steven's last shield charge (`chars::steven::shield`), Buff_Flatten (`combat::flatten`) and a
 //! spawned actor's own hit pause (`combat::spawned_hits`). On fresh Worlds; without a store they check nothing.
 
-use mvs_sim::actors::ActorRef;
+use mvs_sim::actors::{ActorRef, ProjectileId};
 use mvs_sim::combat::buffs::{buff_of, end_buff, spawn_buff};
 use mvs_sim::input::{InputState, NO_INPUT};
 use mvs_sim::setup::{MatchPlayer, MatchSetup};
+use mvs_sim::world::spawning::comp_spawn_projectile;
 use mvs_sim_trace::harness::{self, Harness};
 
 const NONE: [InputState; 2] = [NO_INPUT, NO_INPUT];
@@ -71,38 +72,61 @@ fn flatten_sets_the_bounce_and_clears_the_angles() {
     assert!(f.hit.hitpause <= 1.0, "the pause of 0.01 s: {}", f.hit.hitpause);
 }
 
+fn shot_at_shaggy(h: &mut Harness, name: &str) -> ProjectileId {
+    let (owner, victim) = (h.fighter(0), h.fighter(1));
+    let cls = h.w.lit(name);
+    let (x, y) = (h.w.fighter(victim).body.x, h.w.fighter(victim).body.y);
+    let before = h.w.fighter(victim).stats.damage;
+    let dir = [Some(0.0), Some(1.0), Some(0.0)];
+    let id = comp_spawn_projectile(&mut h.w, owner, cls, x, y, dir, 1800.0, 1800.0, None).expect("shot spawns");
+    assert!(h.w.fighter(victim).stats.damage > before, "{name} hit Shaggy");
+    id
+}
+
 #[test]
-fn a_spit_destroyed_in_its_own_pause_is_held_and_dies_at_the_pause_end() {
-    let Some(mut h) = harness::at_baseline("creature-shaggy", 0) else { return };
-    let spit = h.w.lit("CreatureSpit_C");
-    let mut found = None;
-    for _ in 0..3000 {
-        h.step_recorded();
-        found = h.w.actors.projectiles.iter().find(|(_, p)| p.cls == spit && !p.dead).map(|(id, _)| id);
-        if found.is_some() {
-            break;
-        }
+fn a_spit_hits_both_enemies_and_dies_at_the_pause_end() {
+    let player =
+        |c: &str, team| MatchPlayer { character: Some(c.to_owned()), team: Some(team), ..MatchPlayer::default() };
+    let players = vec![player("creature", 0), player("shaggy", 1), player("shaggy", 1)];
+    let Some(mut h) = harness::fresh(&MatchSetup { players, ..Default::default() }, 1) else { return };
+    let idle = [NO_INPUT; 3];
+    for _ in 0..10 {
+        h.step(&idle);
     }
-    let id = found.expect("a spit in creature-shaggy");
-    let a = ActorRef::Projectile(id);
-    assert!(mvs_sim::combat::spawned_hits::receives_hit_pause(&h.w, a), "CreatureSpit_C's Comp_HitPause");
-    let hit = mvs_sim::combat::HitPacket { hit_pause_time: Some(0.1), ..mvs_sim::combat::HitPacket::default() };
-    mvs_sim::combat::spawned_hits::dealer_hit_pause(&mut h.w, a, &hit, 0.1);
-    let p = h.w.actors.projectiles.get(id).expect("live");
-    let n = p.hit_pause.expect("paused");
-    assert!((6..=7).contains(&n), "0.1 s: {n} frames");
-    let (x, y) = (p.x, p.y);
-    // DestroySpawnedActor(false) in the pause: DestroyAfterHitPause, the actor kept till the pause ends
-    mvs_sim::world::spawning::destroy_spawned_actor(&mut h.w, a, 0.0);
-    let p = h.w.actors.projectiles.get(id).expect("not destroyed");
+    let victims = [h.fighter(1), h.fighter(2)];
+    for f in victims {
+        let body = &mut h.w.fighter_mut(f).body;
+        body.x = 0.0;
+        body.y = 500.0;
+    }
+    // ParentProjectilePhysics HitEnemyPlayer @243 calls DestroySpawnedActor(false). The spit can still
+    // hit another fighter in the same pass, but HitEachActorOnlyOnce keeps each hit unique.
+    let id = shot_at_shaggy(&mut h, "CreatureSpit_C");
+    let damage = victims.map(|f| h.w.fighter(f).stats.damage);
+    assert!(damage[1] > 0.0, "the second opponent also took the hit");
+    let p = h.w.actors.projectiles.get(id).expect("spit");
     assert!(!p.dead && p.destroy_after_pause);
-    h.step(&NONE);
-    let p = h.w.actors.projectiles.get(id).expect("held");
-    assert_eq!((p.x, p.y), (x, y), "held still");
-    assert_eq!(p.hit_pause, Some(n - 1));
-    // OnHitPauseEnded -> BPI_HitPauseEnd @5176 -> DestroySpawnedActor(false)
-    for _ in 1..n {
-        h.step(&NONE);
+    let n = p.hit_pause.expect("paused");
+    assert_eq!(n, mvs_sim::combat::hit::timer_count(0.1));
+    let pos = (p.x, p.y);
+    for left in (1..n).rev() {
+        h.step(&idle);
+        let p = h.w.actors.projectiles.get(id).expect("held");
+        assert!(!p.dead && p.destroy_after_pause);
+        assert_eq!(p.hit_pause, Some(left));
+        assert_eq!((p.x, p.y), pos);
+        assert_eq!(victims.map(|f| h.w.fighter(f).stats.damage), damage);
     }
+    h.step(&idle);
     assert!(h.w.actors.projectiles.get(id).is_none_or(|p| p.dead), "destroyed at the pause's end");
+}
+
+#[test]
+fn mortys_splitter_and_ricks_weak_shot_end_on_contact() {
+    // The splitter calls K2_DestroyActor directly at @4888 even in a pause. The weak shot has no pause.
+    for (fighter, name) in [("morty", "C019_SplitterProjectile_C"), ("rick", "C020_BlasterProjectileWeak_C")] {
+        let Some(mut h) = pair(fighter, "shaggy") else { return };
+        let id = shot_at_shaggy(&mut h, name);
+        assert!(h.w.actors.projectiles.get(id).is_none_or(|p| p.dead), "{name} ended at contact");
+    }
 }

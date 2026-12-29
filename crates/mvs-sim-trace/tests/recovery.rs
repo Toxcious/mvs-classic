@@ -30,6 +30,59 @@ fn ready() -> Option<Harness> {
     Some(h)
 }
 
+#[test]
+fn the_first_down_press_on_landing_does_not_arm_fast_fall() {
+    // Find the contact tick without assuming a fall speed or platform height.
+    let Some(mut control) = ready() else { return };
+    let air = control.fighter(1);
+    let landing = (1..=90)
+        .find(|_| {
+            control.step(&[NO_INPUT; 2]);
+            control.w.fighter(air).body.on_floor
+        })
+        .expect("touchdown");
+    for early in [false, true] {
+        let Some(mut h) = ready() else { return };
+        for tick in 1..=landing {
+            let down = tick >= landing - i32::from(early);
+            h.step(&[NO_INPUT, InputState { y: if down { -1.0 } else { 0.0 }, ..NO_INPUT }]);
+        }
+        let a = h.w.fighter(h.fighter(1));
+        assert!(a.body.on_floor);
+        assert_eq!(a.fast_fall.ff_check_tick >= 0, early, "a pending delay survives the landing");
+    }
+}
+
+/// BaseFighter checks GetIsInAir after movement (@35528, @35916, @3777). The tick that
+/// leaves the floor counts toward FastFallDelay (@4408). Releasing before it fires cancels the fall.
+#[test]
+fn walking_off_with_down_starts_fast_fall_on_the_crossing_tick() {
+    for held in [true, false] {
+        let Some(mut h) = ready() else { return };
+        let f = h.fighter(0);
+        h.w.fighter_mut(f).body.x = mvs_sim::math::narrow(h.w.stage.ground.left) + 100.0;
+        let walk = InputState { x: -1.0, ..NO_INPUT };
+        let down = InputState { y: -1.0, ..walk };
+        for _ in 0..30 {
+            h.step(&[down, NO_INPUT]);
+            let a = h.w.fighter(f);
+            if !a.body.on_floor {
+                break;
+            }
+            assert_eq!(a.fast_fall.ff_check_tick, -1);
+        }
+        let a = h.w.fighter(f);
+        assert!(!a.body.on_floor && a.body.vx < 0.0);
+        assert_eq!(a.fast_fall.ff_check_tick, a.clock.tick + 3);
+        for tick in 1..=5 {
+            h.step(&[if held { down } else { walk }, NO_INPUT]);
+            let a = h.w.fighter(f);
+            assert_eq!(a.fast_fall.fast_falling, held && tick >= 3, "held {held}, tick {tick}");
+            assert_eq!(a.body.vy <= -2750.0, held && tick == 5, "held {held}, tick {tick}");
+        }
+    }
+}
+
 /// ButtonRelease @121973: a tap cuts at SingleJumpMinTime (0.15 s) from the ground and
 /// DoubleJumpMinTime (0.20 s) out of a fall. The cut impulse takes effect one tick later.
 #[test]

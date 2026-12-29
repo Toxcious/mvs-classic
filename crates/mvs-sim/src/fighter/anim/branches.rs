@@ -454,11 +454,16 @@ pub fn clear_queued_attack(w: &mut World, f: FighterId) {
     clear_late(w, f);
     // a window of another anim instance has no later BranchNotifyStart
     w.fighter_mut(f).branching.foreign_wins = None;
-    let mut keys: Vec<i32> = main_windows(w, f).into_iter().map(|(k, _)| k).collect();
-    // the maps are one record: the windows of the other attack instances go with them
-    keys.extend(grouped_windows(w, f, false).into_iter().map(|(k, _)| k));
-    for k in keys {
-        if !cleared(w, f, k) {
+    clear_montage_windows(w, f, false);
+}
+
+/// A jump branch can succeed without stopping the montage. StopImemediateBranchClear @7240
+/// preserves its immediate windows even when the air jump is still gated.
+pub(crate) fn clear_montage_windows(w: &mut World, f: FighterId, keep_immediate: bool) {
+    let mut windows = main_windows(w, f);
+    windows.extend(grouped_windows(w, f, false));
+    for (k, n) in windows {
+        if !cleared(w, f, k) && !(keep_immediate && flag(w, f, n, "Immediate")) {
             push_cleared(w, f, k);
         }
     }

@@ -217,7 +217,7 @@ fn an_attached_gizmo_takes_his_ground_attacks() {
     let press = InputState {
         y: -1.0,
         special: true,
-        order: Some(Order { len: 1, btns }),
+        order: Some(Order { len: 1, btns, ..Order::default() }),
         atk_dir: Some(Dir::Down),
         ..NO_INPUT
     };
@@ -237,7 +237,7 @@ fn a_gizmo_who_attaches_mid_jump_takes_his_ground_attacks() {
     let Some((mut h, g, s)) = pair() else { return };
     let mut btns = [None; 5];
     btns[0] = Some(Btn::Jump);
-    h.step(&[InputState { jump: true, order: Some(Order { len: 1, btns }), ..NO_INPUT }, NO_INPUT]);
+    h.step(&[InputState { jump: true, order: Some(Order { len: 1, btns, ..Order::default() }), ..NO_INPUT }, NO_INPUT]);
     for _ in 0..20 {
         if h.w.fighter(g).moves.cmd_jumped {
             break;

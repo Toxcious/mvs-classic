@@ -29,7 +29,7 @@ use mvs_protocol::match_wire::{
 };
 use mvs_sim::ai::bt::BtBot;
 use mvs_sim::events::EndPhase;
-use mvs_sim::input::{NO_INPUT, Order, canon_input, held};
+use mvs_sim::input::{NO_INPUT, canon_input, held};
 use mvs_sim::math::dbl::{round, to_uint32};
 use mvs_sim::snapshot::SnapshotRing;
 use mvs_sim::{Event, InputState, World};
@@ -1458,10 +1458,12 @@ pub fn carry_frame(unsent: Option<Unsent>, device: &InputState, before: &InputSt
 /// next tick sent instead of lost. A button `unsent` held that `before` (the input sent last) did not is held on
 /// that tick, its release, if any, a tick later. The one-tick parts (the forced press with its direction, a release,
 /// a neutral evade, a taunt) are `next`'s, or `unsent`'s where `next` has none; the key order is `unsent`'s presses,
-/// then `next`'s. The sticks and every other part are `next`'s.
+/// then `next`'s. An earlier release can end a charge before a fresh press. The sticks and every other part
+/// are `next`'s.
 pub fn carry_unsent(unsent: &InputState, next: &InputState, before: &InputState) -> InputState {
     let pressed = |u: bool, b: bool, n: bool| n || (u && !b);
     let mut i = *next;
+    i.carry_edges(unsent);
     i.attack = pressed(unsent.attack, before.attack, next.attack);
     i.special = pressed(unsent.special, before.special, next.special);
     i.jump = pressed(unsent.jump, before.jump, next.jump);
@@ -1471,21 +1473,8 @@ pub fn carry_unsent(unsent: &InputState, next: &InputState, before: &InputState)
     if next.force_dir.is_none() && next.force_press.is_none() {
         (i.force_dir, i.force_press, i.force) = (unsent.force_dir, unsent.force_press, unsent.force);
     }
-    i.force_release = next.force_release.or(unsent.force_release);
     i.neutral_evade = next.neutral_evade || unsent.neutral_evade;
     i.taunt = next.taunt.or(unsent.taunt);
-    i.order = match (unsent.order, next.order) {
-        (Some(u), Some(n)) => {
-            let mut o = Order::default();
-            for b in u.iter().chain(n.iter()) {
-                if !o.iter().any(|x| x == b) && (o.len as usize) < o.btns.len() {
-                    o.btns[o.len as usize] = Some(b);
-                    o.len += 1;
-                }
-            }
-            Some(o)
-        }
-        (u, n) => n.or(u),
-    };
+
     i
 }

@@ -160,31 +160,9 @@ pub fn try_jump(w: &mut World, f: FighterId) -> bool {
         do_jump(w, f, false);
         return true;
     }
-    if crate::real(fi.jump.jumps) >= max_jumps(w, f) {
+    // BaseFighter @63653: only a further air jump needs DoubleJumpAvailable.
+    if fi.jump.double_jump_gate.closed || crate::real(fi.jump.jumps) >= max_jumps(w, f) {
         return false;
-    }
-    // DoubleJumpAvailable: ground and wall jumps close the gate for 0.15 s.
-    if fi.jump.ground_jump_tick >= 0 && fi.clock.tick - fi.jump.ground_jump_tick < latent(DOUBLE_JUMP_GATE) {
-        return false;
-    }
-    // BaseFighter @7565-7801: a double jump closes it again for 0.225 s, even if the fighter only earns
-    // another jump after takeoff. JumpStartTime survives a hit or move command that clears jump_frame.
-    // A capped wall jump also sets the count to two, but stamps ground_jump_tick on the same press.
-    // Deviation: the latest jump sets the delay here. An earlier pending delay in the build can reopen
-    // the gate first when a wall jump interrupts a double jump.
-    if fi.jump.jumps > 1 {
-        let delay = latent(0.225);
-        // Count the fighter clock's actual steps. Dividing by DeltaSeconds drifts in a long Lab session.
-        let mut time = fi.jump.jump_start_time;
-        let mut age = 0;
-        while time < fi.clock.time && age < delay {
-            time += DELTA_SECONDS;
-            age += 1;
-        }
-        let from_wall = fi.jump.ground_jump_tick == fi.clock.tick - age;
-        if !from_wall && age < delay {
-            return false;
-        }
     }
     jump_stop_montage(w, f);
     do_jump(w, f, true);
@@ -303,6 +281,8 @@ pub fn do_jump(w: &mut World, f: FighterId, air: bool) {
     fi.fast_fall.ff_triggered = false;
     // (the port's own Moon Jump: the speed and the height, `own_rules`)
     let moon = crate::world::own_rules::moon_jump(w, f);
+    // Flood restores air jumps on surfacing. A swim stroke leaves any running delays alone.
+    let swimming = air && crate::world::own_rules::swimming(w, f);
     let stroke = crate::world::own_rules::stroke_share(w, f, air); // (the port's own Flood: a swim stroke)
     let (speed_mult, height_mult) = jump_boost(w, f, ff);
     let v =
@@ -323,14 +303,17 @@ pub fn do_jump(w: &mut World, f: FighterId, air: bool) {
     let fi = w.fighter_mut(f);
     fi.jump.jumps = if air { fi.jump.jumps + 1 } else { 1 };
     fi.air.air_attack_available = true;
-    if !air {
-        fi.jump.ground_jump_tick = fi.clock.tick;
-    }
     fi.jump.jump_frame = 0;
     fi.jump.jump_released = false;
     if air {
         fi.jump.jump_stop_gate = true;
         fi.jump.last_jump_time = fi.clock.time; // DoubleJump @7141
+        if !swimming {
+            fi.jump.double_jump_gate.close(1, 0.225); // @7565-7801
+        }
+    } else {
+        fi.jump.ground_jump_tick = fi.clock.tick;
+        fi.jump.double_jump_gate.close(0, DOUBLE_JUMP_GATE); // @1607-1819
     }
     // CalcJumpStopTime; with FastfallMult the height x FastFallJumpBoostMult.
     let h = (if air { double_jump_height(w, f) } else { jump_height(w, f) })
@@ -381,14 +364,16 @@ pub fn cancel_jump(w: &mut World, f: FighterId) {
 
 /// `issueGroundJump`: the pawn tick's ground jump (HandleNewJumpMovement).
 // Deviation: the hold timer runs only while a tutorial runs (its one effect is the HoldJump event).
-// Unverified: JumpFromGround's move-command term (GetMoveCommandsCurrentDirection Z > 0, @135253) is left out.
 pub fn issue_ground_jump(w: &mut World, f: FighterId) {
     let fi = w.fighter_mut(f);
     fi.moves.jump_launched = false; // 139047
     let Some(j) = fi.moves.ground_jump.take() else { return };
     // BaseFighter @135002-135354 checks JumpFromGround after movement. Release uses DoubleJumpMinTime
     // off a ledge or if landing reset CurrentJumpNumber during this move (@71441-71504, @121973-122370).
-    let from_ground = !(is_falling(w, f) || is_flying(w, f) || w.fighter(f).hit.kb_mode);
+    let from_ground = !(is_falling(w, f)
+        || is_flying(w, f)
+        || w.fighter(f).hit.kb_mode
+        || crate::fighter::upward_move_command(w.fighter(f)));
     if from_ground {
         // @69980-70164: only a launch from the ground restarts the fast-fall delay here.
         let fi = w.fighter_mut(f);
@@ -594,10 +579,13 @@ pub fn down_pressed(w: &mut World, f: FighterId, block: bool, attacking: bool, l
         w.fighter_mut(f).fast_fall.was_attacking_during_fastfall = Some(attacking);
     }
     let fi = w.fighter(f);
-    if !fi.body.on_floor || fi.moves.cmd_jumped || fi.moves.ground_jump.is_some() {
+    if crate::fighter::in_air(w, f) {
         if fi.platforms.dropping_down {
             // Dropping through a platform (3663 -> 3828): the test at once, without the Delay (@3895).
-            if (fi.clock.time - fi.jump.last_jump_time) >= FAST_FALL_JUMP_GAP && !block {
+            if fi.moves.ground_jump.is_none()
+                && (fi.clock.time - fi.jump.last_jump_time) >= FAST_FALL_JUMP_GAP
+                && !block
+            {
                 w.fighter_mut(f).fast_fall.ff_triggered = true;
                 trigger_fast_fall(w, f, block, late);
             }
@@ -620,7 +608,11 @@ pub fn fast_fall_delay_fire(w: &mut World, f: FighterId) {
     w.fighter_mut(f).fast_fall.ff_check_tick = -1;
     let block = fast_fall_block(w, f);
     let fi = w.fighter(f);
-    if fi.crouch.pushing_down && (fi.clock.time - fi.jump.last_jump_time) >= FAST_FALL_JUMP_GAP && !block {
+    if fi.crouch.pushing_down
+        && fi.moves.ground_jump.is_none()
+        && (fi.clock.time - fi.jump.last_jump_time) >= FAST_FALL_JUMP_GAP
+        && !block
+    {
         w.fighter_mut(f).fast_fall.ff_triggered = true;
         trigger_fast_fall(w, f, block, false);
     }
@@ -643,7 +635,7 @@ pub fn down_released(w: &mut World, f: FighterId, block: bool, attacking: bool, 
     let fi = w.fighter(f);
     if fi.fast_fall.fast_falling && !crate::fighter::in_hitstun(w, f) && !block && !attacking && fi.life.dead <= 0.0 {
         // E_FastfallType 0 Hold: NetImpulse(Z = FastFallStopSpeed, Z override, type 5).
-        if !fi.body.on_floor {
+        if crate::fighter::in_air(w, f) {
             net_impulse(w, f, 0.0, FAST_FALL_STOP_SPEED, false, true, 5.0, late, 0.0);
         }
         w.fighter_mut(f).fast_fall.fast_falling = false; // @3405
@@ -675,10 +667,11 @@ pub fn trigger_fast_fall(w: &mut World, f: FighterId, block: bool, late: bool) {
             tutorial_event_of(w, f, crate::fighter::match_side::TutorialEvent::FastfallDuringAttack); // @253
         }
     }
-    let fi = w.fighter_mut(f);
-    if fi.body.on_floor || block || fi.wall.wall_sliding {
+    let fi = w.fighter(f);
+    if block || fi.wall.wall_sliding || fi.moves.ground_jump.is_some() || !crate::fighter::in_air(w, f) {
         return;
     }
+    let fi = w.fighter_mut(f);
     fi.fast_fall.fast_falling = true;
     fi.fast_fall.anim_fast_fall_off = None; // OnIsFastFalling(IsFastFalling) @645
     fast_fall_start(w, f); // @673-701

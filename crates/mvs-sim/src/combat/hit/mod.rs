@@ -128,6 +128,8 @@ pub struct HitState {
     pub queued_hit_pause_sec: Real,
     pub hit_pause_timer: Option<HitPauseTimer>,
     pub launch: Option<Launch>,
+    /// Move axes at DMHitPauseEnd, held until ApplyKnockback runs.
+    pub di_stick: Option<(Real, Real)>,
     pub true_hitstun: Real,
     pub true_hitstun_rate: Real,
     pub true_hitstun_counted: Real,
@@ -877,6 +879,9 @@ pub fn receive_hit(w: &mut World, f: FighterId, o: &ReceiveHitO) {
     }
     let x = w.fighter_mut(f);
     x.hit.launch = Some(Launch { vx: o.vx, vy: o.vy, di: false, wall: false, kbi: o.kbi });
+    // DamageAndLaunch @10775-10939 calls DMHitPauseEnd immediately only if no pause remains.
+    // A hit during a longer pause waits for that pause's end, even when this hit adds no pause.
+    x.hit.di_stick = (x.hit.hitpause <= 0.0).then_some((x.controls.inp.x, x.controls.inp.y));
     // A zero hit leaves the hitstun as it was (no AddDecayedHitStun): its launch goes to a fighter in control when no
     // HitstunTimer runs, though the hit's computed hitstun is above 0 (KnockBackDistance 0 and HitPauseTime 0 with a
     // HitStunMult: ConvertKnockBackToHitstun's floor).
@@ -977,8 +982,12 @@ pub fn hit_pause_end(w: &mut World, f: FighterId) {
     x.react.bounce_pitch = 0.0; // @143426
     x.hit.bounce_z_offset = 0.0;
     x.hit.floor_bounce_hurt = false;
-    // Comp_HitPause then broadcasts OnHitPauseEnded and OnHitPauseTimeChanged(0, 0) (@806, @825): the AnimBP's
-    // binding is the write below; the buffs' (Buff_MoveToActor2 OnHitPause) after it.
+    // Comp_HitPause broadcasts OnHitPauseEnded @806. CalculateDI @125 reads the axes after this tick's
+    // MoveX and MoveY. Save those axes before the next controller tick can change them.
+    if x.hit.di_stick.is_none() && x.hit.launch.as_ref().is_some_and(|l| !l.di) {
+        x.hit.di_stick = Some((x.controls.inp.x, x.controls.inp.y));
+    }
+    // OnHitPauseTimeChanged(0, 0) @825 reaches the AnimBP, then the buffs (Buff_MoveToActor2 OnHitPause).
     x.react.hit_pause_time = 0.0;
     if !x.buffs.buffs.is_empty() {
         buff_signal(

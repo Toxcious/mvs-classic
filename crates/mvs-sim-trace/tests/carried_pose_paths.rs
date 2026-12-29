@@ -52,7 +52,7 @@ fn jumping_ally() -> Option<(harness::Harness, FighterId, FighterId)> {
     let (v, s) = (h.fighter(0), h.fighter(1));
     let mut btns = [None; 5];
     btns[0] = Some(Btn::Jump);
-    h.step(&[NO_INPUT, InputState { jump: true, order: Some(Order { len: 1, btns }), ..NO_INPUT }]);
+    h.step(&[NO_INPUT, InputState { jump: true, order: Some(Order { len: 1, btns, ..Order::default() }), ..NO_INPUT }]);
     for _ in 0..6 {
         h.step(&[NO_INPUT, InputState { jump: true, ..NO_INPUT }]);
     }

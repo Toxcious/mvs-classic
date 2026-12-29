@@ -284,6 +284,8 @@ pub struct DodgeState {
 #[derive(State, Debug, Default)]
 pub struct Evade {
     pub evading: bool,
+    /// EvadeGate. The air dodge and platform drop have separate Delays that reopen it.
+    pub gate: crate::fighter::common::DelayGate<2>,
     pub last_evade_time: Real,
     /// EvadeCount: the meter, in steps of EvadeMeterCost (8.3): a float.
     pub evade_count: Real,

@@ -162,6 +162,10 @@ pub(super) enum EvadeKind {
 /// plain ground evade has none. It reads no AllowPreAttackRotation. By then MoveX has turned him already, so it turns
 /// him only with MoveX 0: an Up / Down direction to the right stick past StickAttackXDeadzone (`preAttackRotation`).
 pub fn try_dodge(w: &mut World, f: FighterId, neutral: bool) -> bool {
+    start_dodge(w, f, neutral, false)
+}
+
+pub(super) fn start_dodge(w: &mut World, f: FighterId, neutral: bool, from_branch: bool) -> bool {
     // EvadeFromBranch @116642-116729, out of hitstun: a MoveX that is not 0 turns him to it (SetRotation, which writes
     // FacingLeft at once in a standalone game, @61066 -> @138216), ahead of the isEvading test @114740, the EndJump
     // and the ground / air split @39171, whatever the path below does next. Every Get8WayDirection below reads the
@@ -181,22 +185,59 @@ pub fn try_dodge(w: &mut World, f: FighterId, neutral: bool) -> bool {
         end_jump_at_start(w, f);
     }
     let on_ground = !in_air(w, f);
+    if !on_ground {
+        // BaseFighter @39208-39298, before StopAnimMontage @39420. BPI_EvadeFromBranch already
+        // accepted the count at @75, so a closed gate consumes the branch without stopping its montage.
+        if crate::real(w.fighter(f).air.air_evades) >= air_evade_max(w, f) {
+            return false;
+        }
+        if w.fighter(f).evade.gate.closed {
+            if from_branch {
+                crate::fighter::anim::clear_queued_attack(w, f);
+            }
+            return from_branch;
+        }
+        // @41372 -> @42673, including BlockEvadeMontage.
+        w.fighter_mut(f).evade.gate.close(0, 0.15);
+    }
     // GroundEvadeAvailable? false (`noGroundEvade`): the ground path pops at @43669, ahead of its StopAnimMontage.
     // Unverified: taken as no evade and the press's other handling as the port has it for a refused evade;
     // BPI_IsEvadeAvailable's reader (Comp_Pawn_HitstunHandler) does not read it in the port.
     if on_ground && w.fighter(f).evade.no_ground_evade {
         return false;
     }
-    // The ground evade's StopAnimMontage(null) (BaseFighter @43679) with an instance of another slot group as the
-    // active montage: that one stops with its BlendOut, the DefaultGroup montage is left to the play.
-    let g_stop = on_ground && stop_active_grouped(w, f);
+    // StopAnimMontage(null) @39420 / @43679. A branch stops the active instance here. A free
+    // evade leaves the DefaultGroup stop to the play and its proxy handling below.
+    let stopped = if from_branch {
+        if !stop_active_grouped(w, f) {
+            stop_montage(w, f, None, None);
+        }
+        true
+    } else {
+        on_ground && stop_active_grouped(w, f)
+    };
     let (ix, iy, facing) = {
         let me = w.fighter(f);
         (me.controls.inp.x, me.controls.inp.y, me.body.facing_dir)
     };
     let d = if neutral { Dir::Neutral } else { get8_way(ix, iy, facing) };
+    // A platform drop closes EvadeGate without testing it (@44348). Its own Delay @46810
+    // reopens the same gate as the air dodge. Both paths run even with BlockEvadeMontage.
+    let through = on_ground && matches!(d, Dir::Down | Dir::FwdDown | Dir::BackDown) && drop_base(w, f);
+    if through {
+        w.fighter_mut(f).evade.gate.close(1, 0.15);
+    }
     if w.fighter(f).evade.block_evade_montage {
-        return blocked_evade(w, f, on_ground, g_stop, d, neutral);
+        let kind = if through {
+            EvadeKind::Drop
+        } else if !on_ground {
+            EvadeKind::Air
+        } else if evade_ground_to_air(w, f) {
+            EvadeKind::Gta
+        } else {
+            EvadeKind::Ground
+        };
+        return blocked_evade(w, f, kind, stopped, d, neutral);
     }
     // Evades, FWD_Evade and SpotDodgeAnim are read here, at the evade's start (NavSet).
     let data = w.data.clone();
@@ -208,13 +249,9 @@ pub fn try_dodge(w: &mut World, f: FighterId, neutral: bool) -> bool {
     // and the movement base's owner is a BasePlatformBP, or a SpawnedPlatformParent whose CanPassThrough(TeamIndex) is
     // true (@47620-47873; dropBase): EvadingThroughPlatform, HandlePlatformCollision, EvadeGate off,
     // AirAttackAvailable, and the montage of the air evade set.
-    // Unverified: the air evade count is taken as untouched.
+    // Only the air path pushes the count increment (@39309 -> @43472).
     let mut drop = false;
-    if on_ground
-        && matches!(d, Dir::Down | Dir::FwdDown | Dir::BackDown)
-        && drop_base(w, f)
-        && let Some(e) = evade_entry(w, f, ev, d)
-    {
+    if through && let Some(e) = evade_entry(w, f, ev, d) {
         let rsx = w.fighter(f).controls.inp.rsx.unwrap_or(0.0);
         // @44866
         pre_attack_rotation(w, f, None, d, ix, rsx);
@@ -259,11 +296,9 @@ pub fn try_dodge(w: &mut World, f: FighterId, neutral: bool) -> bool {
         let s = if matches!(d, Dir::Neutral | Dir::Up | Dir::Down) { &nav.spot_dodge } else { &nav.fwd_evade };
         name = s.as_deref().filter(|s| !s.is_empty()).map(|s| data_name(w, s));
     } else {
-        if crate::real(w.fighter(f).air.air_evades) >= air_evade_max(w, f) {
-            return false;
+        if !stopped {
+            stop_active_grouped(w, f);
         }
-        // the air evade's StopAnimMontage(null), BaseFighter @39420
-        stop_active_grouped(w, f);
         let Some(e) = evade_entry(w, f, ev, d) else { return false };
         let rsx = w.fighter(f).controls.inp.rsx.unwrap_or(0.0);
         // @39914
@@ -452,22 +487,18 @@ pub fn drop_base(w: &World, f: FighterId) -> bool {
 /// refuses the evade, which the port does not model). SFX_Evade and UpdateEvadeValues follow Evade Server as on the
 /// unblocked path. The turn to MoveX (@116642-116729) is tryDodge's, ahead of this, on every path. The drop's base
 /// test is the unblocked one's (dropBase: the same @44160-44309 / @47620-47873).
-/// Unverified: the blocked drop runs without the Evades entry the port's unblocked drop needs.
-pub(super) fn blocked_evade(w: &mut World, f: FighterId, on_ground: bool, g_stop: bool, d: Dir, neutral: bool) -> bool {
-    if !on_ground && crate::real(w.fighter(f).air.air_evades) >= air_evade_max(w, f) {
-        return false;
-    }
+/// The blocked drop skips the Evades lookup (@44427 -> @47494).
+fn blocked_evade(w: &mut World, f: FighterId, kind: EvadeKind, stopped: bool, d: Dir, neutral: bool) -> bool {
     let me = w.fighter_mut(f);
     me.evade.evading = true;
     me.evade.last_evade_time = me.clock.time;
-    let drop = on_ground && matches!(d, Dir::Down | Dir::FwdDown | Dir::BackDown) && drop_base(w, f);
-    if !on_ground {
-        w.fighter_mut(f).air.air_attack_available = true;
+    if kind == EvadeKind::Air {
+        me.air.air_attack_available = true;
     }
-    if !g_stop {
+    if !stopped {
         stop_anim_montage(w, f);
     }
-    if drop {
+    if kind == EvadeKind::Drop {
         let me = w.fighter_mut(f);
         me.platforms.evading_through_platform = true;
         let vy = me.body.vy;
@@ -475,21 +506,12 @@ pub(super) fn blocked_evade(w: &mut World, f: FighterId, on_ground: bool, g_stop
         w.fighter_mut(f).air.air_attack_available = true;
     }
     evade_server(w, f, crate::real(dir_num(d)));
-    let kind = if drop {
-        EvadeKind::Drop
-    } else if !on_ground {
-        EvadeKind::Air
-    } else if evade_ground_to_air(w, f) {
-        EvadeKind::Gta
-    } else {
-        EvadeKind::Ground
-    };
     evade_tutorial(w, f, kind, neutral);
     update_evade_values(w, f);
     evade_sounds(w, f);
     // @42463
     tutorial_event_of(w, f, TutorialEvent::Evade);
-    if !on_ground {
+    if kind == EvadeKind::Air {
         w.fighter_mut(f).air.air_evades += 1;
         // HandleAirMoveDesaturation @43591
         handle_air_move_desaturation(w, f);

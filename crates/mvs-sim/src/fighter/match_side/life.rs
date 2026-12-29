@@ -118,9 +118,8 @@ pub fn spawn(w: &mut World, f: FighterId, x: Real, y: Real, facing: Real) {
             end(w, f, r);
         }
     }
-    // Buff_HeldByEnemy: the hold this fighter is in ends with its buffs; the holds it is the instigator of end at
-    // its OnExitedArena (Ringed Out @7586), bound once their Delay has run. Unverified: OnExitedArena is taken
-    // as the ring-out. The release check is left out for a pawn that is gone (the respawn places it).
+    // OnExitedArena already ended attached holds. Also clean up a reset without a ring-out.
+    // Skip the release check for a pawn that is gone (the respawn places it).
     holds::hold_end(w, f, false);
     w.scratch.pawn_gone = false;
     let victims = w.fighter(f).holds.hold_victims.clone();
@@ -221,6 +220,7 @@ pub fn spawn(w: &mut World, f: FighterId, x: Real, y: Real, facing: Real) {
         h.anim_bounce = None;
         h.floor_bounce_hurt = false;
         h.launch = None;
+        h.di_stick = None;
         fm.react.bounce_pitch = 0.0;
         // Comp_Actor_MoveCommandManager is not reset (ResetFighterLogic calls nothing of it and it binds no reset): it
         // ticked through the death (duringPhysicsTick), and the end of a command the stop above completed (MoveEnd)
@@ -285,6 +285,8 @@ pub fn reset_match_state(w: &mut World, f: FighterId) {
     let hold_pack = base_hold_pack(w, f);
     {
         let fm = w.fighter_mut(f);
+        fm.jump.double_jump_gate = Default::default();
+        fm.evade.gate = Default::default();
         fm.hit.in_hit_pause_pose = false;
         fm.hit.queued_hit_pause = 0.0;
         fm.air.air_attack_available = true;
@@ -323,6 +325,7 @@ pub fn reset_match_state(w: &mut World, f: FighterId) {
         // ... whose SameAttackBlocked is the class default, and an empty Comp_AbilityOverrideManager.OverridePacks.
         let b = &mut fm.branching;
         b.same_attack_blocked = false;
+        b.button_states = None;
         b.override_packs = None;
         b.foreign_wins = None;
         // ... and no CurrentMontage.

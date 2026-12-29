@@ -471,7 +471,7 @@ impl World {
         }
         let mut samplers = IndexMap::with_capacity(data.chars.len());
         for (k, cd) in &data.chars {
-            let s = BoxSampler::new(&cd.boxes, &mut names).map_err(|e| BindError {
+            let s = BoxSampler::for_fighter(cd, &mut names).map_err(|e| BindError {
                 family: "box index",
                 name: k.clone(),
                 asset: e,

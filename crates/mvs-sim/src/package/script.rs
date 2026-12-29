@@ -1081,6 +1081,19 @@ fn commit(w: &mut World, f: FighterId, words: &[i32], mask: u32) {
     state(w, f).words.copy_from_slice(words);
     // Consume an edge, not the held level. A held press cannot retrigger next tick.
     let c = &mut w.fighter_mut(f).controls;
+    // A second binding can press an already held button through the ordered edges alone.
+    if mask & 3 != 0
+        && let Some(order) = &mut c.inp.order
+    {
+        let old = std::mem::take(order);
+        for b in old.iter() {
+            if (b == Btn::Attack && mask & 1 != 0) || (b == Btn::Special && mask & 2 != 0) {
+                continue;
+            }
+            order.btns[usize::from(order.len)] = Some(b);
+            order.len += 1;
+        }
+    }
     if mask & 1 != 0 {
         c.prev.attack = true;
         if c.inp.force_press == Some(AttackBtn::Attack) {

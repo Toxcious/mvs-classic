@@ -103,6 +103,23 @@ pub(super) fn press_stick_end(w: &mut World, f: FighterId, real: Option<(Real, R
     }
 }
 
+/// The controller passes a direction with each press. The tick carries just one directional binding,
+/// so while handling the other attack button let both press_dir and forced_press read an ordinary press.
+/// A bot's untagged direction still applies as before.
+fn with_press<T>(w: &mut World, f: FighterId, b: Btn, run: impl FnOnce(&mut World) -> T) -> T {
+    let inp = &mut w.fighter_mut(f).controls.inp;
+    if let (Some(button), Some(owner)) = (attack_btn(b), inp.force_press)
+        && button != owner
+        && let Some(dir) = inp.force_dir.take()
+    {
+        let result = run(w);
+        w.fighter_mut(f).controls.inp.force_dir = Some(dir);
+        result
+    } else {
+        run(w)
+    }
+}
+
 /// `forcedPress`.
 pub fn forced_press(w: &World, f: FighterId) -> Option<ForcedPress> {
     let inp = &w.fighter(f).controls.inp;
@@ -125,14 +142,12 @@ pub fn forced_press(w: &World, f: FighterId) -> Option<ForcedPress> {
 /// Direction (@131186), the presser's own buffs first (Buff_AttachToAlly binds its owner's), then the other fighters'
 /// (Buff_C015_TeamFightCloud binds its ally's). The branch manager's binding (BeginPlay) is the delegate's first, so
 /// the pair is written before the buffs hear the press.
-/// ButtonPress also sets ButtonStates[InputType] (@131126; BaseFighter IsButtonPressed reads it), kept only under the
-/// InputBufferHold preference for its test (holdOk); `button_releases` clears it.
-/// Deviation: the build's other IsButtonPressed readers (the ButtonHold / ButtonPressed SectionJump notifies, glide,
-/// charge, the bots) read the input level here (chargeHeld, the conditions), a second model of the same array that
-/// can disagree after a forced press or a directional action's release.
+/// ButtonPress also sets ButtonStates[InputType] (@131126). Attack and Special share their state
+/// with directional bindings even without InputBufferHold. ButtonRelease clears each until the next press.
+/// Deviation: glide, bots and some conditions still read the physical level.
 pub fn save_branch_input(w: &mut World, f: FighterId, input: i32, dir: i32) {
     let me = w.fighter_mut(f);
-    if me.controls.prefs.input_buffer_hold {
+    if me.controls.prefs.input_buffer_hold || matches!(input, 0 | 1) {
         me.branching.button_states = Some(me.branching.button_states.unwrap_or(0) | (1 << input));
     }
     let inp = &me.controls.inp;
@@ -223,7 +238,7 @@ pub fn pre_trigger_end(w: &mut World, f: FighterId) {
     if me.hooks.char.input_pre_triggered.is_some() || !me.buffs.buffs.is_empty() {
         for b in PRESS_ORDER {
             if pressed(w, f, b) {
-                pre_press(w, f, b);
+                with_press(w, f, b, |w| pre_press(w, f, b));
             }
         }
     }
@@ -233,8 +248,7 @@ pub fn pre_trigger_end(w: &mut World, f: FighterId) {
 /// `buttonReleases`: ButtonRelease(InputType) clears ButtonStates[InputType]: each release
 /// event calls it (NormalAttackReleased @126303, SpecialAttackReleased @131661, the jump's @120934 / @127724, the
 /// evade's @123497 / @162709, the taunt's @144204 / @146556, ItemButtonReleased @169712), a directional attack
-/// action's own release (`force_release`) too while the button is still held. Kept only under InputBufferHold
-/// (`save_branch_input`).
+/// action's own release (`force_release`) too while the button is still held.
 /// Unverified: the release events are taken as ungated (the port reads each key's up from the frame's input).
 pub(super) fn button_releases(w: &mut World, f: FighterId) {
     let me = w.fighter_mut(f);
@@ -308,14 +322,12 @@ pub fn save_presses_only(w: &mut World, f: FighterId) {
             }
     };
     let real = press_stick_begin(w, f);
-    if ![Btn::Dodge, Btn::Jump, Btn::Attack, Btn::Special, Btn::Item].iter().any(|&b| reach(w, b)) {
-        press_stick_end(w, f, real);
-        return;
-    }
     for b in PRESS_ORDER {
-        if reach(w, b) {
-            press_input(w, f, b);
-        }
+        with_press(w, f, b, |w| {
+            if reach(w, b) {
+                press_input(w, f, b);
+            }
+        });
     }
     press_stick_end(w, f, real);
 }
@@ -416,12 +428,13 @@ pub(super) fn held(i: &InputState, b: Btn) -> bool {
 /// `pressed`.
 pub fn pressed(w: &World, f: FighterId, k: Btn) -> bool {
     let c = &w.fighter(f).controls;
-    let forced = match c.inp.force_press {
-        Some(AttackBtn::Attack) => k == Btn::Attack,
-        Some(AttackBtn::Special) => k == Btn::Special,
-        None => false,
-    };
-    (held(&c.inp, k) && !held(&c.prev, k)) || forced || (k == Btn::Dodge && c.inp.neutral_evade)
+    (held(&c.inp, k) && !held(&c.prev, k))
+        || match k {
+            Btn::Attack => c.inp.attack_press(AttackBtn::Attack),
+            Btn::Special => c.inp.attack_press(AttackBtn::Special),
+            Btn::Dodge => c.inp.neutral_evade,
+            _ => false,
+        }
 }
 
 /// `jumpPressedDispatch`: BaseFighter JumpPressedLocal's head (@122712-122732), once per
@@ -643,18 +656,23 @@ pub fn buffer_during_hitpause(w: &mut World, f: FighterId) {
         if matches!(b, Btn::Item | Btn::Attack | Btn::Special) && w.fighter(f).wall.wall_sliding {
             continue;
         }
-        if !press_enabled(w, f, b) {
-            continue;
-        }
-        press_input(w, f, b);
-        if w.fighter(f).montages.montage.is_none() {
-            // an earlier press of the frame cancelled the attack
+        if with_press(w, f, b, |w| {
+            if !press_enabled(w, f, b) {
+                return false;
+            }
+            press_input(w, f, b);
+            if w.fighter(f).montages.montage.is_none() {
+                // an earlier press of the frame cancelled the attack
+                return true;
+            }
+            if b == Btn::Special {
+                air_special_cue(w, f);
+            }
+            window_press(w, f, b, true);
+            false
+        }) {
             break;
         }
-        if b == Btn::Special {
-            air_special_cue(w, f);
-        }
-        window_press(w, f, b, true);
     }
     if let Some(slot) = w.fighter(f).controls.inp.taunt {
         taunt_press(w, f, i32::from(slot), true);
@@ -693,24 +711,29 @@ pub(super) fn free_pause_presses(w: &mut World, f: FighterId) {
         if matches!(b, Btn::Item | Btn::Attack | Btn::Special) && w.fighter(f).wall.wall_sliding {
             continue;
         }
-        if !press_enabled(w, f, b) {
-            continue;
-        }
-        if b == Btn::Special {
-            air_special_cue(w, f);
-        }
-        press_input(w, f, b);
-        if has_attack_inst(w, f) && window_press(w, f, b, true) {
+        if with_press(w, f, b, |w| {
+            if !press_enabled(w, f, b) {
+                return false;
+            }
+            if b == Btn::Special {
+                air_special_cue(w, f);
+            }
+            press_input(w, f, b);
+            if has_attack_inst(w, f) && window_press(w, f, b, true) {
+                return true;
+            }
+            // after ButtonPress, with or without an attack instance (`press_actions`)
+            if is_attacking(w, f) || b == Btn::Dodge {
+                return false;
+            }
+            if matches!(b, Btn::Attack | Btn::Special) {
+                clear_queued_attack(w, f);
+            }
+            free_action(w, f, b);
+            false
+        }) {
             return;
         }
-        // after ButtonPress, with or without an attack instance (`press_actions`)
-        if is_attacking(w, f) || b == Btn::Dodge {
-            continue;
-        }
-        if matches!(b, Btn::Attack | Btn::Special) {
-            clear_queued_attack(w, f);
-        }
-        free_action(w, f, b);
     }
     if let Some(slot) = w.fighter(f).controls.inp.taunt {
         taunt_press(w, f, i32::from(slot), false);
@@ -973,15 +996,17 @@ pub(super) fn press_actions(w: &mut World, f: FighterId) {
         // handling (`weaponInput`), whatever the parent did (@17650-17670, @16388-16408: no test between the two
         // calls). Each press is its own call from the controller, so a later press of the frame reaches the override
         // too.
-        // InputPreTriggered, ahead of the press's every test
-        pre_press(w, f, b);
-        if b == Btn::Jump {
-            jump_pressed_dispatch(w, f);
-        }
-        if !dropped {
-            dropped = press_turn(w, f, b, many);
-        }
-        pawn_pressed(w, f, b);
+        with_press(w, f, b, |w| {
+            // InputPreTriggered, ahead of the press's every test
+            pre_press(w, f, b);
+            if b == Btn::Jump {
+                jump_pressed_dispatch(w, f);
+            }
+            if !dropped {
+                dropped = press_turn(w, f, b, many);
+            }
+            pawn_pressed(w, f, b);
+        });
     }
     if dropped {
         return;
@@ -1087,13 +1112,13 @@ pub fn pawn_presses(w: &mut World, f: FighterId) {
     }
     let real = press_stick_begin(w, f);
     if s && special_first {
-        h(w, f, AttackBtn::Special);
+        with_press(w, f, Btn::Special, |w| h(w, f, AttackBtn::Special));
     }
     if a {
-        h(w, f, AttackBtn::Attack);
+        with_press(w, f, Btn::Attack, |w| h(w, f, AttackBtn::Attack));
     }
     if s && !special_first {
-        h(w, f, AttackBtn::Special);
+        with_press(w, f, Btn::Special, |w| h(w, f, AttackBtn::Special));
     }
     press_stick_end(w, f, real);
 }
@@ -1421,8 +1446,8 @@ pub fn execute(
     if !execute_branch(w, f, kind, br, force, dir) {
         return false;
     }
-    // ... and the windows of another anim instance with the maps; a bot's jump keeps the Immediate ones (@7240)
-    let keep = kind == ExecuteKind::Jump && w.fighter(f).controls.bot_controlled;
+    // Both paths through the jump branch set StopImemediateBranchClear (@7226-7372).
+    let keep = kind == ExecuteKind::Jump;
     clear_foreign_windows(w, f, keep);
     // @5768 -> @5993 PreviousAttackCancelled = false on every exit past ActiveAttack's reset (both
     // StopImemediateBranchClear branches: @5968 -> @6036 -> @5982 -> @5993; the evade @8443 / @8503, the taunt @6982,
@@ -1461,7 +1486,15 @@ pub fn execute_branch(
             // jump stops the montage itself, and only when it starts.
             // (the port's own Flood: a swimmer's strokes are not counted)
             let free = crate::world::own_rules::swimming(w, f);
-            return (free || crate::real(w.fighter(f).jump.jumps) < max_jumps(w, f)) && try_jump(w, f);
+            if !free && crate::real(w.fighter(f).jump.jumps) >= max_jumps(w, f) {
+                return false;
+            }
+            // BPI_StartJump @0-82 reports CanJump by count. The latent gate can still deny takeoff.
+            if !try_jump(w, f) {
+                w.fighter_mut(f).branching.queued = None;
+                crate::fighter::anim::clear_montage_windows(w, f, true);
+            }
+            return true;
         }
         ExecuteKind::Dodge => {
             let neutral = force.is_some_and(|p| p.dir == dir_num(Dir::Neutral));
@@ -1493,11 +1526,8 @@ pub fn execute_branch(
             let inp = &mut w.fighter_mut(f).controls.inp;
             let live = (inp.x, inp.y);
             (inp.x, inp.y) = (bx, by);
-            // StopAnimMontage(null): the active montage alone, an instance of another slot group when one is.
-            if !stop_active_grouped(w, f) {
-                stop_montage(w, f, None, None);
-            }
-            let r = try_dodge(w, f, neutral);
+            // BPI_EvadeFromBranch @118-141 answers true even when EvadeGate prevents the start.
+            let r = super::evade::start_dodge(w, f, neutral, true);
             let inp = &mut w.fighter_mut(f).controls.inp;
             (inp.x, inp.y) = live;
             return r;

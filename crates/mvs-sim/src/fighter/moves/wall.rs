@@ -87,7 +87,10 @@ pub fn wall_slide_check(w: &mut World, f: FighterId, flags: &[NotifyRef]) {
 /// `wallTrace`: the stage block, then the spawned actors' boxes of the frame that block channel 2.
 // Unverified: a box is met where the frame's head placed it.
 pub fn wall_trace(w: &World, f: FighterId) -> bool {
-    let z0 = w.fighter(f).body.y + cap_half(w, f) * WALL_SLIDE_TRACE_Z - WALL_SLIDE_TRACE_HALF;
+    // HandleWallSlideCheck @80854 reads CapsuleHalfHeight directly. Only the horizontal reach
+    // uses GetScaledCapsuleSize (@80965).
+    let fi = w.fighter(f);
+    let z0 = fi.body.y + fi.capsule.cap_half_u * WALL_SLIDE_TRACE_Z - WALL_SLIDE_TRACE_HALF;
     let z1 = z0 + 2.0 * WALL_SLIDE_TRACE_HALF;
     if wall_box_hit(w, f, &w.stage.ground, z0, z1) {
         return true;
@@ -401,7 +404,8 @@ pub fn try_wall_jump(w: &mut World, f: FighterId) -> bool {
     let fi = w.fighter_mut(f);
     fi.jump.jumps = if fi.wall.wall_capped { 2 } else { 1 };
     fi.air.air_attack_available = true;
-    fi.jump.ground_jump_tick = fi.clock.tick; // DoubleJumpAvailable false, Delay(0.15)
+    fi.jump.ground_jump_tick = fi.clock.tick;
+    fi.jump.double_jump_gate.close(2, crate::consts::DOUBLE_JUMP_GATE); // @10978-11044
     fi.jump.jump_frame = 0;
     fi.jump.jump_released = false;
     fi.jump.jump_stop_gate = true;

@@ -318,6 +318,21 @@ pub fn handle_ability_cooldown_update(
     static_cd: bool,
     static_ammo: bool,
 ) {
+    rescale_cooldowns(w, f, slot, mult, None, static_cd, static_ammo);
+    if update_ui && slot_of(w, f, slot).is_some() {
+        ability_ui(w, f, slot, false, false);
+    }
+}
+
+fn rescale_cooldowns(
+    w: &mut World,
+    f: FighterId,
+    slot: i32,
+    mult: Real,
+    fresh: Option<Real>,
+    static_cd: bool,
+    static_ammo: bool,
+) {
     let Some(s) = slot_mut(w, f, slot) else { return };
     let mut restart_cd = None;
     if !static_cd {
@@ -330,7 +345,10 @@ pub fn handle_ability_cooldown_update(
                 s.default_cd = next;
             }
             if s.cd_frames > 0.0 {
-                restart_cd = Some(((s.cd_frames * DT) / prev) * next);
+                // SetTemporaryAbilityCooldown @13301-13505 reads the pending timer's rate before
+                // the first timer pass. Its extra pending tick is not part of that rate.
+                let remaining = fresh.unwrap_or(s.cd_frames * DT);
+                restart_cd = Some((remaining / prev) * next);
             }
         }
     }
@@ -348,9 +366,6 @@ pub fn handle_ability_cooldown_update(
                 set_ammo_cooldown(w, f, slot, sec);
             }
         }
-    }
-    if update_ui {
-        ability_ui(w, f, slot, false, false);
     }
 }
 
@@ -392,7 +407,7 @@ pub(super) fn finish_set_cooldown(w: &mut World, f: FighterId, slot: i32, remain
     }
     if apply_mult {
         let m = w.fighter(f).abilities.cooldown_multiplier;
-        handle_ability_cooldown_update(w, f, slot, m, false, false, false);
+        rescale_cooldowns(w, f, slot, m, (remaining > 0.0).then_some(remaining), false, false);
     }
     ability_ui(w, f, slot, remaining > 0.0, false);
 }

@@ -74,6 +74,7 @@ pub fn hitstun_timer_tick(w: &mut World, f: FighterId) {
         return;
     }
     x.hit.launch = None;
+    x.hit.di_stick = None;
     x.attackers.previous_attacker = None;
     hitstun_ended(w, f);
 }
@@ -115,6 +116,7 @@ pub type ApplyKnockbackL = Launch;
 /// `pending`: the launch is left for the frame's CMC tick to take (Fighter.beginFrame's free launch, ahead of the
 /// controller); the hitstun step runs inside the CMC tick and sets the velocity at once.
 pub fn apply_knockback(w: &mut World, f: FighterId, l: &mut ApplyKnockbackL, pending: bool) -> bool {
+    let sampled = w.fighter_mut(f).hit.di_stick.take();
     l.di = true;
     if l.vx == 0.0 && l.vy == 0.0 {
         return false;
@@ -126,7 +128,8 @@ pub fn apply_knockback(w: &mut World, f: FighterId, l: &mut ApplyKnockbackL, pen
     let dm = di_mult(w, f);
     let stick = w.zoom.ko_zoom.as_mut().filter(|z| z.victim == f).and_then(|z| z.di.take());
     let x = w.fighter(f);
-    let (sx, sy) = stick.unwrap_or((x.controls.inp.x, x.controls.inp.y));
+    // KO Zoom keeps the original pause's sample. Older traces lack the saved axes.
+    let (sx, sy) = stick.or(sampled).unwrap_or((x.controls.prev.x, x.controls.prev.y));
     (l.vx, l.vy) = calculate_di(l.vx, l.vy, sx, sy, x.body.on_floor, l.wall, l.kbi, x.attackers.di_combo, dm);
     // @1057-1193 and @2335-3298: LocalFighterVel is 0 with ZeroOutVelocityForKnockback, else GetVelocity(); with
     // HitStunnedBeforeHit and (HitByMultipleAttackers or ForceAdditiveKnockback) each axis of the launch after DI
@@ -808,6 +811,7 @@ pub fn try_bounce(w: &mut World, f: FighterId, nx: Real, ny: Real, landing: bool
     set_true_hitstun(w, f, crate::real(k.kb_stun_frames), k.kb_stun_sec, lead);
     let x = w.fighter_mut(f);
     x.hit.launch = Some(Launch { vx: lvx, vy: lvy, di: false, wall: true, kbi: 1.0 });
+    x.hit.di_stick = None; // The bounce has its own hitpause.
     x.hit.free_launch = free;
     if !floor || !landing {
         set_grounded(x, false);

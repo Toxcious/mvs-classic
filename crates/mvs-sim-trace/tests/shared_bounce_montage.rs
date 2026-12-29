@@ -9,7 +9,7 @@ use mvs_sim::actors::actor_montage::{
     ActorAnim, has_anim, mesh_actor, mesh_tick, montage_current_section, montage_jump_to_section, montage_play,
     montage_set_play_rate,
 };
-use mvs_sim::actors::item::ItemBox;
+use mvs_sim::actors::item::{Item, ItemBox};
 use mvs_sim::actors::item_bounce::{Bounce, bounce_of};
 use mvs_sim::chars::stripe::bomb::DroppedBomb;
 use mvs_sim::consts::DT;
@@ -36,20 +36,29 @@ fn flag(rest: &Value, k: &str) -> bool {
     }
 }
 
-/// The first DroppedBomb of a record.
-fn bomb(f: &mvs_trace::Frame) -> Option<&mvs_trace::record::ActorRecord> {
-    f.world.actors.iter().find(|a| a.class == "C023B_DroppedBomb_C")
+fn bomb(f: &mvs_trace::Frame, seq: i32) -> Option<&mvs_trace::record::ActorRecord> {
+    f.world.actors.iter().find(|a| a.class == "C023B_DroppedBomb_C" && a.id == f64::from(seq))
 }
 
-/// Each frame of the first bomb's flight in stripe-stripe, to the frame it lies still (it bounces off the floor, then
-/// slides): the item set to the frame the trace holds, one `Item::step` (so `Item::fly` hands it to
-/// `item_bounce::fly`), then its place, speed and bounce state against the trace's next frame, bit for bit.
+/// Replay one complete dropped bomb flight in stripe-stripe. For each frame, set the item to its recorded state,
+/// run `Item::step` (which hands the flight to `item_bounce::fly`) and compare its position, speed and bounce state
+/// with the next frame bit for bit.
 #[test]
 fn a_dropped_bomb_flies_as_its_trace() {
-    let live = |w: &World| w.actors.items.iter().any(|(_, i)| matches!(i.ext, ItemExt::DroppedBomb(_)));
-    let Some(mut h) = harness::at_baseline_where("stripe-stripe", 0, live) else { return };
-    let first = h.frame_index();
-    let id = h.w.actors.items.iter().find(|(_, i)| matches!(i.ext, ItemExt::DroppedBomb(_))).expect("the bomb").0;
+    // A bomb can disappear while still flying. Find one that leaves flight after sliding and follow its id back.
+    let finished = |i: &Item| !i.flying && matches!(&i.ext, ItemExt::DroppedBomb(b) if b.bounce.sliding);
+    let Some(mut h) =
+        harness::at_baseline_where("stripe-stripe", 0, |w| w.actors.items.iter().any(|(_, i)| finished(i)))
+    else {
+        return;
+    };
+    let (id, it) = h.w.actors.items.iter().find(|(_, i)| finished(i)).expect("the bomb");
+    let seq = it.seq;
+    let end = h.frame_index();
+    let mut first = end;
+    while first > 0 && bomb(&h.recorded(first - 1), seq).is_some_and(|a| flag(&a.rest, "flying")) {
+        first -= 1;
+    }
     let mut g = Vec::new();
     h.w.blockers_into(BlockKind::Item, &mut g);
     let boxes: Vec<ItemBox> =
@@ -57,9 +66,9 @@ fn a_dropped_bomb_flies_as_its_trace() {
     let ground = h.w.stage.ground;
     let data = std::sync::Arc::clone(&h.w.data);
     let (mut slid, mut landed) = (false, false);
-    for f in first.. {
+    for f in first..end {
         let rec = h.recorded(f);
-        let a = bomb(&rec).expect("the bomb in the trace");
+        let a = bomb(&rec, seq).expect("the bomb in the trace");
         let b = Bounce {
             prev_hit_t: num(&a.rest, "prevHitT"),
             prev_nx: num(&a.rest, "prevNx"),
@@ -81,7 +90,7 @@ fn a_dropped_bomb_flies_as_its_trace() {
         let st = it.step(id, d, &ground, &boxes, &mut contacts, None, &mut q);
         assert!(!st.blocked, "frame {f}: a bomb with no hit box is never blocked");
         let next = h.recorded(f + 1);
-        let n = bomb(&next).expect("the bomb in the trace");
+        let n = bomb(&next, seq).expect("the bomb in the trace");
         if !flag(&n.rest, "flying") {
             break;
         }

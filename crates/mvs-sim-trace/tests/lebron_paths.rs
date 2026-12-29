@@ -6,17 +6,26 @@ use mvs_sim::fighter::set_grounded;
 use mvs_sim::input::NO_INPUT;
 use mvs_sim_trace::harness;
 
-/// lebron-shaggy frame 1295: LeBron (fighter 0) on the ground at 0.2167 s of the forward attack, inside the window.
+// The wall tests use only the two pawns and their defaults.
 const MATCH: &str = "lebron-shaggy";
 const FRAME: usize = 1295;
+const COMBAT: &str = "lebron-combat";
 
 fn montage_of(h: &harness::Harness, f: mvs_sim::fighter::FighterId) -> String {
     h.w.fighter(f).montages.montage.as_ref().map_or_else(String::new, |m| h.w.names.str(m.montage.name).to_owned())
 }
 
-/// The World at FRAME with the attack's hit and no stored press; the montages of the next `n` steps with no input.
+/// Start inside the forward attack's window with a hit and no stored press, then step without input.
 fn run(lift: bool, n: usize) -> Option<Vec<String>> {
-    let mut h = harness::at_baseline(MATCH, FRAME)?;
+    let mut h = harness::at_baseline_where(COMBAT, 0, |w| {
+        let lebron = w.fighter(w.players[0]);
+        lebron.body.on_floor
+            && lebron.hit.hitpause == 0.0
+            && lebron.montages.montage.as_ref().is_some_and(|m| {
+                w.names.str(m.montage.name) == "C016_NoBall_Attack_Normal_Forward_Montage"
+                    && (0.21..0.23).contains(&m.pos)
+            })
+    })?;
     let f = h.fighter(0);
     assert_eq!(montage_of(&h, f), "C016_NoBall_Attack_Normal_Forward_Montage");
     let d = &mut h.w.fighter_mut(f).decay;
@@ -50,7 +59,6 @@ fn a_stop_off_the_ground_in_the_window_starts_the_ball_return() {
 // ---- Buff_C016_DistanceShot's explosion (no trace match has a ball's hit with the perk at its distance)
 
 /// lebron-combat frame 220: LeBron's shot ball in flight, carrying Buff_C016_DistanceShot.
-const SHOT_MATCH: &str = "lebron-combat";
 const SHOT_FRAME: usize = 220;
 
 /// The World at SHOT_FRAME with Shaggy (fighter 1) at the ball and LeBron 3000 away, then the ball's
@@ -58,7 +66,7 @@ const SHOT_FRAME: usize = 220;
 fn explode(invulnerable: bool) -> Option<(harness::Harness, mvs_sim::Real, i32)> {
     use mvs_sim::actors::ActorRef;
     use mvs_sim::registry::signals::{ActorBuffArg, ActorBuffSignal};
-    let mut h = harness::at_baseline(SHOT_MATCH, SHOT_FRAME)?;
+    let mut h = harness::at_baseline(COMBAT, SHOT_FRAME)?;
     let (lebron, vic) = (h.fighter(0), h.fighter(1));
     let (ball, bx, by) = {
         let (id, p) = h.w.actors.projectiles.iter().next().expect("the shot ball");

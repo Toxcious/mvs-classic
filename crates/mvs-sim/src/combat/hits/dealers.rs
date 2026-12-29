@@ -5,12 +5,16 @@ use super::*;
 
 // ---- the call surface of the hit routes
 
-/// `dealerIsProjectile`: DamageAndLaunch @6238-6327: the DamageDealer is a projectile
-/// when its Comp_Actor_Destructible has IsProjectile (a thrown item has it from the throw on, Item ubergraph
-/// 10289: every hit an Item deals here).
-/// Unverified: "or implements BPI_Projectiles" is not read (which classes have the interface is not in the data).
-pub fn dealer_is_projectile(w: &World, pr: &Dealer) -> bool {
+/// A reflection target needs IsProjectile on the component (pfgDoDamage @15084).
+pub fn reflectable_projectile(w: &World, pr: &Dealer) -> bool {
     pr.is_item || class_is_projectile(w, pr.owner.or(pr.lookup_fighter), pr.cls)
+}
+
+/// DamageAndLaunch @6238-6327 and @7067-7156 also accept BPI_Projectiles on the dealer, as on
+/// Velma's beam. Thrown items have IsProjectile from the throw on (Item @10289).
+pub fn dealer_is_projectile(w: &World, pr: &Dealer) -> bool {
+    pr.is_item
+        || class_def(w, pr.owner.or(pr.lookup_fighter), pr.cls).is_some_and(crate::fighter::common::def_is_projectile)
 }
 
 /// `dealerIsProjectile` of a dealer given by its class and owner alone (a struct literal, no Item): its

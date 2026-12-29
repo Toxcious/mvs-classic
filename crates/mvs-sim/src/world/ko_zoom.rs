@@ -90,6 +90,7 @@ impl World {
 
 /// Keep taps in press order and sample the sticks on the advancing step.
 pub(super) fn latch(next: &mut InputState, prior: InputState) {
+    next.carry_edges(&prior);
     next.attack |= prior.attack;
     next.special |= prior.special;
     next.jump |= prior.jump;
@@ -101,17 +102,7 @@ pub(super) fn latch(next: &mut InputState, prior: InputState) {
     next.atk_dir = next.atk_dir.or(prior.atk_dir);
     next.force_dir = next.force_dir.or(prior.force_dir);
     next.force_press = next.force_press.or(prior.force_press);
-    next.force_release = next.force_release.or(prior.force_release);
     next.force |= prior.force;
-    if let Some(mut order) = prior.order {
-        for btn in next.order.unwrap_or_default().iter() {
-            if !order.iter().any(|b| b == btn) && usize::from(order.len) < order.btns.len() {
-                order.btns[usize::from(order.len)] = Some(btn);
-                order.len += 1;
-            }
-        }
-        next.order = Some(order);
-    }
 }
 
 pub(super) fn hold(w: &mut World, inputs: &[InputState]) -> bool {
@@ -428,5 +419,14 @@ mod tests {
         latch(&mut next, prior);
         assert!(next.attack && next.jump);
         assert_eq!(next.x, 1.0);
+
+        use crate::input::{AttackBtn, Btn, Order};
+        let up = InputState { force_release: Some(AttackBtn::Attack), ..InputState::default() };
+        let order = Order { btns: [Some(Btn::Attack), None, None, None, None], len: 1, ..Order::default() };
+        let mut down = InputState { attack: true, order: Some(order), ..InputState::default() };
+        latch(&mut down, up);
+        assert!(down.force_release.is_none() && down.released(AttackBtn::Attack));
+        latch(&mut down, InputState { force_release: Some(AttackBtn::Special), ..up });
+        assert_eq!(down.force_release, Some(AttackBtn::Special));
     }
 }

@@ -462,9 +462,8 @@ pub(crate) fn exited_arena(w: &mut World, f: FighterId) {
     // over a copy (ProcessMulticastDelegate 14079aa20), with the loser alive and its buffs on: the team's
     // Comp_C017_Hover_Rage OnAllyDeathRage (@1049, bound at its BeginPlay + 2 s), Buff_OnExitedArenaTeleportToAlly's
     // InstigatorDeath on the others, the fighter's own buffs that bound it (Buff_DelayKnockUp @1237-1260 -> @5295;
-    // BuffSignal ExitedArena). Two more bound handlers are run elsewhere: Buff_HeldByEnemy's "Ringed Out" @7586 on
-    // the holds the fighter instigated (at the respawn) and Arya's knife @13155 on its target (it reads the target's
-    // `dead` in its next step).
+    // BuffSignal ExitedArena) and Buff_HeldByEnemy's Ringed Out @7586. Arya's knife @13155 reads the
+    // target's `dead` in its next step.
     // Unverified: the handlers here are taken in that order (the rage binds ahead of any buff spawned after the
     // first 2 s of the Giant's life; the buffs among themselves by spawn order is not kept): they touch no common
     // state, only the order of their sound events in the frame would differ.
@@ -498,7 +497,7 @@ pub(crate) fn exited_arena(w: &mut World, f: FighterId) {
         }
     }
     pawns::put_fighters(w, all);
-    holds::hold_exited_arena(w, f); // the holds whose child bound it in its BeginPlay (Buff_JakEat's JakeDeath)
+    holds::hold_exited_arena(w, f);
     buffs::buff_signal(w, f, BuffSignal::ExitedArena, BuffSignalArg::default());
     fighter::signal_bound(w, f, FighterSignal::ExitedArena, false, 0.0, crate::names::Name::NONE, None);
     flow::broadcast_pawn(w, f, flow::PawnDelegate::ExitedArena); // a run-time binder's (a tutorial minigame's)

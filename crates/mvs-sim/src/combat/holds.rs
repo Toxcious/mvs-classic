@@ -455,8 +455,8 @@ pub fn struggle_input(w: &mut World, f: FighterId) {
     for k in 0..6 {
         let c = &w.fighter(f).controls;
         let (now, was, force) = match k {
-            0 => (c.inp.attack, c.prev.attack, c.inp.force_release == Some(AttackBtn::Attack)),
-            1 => (c.inp.special, c.prev.special, c.inp.force_release == Some(AttackBtn::Special)),
+            0 => (c.inp.attack, c.prev.attack, c.inp.released(AttackBtn::Attack)),
+            1 => (c.inp.special, c.prev.special, c.inp.released(AttackBtn::Special)),
             2 => (c.inp.jump, c.prev.jump, false),
             3 => (c.inp.dodge, c.prev.dodge, false),
             4 => (c.inp.taunt_held, c.prev.taunt_held, false),
@@ -672,10 +672,22 @@ fn hold_handlers(w: &mut World, f: FighterId, pick: fn(&HoldKind) -> Option<Hold
 
 /// BP_FighterCharacter OnExitedArena of fighter f (the ring-out): the handlers hold buffs bound to it in their own
 /// BeginPlay (`HoldKind.exited_arena`: Buff_JakEat's JakeDeath @2378 / @2442), for the hold f is in and for the holds
-/// f is the instigator of; a true answer is K2_DestroyActor on that buff. The parent's Ringed Out is bound later (at
-/// the attach) and is run at the respawn.
+/// f is the instigator of. A true answer is K2_DestroyActor on that buff. Buff_HeldByEnemy binds
+/// Ringed Out to both fighters at attachment (@206-293), after the child's BeginPlay.
 pub fn hold_exited_arena(w: &mut World, f: FighterId) {
     hold_handlers(w, f, |k| k.exited_arena);
+    // @7586-7714 destroys the buff while the fighter leaving the arena is still alive.
+    end_bound_hold(w, f);
+    let victims = w.fighter(f).holds.hold_victims.clone();
+    for victim in victims {
+        end_bound_hold(w, victim);
+    }
+}
+
+fn end_bound_hold(w: &mut World, f: FighterId) {
+    if w.fighter(f).holds.hold.as_ref().is_some_and(|h| h.bound && is_hold(class_name(w, h.cls))) {
+        end_hold_buff(w, f);
+    }
 }
 
 /// Buff_OnExitedArenaTeleportToAlly_C, the rescue's caller class.

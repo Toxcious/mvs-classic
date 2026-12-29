@@ -4,7 +4,9 @@
 use mvs_sim::Real;
 use mvs_sim::combat::HitPacket;
 use mvs_sim::combat::boxes::{CH_HURT, WorldSphere, first_hurt, sample_of};
+use mvs_sim::combat::buffs::set_size_scale_to;
 use mvs_sim::combat::phases::hit_spheres;
+use mvs_sim::fighter::anim::box_pose::scale_boxes;
 use mvs_sim::fighter::{mesh_wx, mesh_wy};
 use mvs_sim::setup::{MatchPlayer, MatchSetup};
 use mvs_sim_trace::harness::{self, Harness};
@@ -26,6 +28,7 @@ fn attack(h: &mut Harness, clip: &str, time: Real) -> Vec<WorldSphere> {
     let packet = HitPacket::from_props(&h.w.names, &hit.p, None);
     let mut pose = vec![0.0; data.boxes.stride as usize];
     assert!(sample_of(&h.w, ch, clip, time, &mut pose), "{clip}");
+    scale_boxes(&h.w, f, &mut pose);
     hit_spheres(&mut h.w, f, &packet, &pose, CH_HURT, 0.0, Real::INFINITY, None)
 }
 
@@ -61,4 +64,37 @@ fn quip_master_uses_the_larger_capsule_axis() {
             assert!(!connects(&h, &jab, 620.0, -10.0));
         }
     }
+}
+
+#[test]
+fn enlarge_moves_absolute_hitboxes_but_only_grows_relative_ones() {
+    // At 14298b070 bAbsoluteScale keeps the socket's translation and replaces its scale.
+    // Buff_Enlarge moves Velma's HitCollision2D forward. Its radius stays 190.
+    let Some(mut h) = pair("velma") else { return };
+    let f = h.fighter(0);
+    set_size_scale_to(&mut h.w, f, 1.4);
+    let jab = attack(&mut h, "Velma_Attack_Normal_Combo_03", 0.37);
+    assert!(connects(&h, &jab, 660.0, -10.0));
+    assert!(!connects(&h, &jab, 720.0, -10.0));
+
+    // Wonder Woman's HitCollision inherits the scale. The extra radius reaches Shaggy's arm.
+    let Some(mut h) = pair("wonderwoman") else { return };
+    let f = h.fighter(0);
+    set_size_scale_to(&mut h.w, f, 1.4);
+    let swing = attack(&mut h, "WonderWoman_Attack_2HandSwingForward", 0.905);
+    assert!(connects(&h, &swing, 720.0, -8.0));
+}
+
+#[test]
+fn enlarge_preserves_the_ground_box_extents() {
+    // Superman_LeapAttack puts Ground2D below the root. All three of its axes use bAbsoluteScale.
+    let Some(mut h) = pair("superman") else { return };
+    let f = h.fighter(0);
+    let leap = attack(&mut h, "Superman_LeapAttack", 0.70);
+    let axes = leap.iter().find_map(|s| s.bx).expect("Ground2D");
+    set_size_scale_to(&mut h.w, f, 1.4);
+    let enlarged = attack(&mut h, "Superman_LeapAttack", 0.70);
+    let ground = enlarged.iter().find(|s| s.bx.is_some()).expect("enlarged Ground2D");
+    assert!((ground.y - mesh_wy(&h.w, f) + 189.0 * 1.4).abs() < 1e-3);
+    assert_eq!(ground.bx, Some(axes));
 }

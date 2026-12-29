@@ -711,11 +711,18 @@ pub fn in_air(w: &World, f: FighterId) -> bool {
     if crate::fighter::moves::pending_launch_vector(w, f).map_or(0.0, |v| v.1) > 0.0 {
         return true;
     }
-    let mut z = 0.0;
+    upward_move_command(fm)
+}
+
+/// GetMoveCommandsCurrentDirection (@5-543) normalizes the sum of the initial move deltas.
+/// BaseFighter reads its Z for both GetIsInAir and JumpFromGround (@135253).
+fn upward_move_command(fm: &Fighter) -> bool {
+    let (mut x, mut z) = (0.0, 0.0);
     for c in &fm.moves.move_cmds {
+        x += c.bx * c.total;
         z += c.by * c.total;
     }
-    z > 0.0
+    z > 0.0 && x * x + z * z >= 0.0001
 }
 
 /// `pickupMontage`: the PickUpOverride pack's entry for the fighter's state.
@@ -981,7 +988,7 @@ pub fn remove_active_attack(w: &mut World, f: FighterId) {
     fm.charge.anim_attack_off = 0;
     fm.charge.attack_is_active -= 1;
     if fm.charge.attack_is_active == 0 {
-        if fm.crouch.stop_ahead {
+        if fm.branching.stop_ahead {
             fm.crouch.crouch_owed = true;
         } else if fm.crouch.pushing_down && fm.body.on_floor {
             crate::fighter::moves::set_crouching(w, f, true);

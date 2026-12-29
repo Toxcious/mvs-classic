@@ -208,6 +208,8 @@ pub struct Jump {
     pub quick_fall_at: i32,
     pub crouch_jump: bool,
     pub last_jump_time: Real,
+    /// DoubleJumpAvailable, with separate Delays for the first, double and wall jumps.
+    pub double_jump_gate: crate::fighter::common::DelayGate<3>,
     pub ground_jump_tick: i32,
     pub jump_v: Real,
     pub jump_hold_timer: Option<HoldTimer>,
@@ -222,7 +224,6 @@ pub struct Crouch {
     pub pushing_down: bool,
     pub crouching: bool,
     pub crouch_fx: bool,
-    pub stop_ahead: bool,
     pub crouch_owed: bool,
     pub block_land_reset: bool,
     pub crouch_locked: bool,
