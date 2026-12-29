@@ -1011,7 +1011,6 @@ pub fn clone_hit_spheres(
     let Some(pose) = clone_pose(w, f, at.map(|p| (p.anim, p.time)), false) else { return true };
     let fi = w.fighter(f);
     let (x, y, facing) = (fi.body.x, clone_y(w, f, d.from), fi.body.facing_dir);
-    let scale = lim(hs.x.unwrap_or(1.0));
     let at = |k: usize| crate::real(pose[k]);
     for &i in list {
         if !cloned(i) {
@@ -1063,7 +1062,7 @@ pub fn clone_hit_spheres(
                 x: x + at(o) * facing,
                 y: y + at(o + 1),
                 z: if two { None } else { Some(at(o + 2)) },
-                r: crate::math::narrow(sh.radius * f64::from(scale) * f64::from(at(o + 3))),
+                r: crate::combat::phases::round_hit_radius(&from_ch.key, sh, hs, lim, at(o + 3), false),
                 order,
                 ..WorldSphere::default()
             });

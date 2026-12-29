@@ -134,3 +134,34 @@ fn batmans_grapple_ends_when_he_is_hit_on_its_spawn_tick() {
     }
     assert_eq!(count(&w, c.cls), 0, "the hook goes once its owner is knocked back");
 }
+
+/// GrappleHookProjectileV2 OnJump @6081 listens to OnIsJumping. A first jump after walking
+/// off the edge broadcasts it even though the fast-fall delay's LastJumpTime stays unchanged.
+#[test]
+fn batmans_first_jump_in_a_fall_ends_the_grapple() {
+    let Some(c) = case("batman", "Batman_Special_F_Montage", "GrappleHookProjectileV2_C") else { return };
+    let mut w = c.base;
+    let m = w.lit(c.montage);
+    start_montage(&mut w, c.owner, m, &PROXY_NONE, None);
+    for _ in 0..c.born {
+        w.step(&NONE);
+    }
+    // Leave the hook live and clear the firing montage so the owner can jump.
+    mvs_sim::fighter::anim::montages::stop_montage(&mut w, c.owner, Some(0.0), None);
+    w.fighter_mut(c.owner).body.y += 600.0;
+    mvs_sim::fighter::set_grounded(&mut w, c.owner, false);
+    w.step(&NONE);
+    assert_eq!(count(&w, c.cls), 1);
+    let b = w.fighter(c.owner);
+    assert!(!b.body.on_floor && b.jump.jumps == 0);
+    let (start, last) = (b.jump.jump_start_time, b.jump.last_jump_time);
+    let mut idle = w.clone();
+    idle.step(&NONE);
+    assert_eq!(count(&idle, c.cls), 1, "the hook would survive this step without the jump");
+
+    w.step(&[InputState { jump: true, ..NO_INPUT }, NO_INPUT]);
+    let b = w.fighter(c.owner);
+    assert!(b.jump.jump_start_time > start && b.jump.jumps == 1);
+    assert_eq!(b.jump.last_jump_time, last);
+    assert_eq!(count(&w, c.cls), 0);
+}

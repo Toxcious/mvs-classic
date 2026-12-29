@@ -27,7 +27,7 @@ use crate::registry::entries::ProjectileHooks;
 use crate::registry::signals::{ActorBuffArg, ActorBuffSignal};
 use crate::registry::signals::{BuffSignal, BuffSignalArg};
 use crate::world::World;
-use mvs_data::boxes::BoxKind;
+use mvs_data::boxes::{BoxKind, BoxShape};
 use mvs_data::fighter::NotifyTick;
 
 /// `World.comboResetTick`: the combo reset a hit queued, a frame late.
@@ -1682,6 +1682,32 @@ fn dead_hit_tag(ch: &str, tag: &str) -> bool {
     ch == "creature" && tag == "HitCollision"
 }
 
+/// ActivateHitbox sets all three axes of HitBoxScale. UpdateBodyScale (142c819b0) uses the smallest absolute
+/// axis for a sphere. The pose already holds the bone scale. Package spheres keep their authored X scale.
+#[inline]
+pub(crate) fn round_hit_radius(
+    key: &str,
+    sh: &BoxShape,
+    hs: &DataVec,
+    lim: &dyn Fn(Real) -> Real,
+    pose: Real,
+    off: bool,
+) -> Real {
+    let radius = if off && sh.name != "FullBody" { 0.1 } else { sh.radius };
+    let (x, y, z) = (hs.x.unwrap_or(1.0), hs.y.unwrap_or(1.0), hs.z.unwrap_or(1.0));
+    let r = if (x == y && y == z && x >= 0.0) || mvs_data::is_package_key(key) {
+        radius * f64::from(lim(x))
+    } else if sh.half_height > 0.0 {
+        // A 2D hit capsule keeps its half height along depth. The physics body uses the larger transverse
+        // scale for its radius, capped by the scaled half height (142c67450).
+        let r = radius * f64::from(lim(max(x.abs(), y.abs())));
+        crate::math::dbl::min(crate::math::dbl::max(r, 0.1), sh.half_height * f64::from(lim(z.abs())))
+    } else {
+        radius * f64::from(lim(min(x.abs(), min(y.abs(), z.abs()))))
+    };
+    crate::math::narrow(r * f64::from(pose))
+}
+
 /// A capsule hit shape of a pose (its two ends and radius scale, the sampler's 7 numbers `p`) at the HitBoxScale `hs`
 /// (each part through `lim`): its two ends (fwd, up, depth) and radius. ActivateHitbox sets the component's
 /// RelativeScale3D to HitBoxScale (Comp_Pawn_HitBoxHandler @16855; on a bAbsoluteScale shape, Finn's Sword ones, that
@@ -1689,9 +1715,9 @@ fn dead_hit_tag(ch: &str, tag: &str) -> bool {
 /// notify that reaches a hit capsule has, the radius and the half height both take it, so the segment is the pose's
 /// scaled about its centre. `rad`: the radius the shape is given (`unscaled` the component's, which the pose's half
 /// length was made with).
-/// Unverified: at a scale that differs by axis the radius takes min(|X|, |Y|) and the half height |Z| (the engine
-/// hit shape scale; the half length again from the pose's, plus the radius, x Z, less the new radius), and a
-/// capsule whose pose has no segment (half height at most its radius) stays a sphere.
+/// Deviation: for unequal axes this path takes min(|X|, |Y|) for radius and |Z| for half height. The physics
+/// body takes the larger transverse axis. The build's attacks only use uniform scales on these shapes.
+/// Unverified: a capsule whose pose has no segment (half height at most its radius) stays a sphere.
 pub(crate) fn capsule_scaled(
     p: &[f32],
     rad: f64,
@@ -1844,7 +1870,6 @@ pub fn hit_spheres_into(
             let hs = (if p.specific_scales.is_empty() { None } else { find_scale(w, &p.specific_scales, ts) })
                 .or(p.hit_box_scale.as_ref())
                 .unwrap_or(&none);
-            let scale = lim(hs.x.unwrap_or(1.0));
             // GetHitBoxes: with BPI_Use2DHitboxes and a tag other than FullBody, the components tagged tag + "2D":
             // shapes in the play plane whose radius takes HitBoxScale only. A tag without such a component gives no
             // hitbox.
@@ -1870,7 +1895,7 @@ pub fn hit_spheres_into(
                     let mut s = WorldSphere {
                         x: mwx + at(o) * facing,
                         y: mwy + at(o + 1),
-                        r: crate::math::narrow(sh.radius * f64::from(scale) * f64::from(at(o + 3))),
+                        r: round_hit_radius(&d.key, sh, hs, &lim, at(o + 3), false),
                         order: Some(order(i)),
                         ..WorldSphere::default()
                     };
@@ -1911,11 +1936,7 @@ pub fn hit_spheres_into(
                     x: mwx + at(o) * facing,
                     y: mwy + at(o + 1),
                     z: Some(at(o + 2)),
-                    r: crate::math::narrow(
-                        (if off && sh.name != "FullBody" { 0.1 } else { sh.radius })
-                            * f64::from(scale)
-                            * f64::from(at(o + 3)),
-                    ),
+                    r: round_hit_radius(&d.key, sh, hs, &lim, at(o + 3), off),
                     order: Some(order(i)),
                     ..WorldSphere::default()
                 };

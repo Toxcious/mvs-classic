@@ -1,6 +1,6 @@
 //! Throne Room: a walker on a side elevator on its way down walks into the side of the central Stage block
-//! (World.ground) (`fighter/body.rs` `walk_out_of_ground`): no trace match walks there. On the World of stage-m008 at the
-//! first baseline frame where the left side has come down by a given depth, fighter 0 is set on it and walks right.
+//! (World.ground, fighter/body.rs walk_out_of_ground). Start stage-m008 with idle fighters so an attack from
+//! the recording cannot move the walker off the elevator.
 //! Without a store or the trace the tests check nothing and say so.
 
 use mvs_sim::fighter::PlatformRef;
@@ -23,10 +23,21 @@ fn left_side(w: &mvs_sim::World) -> PlatformRef {
 /// under the block's, then `ticks` steps holding right; the other fighter out of the way. Returns the walk, the
 /// elevator's box, the block's left side and the World.
 fn walk_right(down: std::ops::Range<f32>, x0: f32, ticks: usize) -> Option<(Walk, PlatformRef, f32, harness::Harness)> {
-    let under = |w: &mvs_sim::World| mvs_sim::math::narrow(w.stage.ground.top) - body::plat(w, left_side(w)).top;
-    let mut h = harness::at_baseline_where("stage-m008", 0, |w| down.contains(&under(w)))?;
+    let mut h = harness::at_baseline("stage-m008", 0)?;
     let side = left_side(&h.w);
+    let under = |w: &mvs_sim::World| mvs_sim::math::narrow(w.stage.ground.top) - body::plat(w, side).top;
+    let mut inputs = vec![mvs_sim::InputState::default(); h.w.players.len()];
+    // Map_M008 starts lowering the sides after 45 + 3 + 2 seconds. Both depths occur in the first minute.
+    for _ in 0..60 * 60 {
+        if down.contains(&under(&h.w)) {
+            break;
+        }
+        h.step(&inputs);
+    }
+    let depth = under(&h.w);
+    assert!(down.contains(&depth), "the elevator reached {depth}, expected {down:?}");
     let (f, other) = (h.fighter(0), h.fighter(1));
+    assert!(h.w.fighter(f).body.on_floor && !mvs_sim::fighter::is_attacking(&h.w, f), "an idle walker");
     h.w.fighter_mut(other).body.x = 3000.0;
     {
         let fi = h.w.fighter_mut(f);
@@ -40,13 +51,13 @@ fn walk_right(down: std::ops::Range<f32>, x0: f32, ticks: usize) -> Option<(Walk
     h.w.fighter_mut(f).body.y = sy;
     let left = mvs_sim::math::narrow(h.w.stage.ground.left);
     let mut walk = Vec::new();
+    inputs[0].x = 1.0;
     for _ in 0..ticks {
-        let mut inputs = vec![mvs_sim::InputState::default(); h.w.players.len()];
-        inputs[0].x = 1.0;
         h.step(&inputs);
         let fi = h.w.fighter(f);
         walk.push((fi.body.x, fi.body.y, fi.body.on_floor, fi.platforms.base));
     }
+    assert!(depth < under(&h.w), "the elevator descended");
     Some((walk, side, left, h))
 }
 

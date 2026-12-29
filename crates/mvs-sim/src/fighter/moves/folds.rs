@@ -5,7 +5,8 @@
 use super::*;
 use crate::combat::buffs::{inst_def_of, mod_type, move_mod, normalize_multiplier_floats};
 use crate::consts::{
-    AIR_CONTROL, AIR_CONTROL_BOOST_THRESHOLD, EVADE_BASE_INVULN, EVADE_RECHARGE_TIME, JUMP_STOP_MULT, MAX_ACCEL_AIR,
+    AIR_CONTROL, AIR_CONTROL_BOOST_THRESHOLD, DASH_JUMP_MULT, DOUBLE_JUMP_MIN_TIME, EVADE_BASE_INVULN,
+    EVADE_RECHARGE_TIME, FAST_FALL_JUMP_BOOST, JUMP_STOP_MULT, MAX_ACCEL_AIR,
 };
 use crate::math::to_int32;
 
@@ -143,6 +144,26 @@ pub fn jump_velocity(w: &World, f: FighterId) -> Real {
         fold(w, f, |s| s.jump_vel)
             .unwrap_or_else(|| crate::math::narrow(crate::fighter::body::def(w, f).jump_velocity)),
     )
+}
+
+/// BaseFighter jump release uses DoubleJumpMinTime whenever JumpFromGround is false.
+pub(super) fn double_jump_min_time(w: &World, f: FighterId) -> Real {
+    cdo(w, f, "DoubleJumpMinTime").unwrap_or(DOUBLE_JUMP_MIN_TIME)
+}
+
+/// CalcHorizontalJumpVel uses DashJumpMultiplier for the cap after an evade that spent meter.
+pub(super) fn dash_jump_mult(w: &World, f: FighterId) -> Real {
+    cdo(w, f, "DashJumpMultiplier").unwrap_or(DASH_JUMP_MULT)
+}
+
+/// FastFallJumpBoostMult scales the height for CalcJumpStopTime. ComputeJumpHeight (@132-359)
+/// applies half the increase to the launch speed.
+pub(super) fn jump_boost(w: &World, f: FighterId, fast_fall: bool) -> (Real, Real) {
+    if !fast_fall {
+        return (1.0, 1.0);
+    }
+    let height = cdo(w, f, "FastFallJumpBoostMult").unwrap_or(FAST_FALL_JUMP_BOOST);
+    (1.0 + (height - 1.0) / 2.0, height)
 }
 
 /// `jumpStopMult`.

@@ -2,10 +2,9 @@
 
 use super::*;
 use crate::consts::{
-    DELTA_SECONDS, FAST_FALL_JUMP_BOOST, GRAVITY_SCALE, GRAVITY_Z, JUMP_MIN_TIME, TRACE_OFFSET_01, WALL_FATIGUE_TIME,
-    WALL_JUMP_PUSH, WALL_JUMP_TRACE_REACH, WALL_SLIDE_SLOW_MULT, WALL_SLIDE_TERMINAL, WALL_SLIDE_TRACE_HALF,
-    WALL_SLIDE_TRACE_REACH, WALL_SLIDE_TRACE_Z, WALL_STALL_MULT_MAX, WALL_STALL_TIME, WALL_STALL_TOUCH_CAP,
-    WALL_STICK_MULT,
+    DELTA_SECONDS, GRAVITY_SCALE, GRAVITY_Z, JUMP_MIN_TIME, TRACE_OFFSET_01, WALL_FATIGUE_TIME, WALL_JUMP_PUSH,
+    WALL_JUMP_TRACE_REACH, WALL_SLIDE_SLOW_MULT, WALL_SLIDE_TERMINAL, WALL_SLIDE_TRACE_HALF, WALL_SLIDE_TRACE_REACH,
+    WALL_SLIDE_TRACE_Z, WALL_STALL_MULT_MAX, WALL_STALL_TIME, WALL_STALL_TOUCH_CAP, WALL_STICK_MULT,
 };
 use crate::events::{Event, NotifyRef, PopKind};
 use crate::fighter::body::{Bounds, blocks_wall_jump, cap_half, cap_radius, def, plat};
@@ -391,7 +390,8 @@ pub fn try_wall_jump(w: &mut World, f: FighterId) -> bool {
     fast_fall_end(w, f); // IsFastFalling = false @9336
     w.fighter_mut(f).jump.quick_fall_at = -1; // BreakQuickFall
     // NetImpulse((0, sign(Y - hitY) x 600 if trace 1 hit, else 0, jump velocity), both overrides, type 2.
-    let v = jump_velocity(w, f) * (if ff { 1.05 } else { 1.0 });
+    let (speed_mult, height_mult) = jump_boost(w, f, ff);
+    let v = jump_velocity(w, f) * speed_mult;
     let px = h1.map_or(0.0, |h| sign(x - h.x) * WALL_JUMP_PUSH);
     net_impulse(w, f, px, v, true, true, 2.0, false, 0.0);
     let fi = w.fighter_mut(f);
@@ -406,7 +406,7 @@ pub fn try_wall_jump(w: &mut World, f: FighterId) -> bool {
     fi.jump.jump_released = false;
     fi.jump.jump_stop_gate = true;
     // CalcJumpStopTime with MaxWallJumpHeight (x FastFallJumpBoostMult with FastfallMult).
-    let h = wall_jump_height(w, f) * (if ff { FAST_FALL_JUMP_BOOST } else { 1.0 });
+    let h = wall_jump_height(w, f) * height_mult;
     let g = GRAVITY_Z * GRAVITY_SCALE;
     let vs = jump_stop_mult(w, f) * v;
     let t = (v - max(v * v - 2.0 * g * (h - (1.5 * vs * vs) / g), 0.0).sqrt()) / g;

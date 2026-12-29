@@ -8,7 +8,7 @@ use crate::actors::ActorRef;
 use crate::actors::Projectile;
 use crate::fighter::anim::{put_pose, sampled_boxes};
 use crate::fighter::common::{actor_def, warn_text};
-use crate::fighter::{FighterId, actor_y, cap_half, cap_radius, facing, mesh_wx, mesh_wy};
+use crate::fighter::{FighterId, actor_y, cap_radius, capsule_half, facing, mesh_wx, mesh_wy};
 use crate::math::{max, min};
 use crate::name;
 use crate::names::Name;
@@ -40,7 +40,7 @@ pub fn gem_of(w: &World, f: FighterId, cls: Name) -> (Real, Real) {
 /// `sphereHits`: the sphere (x, y, r) meets fighter `v`'s root capsule.
 pub fn sphere_hits(w: &World, x: Real, y: Real, r: Real, v: FighterId) -> bool {
     let cr = cap_radius(w, v);
-    let h = max(cap_half(w, v) - cr, 0.0);
+    let h = max(capsule_half(w, v) - cr, 0.0);
     let dy = max((y - actor_y(w, v)).abs() - h, 0.0);
     let dx = x - w.fighter(v).body.x;
     dx * dx + dy * dy <= (r + cr) * (r + cr)
@@ -52,7 +52,7 @@ pub fn sphere_hits(w: &World, x: Real, y: Real, r: Real, v: FighterId) -> bool {
 #[allow(clippy::too_many_arguments, reason = "the function's parameters")]
 pub fn rect_hits(w: &World, gx: Real, gy: Real, ux: Real, uy: Real, len: Real, hw: Real, v: FighterId) -> bool {
     let cr = cap_radius(w, v);
-    let h = max(cap_half(w, v) - cr, 0.0);
+    let h = max(capsule_half(w, v) - cr, 0.0);
     // the capsule axis's ends in the rectangle's frame
     let ay = actor_y(w, v);
     let (dx, dy_a, dy_b) = (w.fighter(v).body.x - gx, ay - h - gy, ay + h - gy);

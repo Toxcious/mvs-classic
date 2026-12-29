@@ -62,7 +62,7 @@
 //! Deviation: the actor's timers (NonAllyReelDelay, 0.15, ChargeAnimationDuration, 0.1) fire in the actor's tick of
 //! the frame they are due in, not in that frame's timer pass.
 //! Deviation: the owner's KnockedBack, EvadeTriggered and OnIsJumping are taken at the hook's next tick, not inside
-//! the broadcast: by the knocked-back count, the last evade time and the last jump time. EvadeFromAttack's broadcast
+//! the broadcast: by the knocked-back count, the last evade time and the jump start time. EvadeFromAttack's broadcast
 //! (BaseFighter @170285) writes no last evade time: an evade out of an attack does not destroy the hook here.
 //! Unverified: StopAnimMontage(the charge montage) is ACharacter::StopAnimMontage of the stock 4.26 source (a
 //! Montage_Stop with the montage's own BlendOut when it is the active one), not read in the exe.
@@ -370,7 +370,7 @@ pub(super) fn begin(w: &mut World, pr: ProjectileId) {
         fi.id,
         crate::world::spawning::owner_at_spawn(w, f).knocked_back_count,
         fi.evade.last_evade_time,
-        fi.jump.last_jump_time,
+        fi.jump.jump_start_time,
     );
     // posted on the owner
     let e = Event::Sound {
@@ -452,12 +452,14 @@ pub(super) fn step(w: &mut World, pr: ProjectileId) -> bool {
 
 /// The kit's step's tests of the owner's KnockedBack, EvadeTriggered and OnIsJumping, against the values its
 /// BeginPlay kept: any since the spawn destroys the hook at its next tick.
+/// BaseFighter @1047-1096 broadcasts a jump even after walking off a ledge, where LastJumpTime
+/// stays put. OnJump @6081 must see that jump too.
 pub(super) fn owner_left(w: &World, pr: ProjectileId) -> bool {
     let f = w.fighter(owner(w, pr));
     let g = g(w, pr);
     f.attackers.knocked_back_count != g.kb_at
         || f.evade.last_evade_time > g.evade_at
-        || f.jump.last_jump_time > g.jump_at
+        || f.jump.jump_start_time > g.jump_at
 }
 
 /// HitAlly @4186 behind NotifyAllyOfHit (the begin of the hit box's overlap with a team mate).

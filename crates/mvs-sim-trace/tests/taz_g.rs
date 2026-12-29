@@ -3,7 +3,7 @@
 //! teammate walks under him into the cloud and presses a neutral attack: Buff_C015AttachToDogpile carries him in the
 //! cloud, which grows and lasts longer and gives Taz two armor packs. Then either he stays to the cloud's end (put at
 //! Taz's height and thrown up) or leaves with a jump (the cloud back to its own size and time, the armor off). Each
-//! tick writes one line; the lines asserted are the oracle's (a probe of the oracle's cloud, dogpile
+//! tick writes one line; the cloud and carry checks follow the oracle (a probe of the oracle's cloud, dogpile
 //! and attach-ally code on the same setup and inputs).
 
 use mvs_sim::actors::WorldActorState;
@@ -119,6 +119,12 @@ fn run(leave: bool) -> Option<Vec<String>> {
     for (n, tag, a, b) in phases {
         for _ in 0..n {
             h.step(&[a, i(), b, i()]);
+            // RemoveGrapple leaves the teammate falling. BaseFighter @121973 uses the air minimum
+            // on release, so the tap at 70 cuts at 82 and the impulse reaches movement at 83.
+            if leave && matches!(h.w.flow.tick, 81 | 82) {
+                let mate = h.w.fighter(h.fighter(2));
+                assert_eq!(mate.jump.jump_stop_gate, h.w.flow.tick == 81);
+            }
             out.push(line(&h, tag));
         }
     }
@@ -138,7 +144,7 @@ fn check(lines: &[String], want: &[&str]) {
     }
 }
 
-// (The oracle agrees on every tick of both runs as written; these are its turns.)
+// The teammate's jump after detaching uses the build's airborne minimum, unlike the oracle.
 
 /// The cloud's spawn with the teammate inside (his label and input bound), the carry (the buff, his place under Taz,
 /// invulnerable and unseen, the grown cloud, Taz's two armor packs), the cloud's growth to its end at the new time,
@@ -167,7 +173,7 @@ fn the_teammate_rides_the_cloud_to_its_end_as_the_oracle() {
 /// The teammate leaves with a jump: the carry buff's end (its own press), the cloud back to its own size and time
 /// (OnAttachBuffDestroyed's UpgradeDogpileMulticast with the originals), the armor off, and the cloud's earlier end.
 #[test]
-fn the_teammate_leaves_the_cloud_as_the_oracle() {
+fn the_teammate_leaves_the_cloud_with_an_airborne_tap() {
     let Some(lines) = run(true) else { return };
     check(
         &lines,
@@ -176,7 +182,7 @@ fn the_teammate_leaves_the_cloud_as_the_oracle() {
             "70 leave 0 2 1 0 0 - 0.078,-732.232,472.53,0,1.117 -732.232 493.818 0 0 0 0 -732.232 489.03 0 0",
             "71 after 0 2 1 0 0 - 0.083,-732.232,466.755,0,1.125 -732.232 491.674 0 0 0 0 -732.232 483.255 0 0",
             "72 after 0 2 1 0 0 - 0.089,-732.232,460.708,0,1.133 -732.232 545.959 0 0 0 0 -732.232 477.208 0 0",
-            "100 after 0 2 1 0 0 - 0.244,-732.232,180.873,0,1.367 -732.232 632.934 0 0 0 0 -732.232 197.373 0 0",
+            "100 after 0 2 1 0 0 - 0.244,-732.232,180.873,0,1.367 -732.232 871.934 0 0 0 0 -732.232 197.373 0 0",
             "236 after 0 2 1 0 0 - 1,-732.232,163.912,0,2.5 -732.232 180.412 0 0 0 0 -732.232 180.412 0 0",
             "238 after 0 -1 1 0 0 - - -732.232 180.412 0 0 0 0 -732.232 180.412 0 0",
             "240 after 0 -1 1 0 0 - - -732.232 180.412 0 0 0 0 -732.232 183.781 0 0",

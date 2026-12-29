@@ -31,8 +31,8 @@
 //! that is no moving platform, else _Air_Idle, and the HurtBox's Z extent 45 on a hit, 70 without); a 0.75 s timer ->
 //! ActivateHitbox @5443: HurtBox query on, IsActive, HitBoxOn?, UpdateHitbox. The parent's MaxLifetime timer (14 s)
 //! ends it without an explosion.
-//! The hit shape is the detection shape (FighterDetectionHitbox, radius 125 at (0, 40.6) from the actor: the
-//! component tagged HitBox): HandleFighterOverlap @2732 on its begin overlap. Another team's fighter: not
+//! FighterDetectionHitbox2D (or FighterDetectionHitbox) is the contact shape, radius 125, forward of the trap
+//! and 40.6 above it. HandleFighterOverlap @2732 runs on its begin overlap. Another team's fighter: not
 //! invulnerable -> nothing here, the parent's hit of the same overlap lands (HitBoxDamage, all zero) and
 //! HitEnemyPlayer @9631 runs Explode; invulnerable -> the looping 0.1 s timer ScanForEnemyFighters @9326 (any overlap
 //! keeps it; another team's fighter that is not invulnerable -> Explode; no overlap clears it). The same team,
@@ -67,6 +67,7 @@
 #![allow(clippy::neg_cmp_op_on_partial_ord, reason = "NaN-keeping negated tests")]
 
 use indexmap::IndexSet;
+use mvs_data::fighter::ActorDef;
 use mvs_data::value::Props;
 
 use crate::Real;
@@ -85,7 +86,7 @@ use crate::combat::packet::OnHitBuffRow;
 use crate::combat::phases::{give_vbuf, no_hit, victim_pose};
 use crate::combat::spawned_hits::hit_box_types;
 use crate::events::Event;
-use crate::fighter::common::{actor_data, actor_def, latent_frames, owner_team};
+use crate::fighter::common::{actor_data, actor_def, data_of, latent_frames, owner_team};
 use crate::fighter::control::{attack_dodged, dodge_over};
 use crate::fighter::match_side::SpawnRequest;
 use crate::fighter::moves::V2;
@@ -98,7 +99,7 @@ use crate::math::ue::{SMALL_NUMBER, deg_atan2, normal, safe_normal};
 use crate::name;
 use crate::names::Name;
 use crate::registry::entries::{ActorEntry, ActorHooks, CarryHooks, ProjectileHooks, SizeHooks, WorldActorHooks};
-use crate::registry::props::{flag, num, obj, text};
+use crate::registry::props::{flag, num, num_in, obj, text};
 use crate::registry::{Registry, RegistryError};
 use crate::world::World;
 use crate::world::blast::{BlastBounds, blast_box_loop, blast_timer_exit, new_blast_bounds, spawn_box};
@@ -256,7 +257,7 @@ pub struct JackBox {
     pub reset_for: i32,
     pub reset_age: i32,
     pub ended: bool,
-    /// The detection and explosion shapes' centre above the actor, unscaled.
+    /// Height of the detection shape above the actor, unscaled.
     pub detect_y: Real,
     pub detect_r: Real,
     pub blast_r: Real,
@@ -392,8 +393,12 @@ fn jack_explode(w: &mut World, id: ActorId) {
     let allies = std::mem::take(&mut j.allies);
     j.inside.clear();
     j.over.clear();
-    let (jx, cy, blast_r) = (j.x, j.y + j.detect_y * k, j.blast_r);
-    let jy = j.y;
+    let (jx, jy, facing, blast_r) = (j.x, j.y, j.facing, j.blast_r);
+    // Explode @1843 uses the explosion component's world transform. Sound and particles still use the actor.
+    let cls = w.actors.actors.get(id).expect("a live actor").cls;
+    let blast = actor_def(w, ActorRef::Fighter(f), cls).and_then(|d| jack_component(w, f, d, true));
+    let cx = jx + offset(blast, "X") * facing * k;
+    let cy = jy + offset(blast, "Z") * k;
     for o in allies {
         unbind_jump(w, o, me);
     }
@@ -402,7 +407,7 @@ fn jack_explode(w: &mut World, id: ActorId) {
     let dir = leaning(w, id, "ExplosionHitboxDamage");
     let team = w.fighter(f).team.team;
     for o in match_fighters(w) {
-        if w.fighter(o).team.team == team || !touches(w, f, o, jx, cy, blast_r * k, true) {
+        if w.fighter(o).team.team == team || !touches(w, f, o, cx, cy, blast_r * k, true) {
             continue;
         }
         if projectile_blocks(w, &dealer(w, me), o) || invulnerable(w, o) {
@@ -418,7 +423,7 @@ fn jack_explode(w: &mut World, id: ActorId) {
     }
     let off = obj(actor_p(w, me), "BoxVisualsOffset");
     let (oz, ox) = (off.and_then(|o| num(o, "Z")).unwrap_or(0.0), off.and_then(|o| num(o, "X")).unwrap_or(0.0));
-    let (fid, cls) = (w.fighter(f).id, w.actors.actors.get(id).expect("a live actor").cls);
+    let fid = w.fighter(f).id;
     emitter(w, cls, fid, name!("PS_HarleySPD_ConfettiMine"), jx, jy + oz, 0.7, ox, [0.0; 3]);
     sound(w, fid, name!("sfx_cha_harley_jester_activate"), jx, jy);
 }
@@ -581,20 +586,43 @@ pub fn receive_any_damage(w: &mut World, id: ActorId) {
     jack_explode(w, id);
 }
 
-/// FighterDetectionHitbox (object type HitBox; the component tagged HitBox) as the circle the step tests, from
-/// ActivateHitbox to Explode's collision off.
-fn jack_detect(w: &World, id: ActorId) -> Option<WorldSphere> {
+/// SpawnedActorParent.BPI_Use2DHitboxes chooses the depth capsule or the sphere for both queries.
+fn jack_component<'a>(w: &World, f: FighterId, d: &'a ActorDef, explosion: bool) -> Option<&'a Props> {
+    let planar = flag(&d.p, "Supports2DHitboxes") && data_of(w, f).def.use_2d;
+    let name = match (explosion, planar) {
+        (true, true) => "ExplosionHitbox2D",
+        (true, false) => "ExplosionHitbox",
+        (false, true) => "FighterDetectionHitbox2D",
+        (false, false) => "FighterDetectionHitbox",
+    };
+    obj(&d.components, name)
+}
+
+fn offset(component: Option<&Props>, axis: &str) -> Real {
+    component.and_then(|c| num_in(c, "RelativeLocation", axis)).unwrap_or(0.0)
+}
+
+fn radius(component: Option<&Props>) -> Real {
+    component.and_then(|c| num(c, "CapsuleRadius").or_else(|| num(c, "SphereRadius"))).unwrap_or(0.0)
+}
+
+/// The same detection shape for fighters, other actors and clanks. The yaw set by Comp_Spawner
+/// puts local X along the owner's facing at spawn, even if the owner turns later.
+fn jack_detect(w: &World, id: ActorId) -> Option<(WorldSphere, &Props)> {
     let (a, j) = (w.actors.actors.get(id)?, jack_of(w, id)?);
     if !j.active || j.exploded || a.dead || j.no_collision {
         return None;
     }
+    let def = actor_def(w, ActorRef::Fighter(a.owner), a.cls)?;
+    let det = jack_component(w, a.owner, def, false)?;
     let k = scale_of(w, id);
-    Some(WorldSphere { x: j.x, y: j.y + j.detect_y * k, r: j.detect_r * k, ..WorldSphere::default() })
+    let x = j.x + offset(Some(det), "X") * j.facing * k;
+    Some((WorldSphere { x, y: j.y + j.detect_y * k, r: j.detect_r * k, ..WorldSphere::default() }, det))
 }
 
 fn jack_hit_shapes(w: &World, id: ActorId, out: &mut Vec<WorldSphere>) -> bool {
     match jack_detect(w, id) {
-        Some(s) => {
+        Some((s, _)) => {
             out.push(s);
             true
         }
@@ -611,12 +639,11 @@ fn jack_spawn(w: &mut World, f: FighterId, r: &SpawnRequest) -> (WorldActorState
     let np = request_props(w, f, r);
     let at = spawn_place(w, f, &np);
     // The probe: from the HurtBox's centre 70 down, against the stage's floor and its platforms.
-    let hy = at.y
-        + obj(&a.components, "HurtBox")
-            .and_then(|c| obj(c, "RelativeLocation"))
-            .and_then(|l| num(l, "Z"))
-            .unwrap_or(0.0);
-    let on = |left: Real, right: Real, top: Real| at.x >= left && at.x <= right && top <= hy && top >= hy - 70.0;
+    let facing = crate::fighter::facing(w, f);
+    let hurt = obj(&a.components, "HurtBox");
+    let hx = at.x + offset(hurt, "X") * facing;
+    let hy = at.y + offset(hurt, "Z");
+    let on = |left: Real, right: Real, top: Real| hx >= left && hx <= right && top <= hy && top >= hy - 70.0;
     // (the stage's WorldStatic solids with the block: `static_shapes`; a polygon solid by its upper outline at x)
     let grounds =
         crate::world::stage_query::static_shapes(w, QUERY_WORLDSTATIC, name!("HarleyJackInTheBox ground probe"));
@@ -626,20 +653,20 @@ fn jack_spawn(w: &mut World, f: FighterId, r: &SpawnRequest) -> (WorldActorState
         .any(|g| on(crate::math::narrow(g.left), crate::math::narrow(g.right), crate::math::narrow(g.top)))
         || grounds.polys.iter().any(|q| {
             let g = q.bounds();
-            on(crate::math::narrow(g.left), crate::math::narrow(g.right), q.top_at(at.x))
+            on(crate::math::narrow(g.left), crate::math::narrow(g.right), q.top_at(hx))
         })
         || w.stage.stage_platforms.iter().any(|p| on(p.left, p.right, p.top));
-    let det = obj(&a.components, "FighterDetectionHitbox");
+    let det = jack_component(w, f, a, false);
     let mut j = JackBox {
         hit: HitPacket::from_props(&w.names, obj(&a.p, "HitBoxDamage").unwrap_or(&Props::new()), None),
         attack_id: r.attack_id,
         x: at.x,
         y: at.y,
-        facing: crate::fighter::facing(w, f),
+        facing,
         grounded,
-        detect_y: det.and_then(|d| obj(d, "RelativeLocation")).and_then(|l| num(l, "Z")).unwrap_or(0.0),
-        detect_r: det.and_then(|d| num(d, "SphereRadius")).unwrap_or(0.0),
-        blast_r: obj(&a.components, "ExplosionHitbox").and_then(|d| num(d, "SphereRadius")).unwrap_or(0.0),
+        detect_y: offset(det, "Z"),
+        detect_r: radius(det),
+        blast_r: radius(jack_component(w, f, a, true)),
         ..JackBox::default()
     };
     let sb = spawn_box(w);
@@ -701,12 +728,16 @@ fn jack_step(w: &mut World, id: ActorId) {
     if !j.active {
         return;
     }
-    let (jx, cy, dr, off) = (j.x, j.y + j.detect_y * k, j.detect_r * k, j.no_collision);
+    let detector = jack_detect(w, id);
+    let types = hit_box_types(detector.as_ref().map(|(_, c)| *c));
+    let shape = detector.map(|(s, _)| s);
     for o in match_fighters(w) {
         let oid = w.fighter(o).id;
         let Some(j) = jack_mut(w, id) else { return };
         let at = j.inside.iter().position(|&i| i == oid);
-        if off || !touches(w, f, o, jx, cy, dr, true) {
+        // Deviation: this tests the movement capsule too. The build's Pawn ignores the HitBox channel
+        // on this initial contact, unlike the timer and explosion queries.
+        if shape.as_ref().is_none_or(|s| !touches(w, f, o, s.x, s.y, s.r, true)) {
             let Some(at) = at else { continue };
             let Some(j) = jack_mut(w, id) else { return };
             j.inside.remove(at);
@@ -726,11 +757,7 @@ fn jack_step(w: &mut World, id: ActorId) {
             return;
         }
     }
-    // (the gathered object types FighterDetectionHitbox overlaps)
-    let comp = actor_def(w, ActorRef::Fighter(f), w.actors.actors.get(id).expect("a live actor").cls)
-        .and_then(|d| obj(&d.components, "FighterDetectionHitbox"));
-    let types = hit_box_types(comp);
-    let shape = jack_detect(w, id).map(|s| HitShape::Sphere { x: s.x, y: s.y, r: s.r });
+    let shape = shape.map(|s| HitShape::Sphere { x: s.x, y: s.y, r: s.r });
     let Some(j) = jack_mut(w, id) else { return };
     let (mut over, mut once, hit) = (std::mem::take(&mut j.over), std::mem::take(&mut j.once), j.hit.clone());
     // Unverified: a clank that explodes the box here does not end the frame's other begin overlaps; whether the build
@@ -748,18 +775,30 @@ fn jack_step(w: &mut World, id: ActorId) {
     if j.exploded || dead_of(w, id) || crate::real(j.age) < j.scan_at {
         return;
     }
-    // ScanForEnemyFighters @9326.
-    let Some(j) = jack_mut(w, id) else { return };
-    if j.inside.is_empty() {
-        j.scan_at = Real::INFINITY; // K2_ClearAndInvalidateTimerHandle @9573
-        return;
-    }
-    j.scan_at += timer_ticks(Some(0.1));
-    let inside = j.inside.clone();
+    // ScanForEnemyFighters @9359 passes GetTransform() of the actor to ComponentOverlapActors.
+    // It can still find a fighter who has left the offset detector, and vice versa.
+    // Unverified: the 2D query keeps the detector's depth axis here. The actor rotation passed to the
+    // query may instead turn the capsule upright.
+    let (x, y, r, off) = (j.x, j.y, j.detect_r * k, j.no_collision);
     let team = w.fighter(f).team.team;
-    for o in match_fighters(w) {
-        if inside.contains(&w.fighter(o).id) && w.fighter(o).team.team != team && !invulnerable(w, o) {
-            jack_explode(w, id);
+    let mut any = false;
+    if !off {
+        for o in match_fighters(w) {
+            if !touches(w, f, o, x, y, r, true) {
+                continue;
+            }
+            any = true;
+            if w.fighter(o).team.team != team && !invulnerable(w, o) {
+                jack_explode(w, id);
+                return;
+            }
+        }
+    }
+    if let Some(j) = jack_mut(w, id) {
+        if any {
+            j.scan_at += timer_ticks(Some(0.1));
+        } else {
+            j.scan_at = Real::INFINITY; // K2_ClearAndInvalidateTimerHandle @9573
         }
     }
 }
