@@ -702,7 +702,9 @@ pub fn attack_dodged(
     if !dodge_entry(d, vid, attack_id, tick, can_mark || base_knock_back > 0.0) {
         return false;
     }
-    dodge_tail(w, vic, attacker.map_or(host, ActorRef::Fighter), attacker);
+    let by = attacker.map_or(host, ActorRef::Fighter);
+    crate::world::wheel_combat::dodged(w, vic, by);
+    dodge_tail(w, vic, by, attacker);
     spawn_dodge_effect(w, host, vic, tick);
     // @8205
     tutorial_event_of(w, vic, TutorialEvent::DodgeSuccess);
@@ -737,6 +739,7 @@ pub fn dealer_dodged(
     if !dodge_entry(&mut d.dodge.borrow_mut(), vid, attack_id, tick, base_knock_back > 0.0) {
         return;
     }
+    crate::world::wheel_combat::dodged(w, vic, ActorRef::Fighter(d.owner));
     dodge_tail_of(w, vic, None, None);
     let fx = d.dodge.borrow_mut().as_mut().is_some_and(|s| fx_gate(s, tick));
     if fx {

@@ -660,6 +660,9 @@ pub(super) fn spawned_hit(
     let light = ar.kb <= 0.0 && bhs <= 0.0;
     #[cfg(feature = "custom-fighters")]
     let k = ar.with_pause(light, k);
+    if boxed && taken > 0.0 {
+        crate::world::wheel_combat::struck(w, inst, vic, false);
+    }
     fh::record_damage(w, vic, taken, Some(inst));
     crate::world::flow::update_ffa_team_damage(w, vic, taken);
     // DamageAndLaunch's ApplyDamage (@2591): OnTakeAnyDamage after Comp_Actor_Damage's own handler; the causer is the

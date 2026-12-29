@@ -508,7 +508,7 @@ pub fn apply_hit_behind_entry(
     let V2 { x: mut dx, y: mut dy } = taken_dir(&t, d0);
     // Calculate Knock Back with VacuumInfo.UseVacuumKnockBack: the vacuum velocity replaces the hit's direction, and
     // after the multipliers and the tier the distance (hitstun) and the launch are lerped toward the vacuum.
-    let vac = match &p.vacuum_info {
+    let mut vac = match &p.vacuum_info {
         Some(v) if v.use_vacuum_knock_back.unwrap_or(false) => Some(vacuum_knockback(w, att, vic, v, open)),
         _ => None,
     };
@@ -527,6 +527,16 @@ pub fn apply_hit_behind_entry(
     let mut vy = ny * k.speed;
     if vy == 0.0 && vx != 0.0 {
         vy = 0.001; // Calculate Knock Back: a flat launch gets Z 0.001
+    }
+    // Seventh Heaven triples only this blow, never an earlier launch held through hitpause.
+    if hit_box && taken > 0.0 && crate::world::wheel_combat::struck(w, att, vic, true) {
+        vx *= 3.0;
+        vy *= 3.0;
+        // A full-strength vacuum replaces the velocity below, so scale its endpoint too.
+        if let Some(v) = &mut vac {
+            v.vx *= 3.0;
+            v.vy *= 3.0;
+        }
     }
     (vx, vy) = keep_pending_launch(w, vic, vx, vy);
     // Path A (the dealer has a DamageManager): attacker's dealt buff mods, victim's taken mods, then the tier.

@@ -4,6 +4,7 @@
 //! The match ticks give all the motion. Only sounds keep a history, so a rollback can't repeat a cue.
 
 mod badge;
+mod combat;
 
 use crate::bundle::{Bundle, Rgba};
 use crate::element::ElementList;
@@ -295,6 +296,8 @@ pub struct WheelCard {
     pool: Vec<usize>,
     names: Vec<String>,
     seen: Option<Track>,
+    gauges: Vec<mvs_sim::world::wheel_combat::Gauges>,
+    seventh: Option<(u8, i32)>,
 }
 
 /// What the card keeps of the last observe: its mutator on, its next, whether the next had landed, the furthest
@@ -379,7 +382,21 @@ impl WheelCard {
         };
         t.widget_mut(root).vis = Vis::Collapsed;
         let names = names.iter().map(|s| s.to_uppercase()).collect();
-        WheelCard { t, badge, label, count, first, also, fill, pool, names, still: None, seen: None }
+        WheelCard {
+            t,
+            badge,
+            label,
+            count,
+            first,
+            also,
+            fill,
+            pool,
+            names,
+            still: None,
+            seen: None,
+            gauges: Vec::new(),
+            seventh: None,
+        }
     }
 
     /// After each observe: what changed since the last one. A status that shows no card (before the start, the
@@ -549,6 +566,10 @@ impl WheelCard {
         }
         layout(&mut self.t, fonts, Geometry { pos: [cx - WIDTH / 2.0, y], size: [WIDTH, HEIGHT] }, dpi);
         paint(&self.t, fonts, out, 1.0);
+        if let Some((count, age)) = self.seventh {
+            let offset = if setup.ui.hud_position_bottom { -48.0 } else { 48.0 };
+            combat::pips(out, [centre[0], centre[1] + offset * dpi], 1.5 * dpi, opacity, count, age);
+        }
         true
     }
 }
@@ -566,7 +587,9 @@ mod tests {
     #[test]
     fn every_pick_has_a_hint() {
         for key in mvs_mutators::keys() {
-            assert!(!wheel_hint(key).is_empty(), "{key}");
+            let hint = wheel_hint(key);
+            assert!(!hint.is_empty(), "{key}");
+            assert!(!hint.contains(|c: char| c.is_ascii_digit()), "{key}: {hint}");
         }
     }
 

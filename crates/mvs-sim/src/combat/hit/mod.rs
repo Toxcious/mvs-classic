@@ -400,7 +400,7 @@ fn assist_clear_tick(tick: i32) -> i32 {
 /// The off-ledge trace under MostRecentAttacker's pawn (@5650-6077), at every hit.
 // Unverified: the attacker of a projectile's hit is traced where its fighter stands now, also while that fighter
 // waits for its respawn (the build needs the controller's pawn to be valid; not read for that case).
-fn trace_attacker_off_ledge(w: &mut World, f: FighterId) {
+pub(crate) fn trace_attacker_off_ledge(w: &mut World, f: FighterId) {
     if let Some(mra) = w.fighter(f).attackers.most_recent_attacker {
         let (mx, my) = (w.fighter(mra).body.x, actor_y(w, mra));
         let on = ground_trace(w, mra, mx, my, false, OFF_LEDGE_TRACE_LENGTH);

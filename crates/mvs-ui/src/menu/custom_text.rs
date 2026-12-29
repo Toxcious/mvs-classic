@@ -216,6 +216,11 @@ pub fn wheel_name(key: &str) -> &'static str {
         "Chaos_HotPotato" => "Hot Potato",
         "Chaos_BodySwap" => "Body Swap",
         "Chaos_Blackout" => "Blackout",
+        "Chaos_Revenge" => "Revenge",
+        "Chaos_Overload" => "Overload",
+        "Chaos_ComboBreaker" => "Combo Breaker",
+        "Chaos_Pickpocket" => "Pickpocket",
+        "Chaos_SeventhHeaven" => "Seventh Heaven",
         _ => "",
     }
 }

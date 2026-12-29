@@ -6,12 +6,34 @@
 use mvs_sim::setup::Wheel;
 use mvs_sim::world::World;
 use mvs_sim::world::wheel::{WheelSaved, WheelState};
+use mvs_sim::world::wheel_combat::{Combat, Cue, Damage, Player};
 use mvs_trace::{Obj, Value};
 
 use crate::conv::{Plain, plain_struct};
 use crate::cx::{Lx, Wx};
 
 plain_struct!(WheelSaved { "air" = air, "gravity" = gravity, "held" = held });
+
+plain_struct!(Damage { "tick" = tick, "amount" = amount });
+plain_struct!(Cue { "slot" = slot, "kind" = kind, "tick" = tick, "x" = x, "y" = y });
+plain_struct!(Player {
+    "target" = target,
+    "markedAt" = marked_at,
+    "revengeReady" = revenge_ready,
+    "stealReady" = steal_ready,
+    "charge" = charge,
+    "recent" = recent,
+    "shieldUntil" = shield_until,
+    "breakerReady" = breaker_ready,
+    "overload" = overload,
+    "breaker" = breaker,
+});
+plain_struct!(Combat {
+    "players" = players,
+    "seventh" = seventh,
+    "seventhAt" = seventh_at,
+    "cues" = cues,
+});
 
 plain_struct!(WheelState {
     "also" = also,
@@ -51,6 +73,9 @@ pub fn setup_put(w: &Wheel) -> serde_json::Value {
 pub fn rest_put(w: &World, x: &Wx, o: &mut Vec<(&'static str, Value)>) {
     if let Some(st) = &w.wheel {
         o.push(("wheel", st.to_value(x)));
+        if !st.combat.players.is_empty() {
+            o.push(("wheelCombat", st.combat.to_value(x)));
+        }
     }
 }
 
@@ -62,6 +87,11 @@ pub fn rest_load(w: &mut World, ob: &Obj, l: &mut Lx) {
     }
     if let (Some(v), Some(st)) = (v, w.wheel.as_mut()) {
         l.at("wheel", |l| st.load_value(v, l));
+        if let Some(combat) = ob.get("wheelCombat") {
+            l.at("wheelCombat", |l| st.combat.load_value(combat, l));
+        } else {
+            st.combat = Combat::default();
+        }
     }
 }
 

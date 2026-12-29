@@ -134,9 +134,10 @@ Chaos rate, every mutator in the pool, no two at once (`mvs-app` `online/tables.
 builds the rule itself, as it builds a queue match's tables).
 
 - The pool (`mvs-mutators`, each with its tier): Mild (sky blue): Giant, Miniature, Low Gravity, Air Show,
-  Shields Up, Moon Jump, Heavyweight, Vampire, Black Hole; Wild (violet): Big Head, Unlimited Jumps, Ability Frenzy, Heavy
+  Shields Up, Moon Jump, Heavyweight, Vampire, Black Hole, Revenge; Wild (violet): Big Head, Unlimited Jumps, Ability Frenzy, Heavy
   Hitters, Double Damage, Ice Charge, Freeze Touch, Random Items, Grow, Featherweight, Dodge Frenzy, Projectile
-  Party, Rising Lava, Ghosts, Ice Rink, Wind, Blackout; Chaos (hot orange): Sudden Death (Instant Kill), Shrinking Arena (Final Point
+  Party, Rising Lava, Ghosts, Ice Rink, Wind, Blackout, Overload, Combo Breaker, Pickpocket; Chaos (hot orange):
+  Seventh Heaven, Sudden Death (Instant Kill), Shrinking Arena (Final Point
   Shrink), Bomb Rain, and the events Damage Swap, Shuffle, Fresh Start, Underdog, Hot Potato, Body Swap. The reel and the card show a mutator in its tier's colour. Not on the wheel: Silly (a
   whole-match rule).
 - On the wheel, two of the build's mutators end with their window: Sudden Death's 200 damage is taken back off a
@@ -178,6 +179,20 @@ builds the rule itself, as it builds a queue match's tables).
   Meeseeks) have no pool of their own; a fighter off the screen keeps its pool where it stands. Drawn by the look
   in `tools/looks/blackout`, off the match's ticks, so the KO cam, the play of the match, replays and
   spectators show it as the players saw it.
+- The wheel's combat rules (`mvs-sim` `world/wheel_combat.rs`) use fighters and combat events on any stage.
+  They ignore allies and stage damage. Only damage that gets through grey health counts. The bonus damage
+  and blasts never trigger other wheel rules. Each new window clears the counters, and respawning clears
+  that player's meters, marks and cooldowns.
+  - Revenge marks the last opponent who hit you. Hit them back within three seconds for 25 extra damage and
+    15 healing. You can earn this once every three seconds. Hits on the same tick do not count as a reply.
+  - Overload blasts nearby opponents for 30 damage after you deal 40. The meter starts again at zero.
+  - Combo Breaker blasts nearby opponents for 25 if you take 18 damage in two seconds. You gain 0.75 seconds
+    of invulnerability and the meter rests for five seconds. Both blasts reach 350 units from the fighter's
+    centre. Simultaneous breakers all gain protection before the blasts land.
+  - Pickpocket deals 20 damage to the attacker and heals you for 20 when you dodge an attack. Each dodger
+    waits two seconds between steals. Other sources of invulnerability do not count.
+  - Seventh Heaven shares seven pips under the wheel. Every seventh direct hit adds 40 damage and triples
+    the launch. Projectiles and damage over time leave the count alone.
 - The wheel's events (`mvs-sim` `world/wheel_events.rs`, the wheel's only) act at a window's start, some also at
   its end: Damage Swap (the live player with the most damage and the one with the least trade it), Shuffle (every
   live player moved to another's place, its motion stopped), Fresh Start (every damage halved), Underdog (the

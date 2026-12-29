@@ -1141,6 +1141,9 @@ impl MatchLoop {
             if world.setup.ko_zoom.on() {
                 renderer.load_ko_zoom()?;
             }
+            if mvs_sim::world::wheel_combat::RULES.into_iter().any(|r| may_have(&world, r)) {
+                renderer.load_wheel_fx()?;
+            }
             if may_have(&world, Rule::Blackout) {
                 renderer.load_blackout()?;
             }
@@ -2905,6 +2908,7 @@ impl MatchLoop {
         if let Some(r) = &mut sh.renderer {
             r.weather_at = None;
             r.winter_at = None;
+            r.wheel_fx_at.clear();
         }
         // (the scenery's blocks hand back what they took, before the effects end; a Lab fighter change keeps the
         // level, the scenery outliving the match)

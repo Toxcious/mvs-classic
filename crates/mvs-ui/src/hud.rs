@@ -1277,7 +1277,7 @@ impl Hud {
         for e in events {
             self.event(w, e, now, real);
         }
-        self.observe_wheel();
+        self.observe_wheel(w);
         // BaseFighter AddPopTextToQueue / ApplyPopText: one text at a time per pawn, the next after the shown one's
         // lifetime.
         for q in &mut self.pop_queues {
@@ -1478,8 +1478,9 @@ impl Hud {
         }
     }
 
-    fn observe_wheel(&mut self) {
+    fn observe_wheel(&mut self, w: &World) {
         let Some(c) = &mut self.wheel_card else { return };
+        c.observe_combat(w, &self.setup);
         let seen = c.observe(self.wheel.as_ref());
         if seen.rolled {
             self.sounds.push(wheel::ROLL_SOUND.to_owned());
@@ -2384,8 +2385,14 @@ impl Hud {
             let Some(p) = at(k) else { continue };
             let i = k >> 1;
             if k & 1 == 1 {
+                let start = out.elements.len();
                 if self.tops[i].draw(fonts, out, p.x, p.y, dpi) {
                     self.drawn.push(Part::Top(i));
+                    if let Some(c) = &self.wheel_card
+                        && !f.ghosts.get(i).copied().unwrap_or(false)
+                    {
+                        c.draw_gauges(i, p, dpi, out.elements.len() > start, out);
+                    }
                 }
             } else if self.huds[i].draw(fonts, out, p.x, p.y, dpi) {
                 self.drawn.push(Part::Bottom(i));

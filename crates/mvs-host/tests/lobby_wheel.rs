@@ -56,8 +56,9 @@ fn the_option_reaches_the_state_and_the_set_up() {
     state.iter().for_each(|m| wheels(m, &mut found));
     assert!(!state.is_empty() && found.is_empty(), "a new lobby's state: {state:?}");
 
-    // a value that is no set of choices, or one outside the lists, is refused; choices are kept
-    let on = json!({ "on": true, "seconds": 15, "warn": 5, "chaos": 3, "two": true, "off": 1 });
+    // Leave out Giant and Seventh Heaven to check that the host keeps bits above 31.
+    let off = 1 | (1u64 << 41);
+    let on = json!({ "on": true, "seconds": 15, "warn": 5, "chaos": 3, "two": true, "off": off });
     say(&mut core, json!({ "t": "lobby.setOption", "key": "wheel", "value": 3 }));
     say(&mut core, json!({ "t": "lobby.setOption", "key": "wheel", "value": true }));
     let bad = json!({ "on": true, "seconds": 17, "warn": 5, "chaos": 3, "two": true, "off": 0 });
@@ -92,7 +93,8 @@ fn the_option_reaches_the_state_and_the_set_up() {
     });
     assert_eq!((&rule["seconds"], &rule["warn"]), (&json!(15), &json!(5)));
     assert_eq!((&rule["chaos"], &rule["two"]), (&json!("often"), &json!(true)));
-    // (the first of the list left out of the pool)
-    assert_eq!(rule["pool"].as_array().map(Vec::len), Some(mvs_mutators::ALL.len() - 1));
-    assert!(!rule["pool"].as_array().expect("a pool").contains(&json!(mvs_mutators::ALL[0].key)));
+    let pool = rule["pool"].as_array().expect("a pool");
+    assert_eq!(pool.len(), mvs_mutators::ALL.len() - 2);
+    assert!(!pool.contains(&json!("Mutator_Giant")));
+    assert!(!pool.contains(&json!("Chaos_SeventhHeaven")));
 }

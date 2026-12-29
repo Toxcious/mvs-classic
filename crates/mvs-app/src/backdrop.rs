@@ -604,6 +604,7 @@ impl BackdropHost {
         r.lava_at = None;
         r.wind_at = None;
         r.hole_at = None;
+        r.wheel_fx_at.clear();
         r.blackout_at = None;
         r.floor_decals.clear();
         r.set_component_meshes(&mvs_render::cmesh::ComponentMeshes::default());

@@ -7,11 +7,11 @@ use crate::element::MeshVertex;
 
 use super::{BAR_H, BAR_Y, BURST_TICKS, CardLine, GOLD, Plate, Rgba, Shown, TEXT_X, WHITE, blend};
 
-const INK: Rgba = [0.004, 0.009, 0.027, 1.0];
+pub(super) const INK: Rgba = [0.004, 0.009, 0.027, 1.0];
 const HUB: Rgba = [0.007, 0.014, 0.038, 1.0];
 const WEDGES: [Rgba; 3] = [[0.01, 0.62, 1.0, 1.0], [0.51, 0.065, 0.96, 1.0], [1.0, 0.19, 0.018, 1.0]];
 const NOTCH: f64 = TAU / 9.0;
-type Point = [f64; 2];
+pub(super) type Point = [f64; 2];
 
 /// What identifies a plate while the reel, timer and sounds are idle apart from the time bar.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -22,19 +22,19 @@ pub(super) struct Still {
     pub also: Option<usize>,
 }
 
-struct Badge {
-    centre: Point,
-    dpi: f64,
-    quads: Vec<[MeshVertex; 4]>,
+pub(super) struct Badge {
+    pub(super) centre: Point,
+    pub(super) dpi: f64,
+    pub(super) quads: Vec<[MeshVertex; 4]>,
 }
 
-fn radial([x, y]: Point, angle: f64, radius: f64) -> Point {
+pub(super) fn radial([x, y]: Point, angle: f64, radius: f64) -> Point {
     let (s, c) = angle.sin_cos();
     [x + radius * c, y + radius * s]
 }
 
 impl Badge {
-    fn quad(&mut self, points: [Point; 4], top: Rgba, bottom: Rgba) {
+    pub(super) fn quad(&mut self, points: [Point; 4], top: Rgba, bottom: Rgba) {
         let [cx, cy] = self.centre;
         let vertex =
             |[x, y]: Point, color| MeshVertex { pos: [cx + x * self.dpi, cy + y * self.dpi], uv: [0.0; 2], color };
@@ -106,7 +106,7 @@ impl Badge {
     }
 
     /// A disk with a pixel of falloff around the silhouette.
-    fn disk(&mut self, c: Point, r: f64, color: Rgba) {
+    pub(super) fn disk(&mut self, c: Point, r: f64, color: Rgba) {
         let clear = [color[0], color[1], color[2], 0.0];
         let mut a = [c[0] + r, c[1]];
         let mut edge = [a[0] + 1.0 / self.dpi, c[1]];

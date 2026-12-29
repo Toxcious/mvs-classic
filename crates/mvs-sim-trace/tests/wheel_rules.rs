@@ -10,7 +10,7 @@ use mvs_sim::{Event, InputState, Real, World};
 use mvs_sim_trace::harness::{self, Harness};
 
 /// The wheel's own rules and the pool's joins, in `mvs_mutators::ALL`'s order.
-const POOL: [&str; 15] = [
+const POOL: [&str; 20] = [
     "Mutator_GrowWithDamage",
     "Mutator_InstantKill",
     "Mutator_ShrinkBlastBoxLastPoint",
@@ -26,6 +26,11 @@ const POOL: [&str; 15] = [
     "Chaos_Flood",
     "Chaos_StormFlood",
     "Chaos_Blackout",
+    "Chaos_Revenge",
+    "Chaos_Overload",
+    "Chaos_ComboBreaker",
+    "Chaos_Pickpocket",
+    "Chaos_SeventhHeaven",
 ];
 
 fn at(key: &str) -> usize {
@@ -319,4 +324,206 @@ fn blackout_lifts_over_its_windows_last_ticks() {
     assert!((half - 0.5).abs() < 1e-6, "half lifted 12 ticks before the end: {half}");
     assert!(blackout_at(&h.w, left - 1.0).is_some_and(|f| f < 0.1), "lifted by the end");
     assert_eq!(blackout_at(&h.w, left), None, "gone at the end");
+}
+
+/// A light punch with fixed horizontal knockback so both launches can be compared at different damage.
+fn wheel_punch(w: &mut World, att: FighterId, vic: FighterId) {
+    use mvs_sim::combat::{DataEnum, HitPacket, hits};
+    use mvs_sim::fighter::moves::V2;
+    use mvs_sim::names::Name;
+    let id = w.flow.tick;
+    let p = HitPacket {
+        attack_id: Some(id),
+        attack_decay_type: Some(DataEnum::Value(5)),
+        damage: Some(5.0),
+        base_knock_back: Some(100.0),
+        knock_back_scaling: Some(0.0),
+        ..HitPacket::default()
+    };
+    hits::apply_hit(w, att, vic, &p, 0.0, id, Name::NONE, V2::default(), true, None);
+}
+
+#[test]
+fn revenge_expires_after_three_seconds_and_cannot_pay_twice_during_cooldown() {
+    let Some(mut h) = landed() else { return };
+    let (a, b) = (h.fighter(0), h.fighter(1));
+    change_to(&mut h.w, Some(at("Chaos_Revenge")));
+    h.w.fighter_mut(b).stats.damage = 30.0;
+    wheel_punch(&mut h.w, b, a);
+    idle(&mut h, 181);
+    wheel_punch(&mut h.w, a, b);
+    assert_eq!((damage(&h.w, a), damage(&h.w, b)), (5.0, 35.0), "too late");
+    idle(&mut h, 179);
+    wheel_punch(&mut h.w, b, a);
+    assert_eq!((damage(&h.w, a), damage(&h.w, b)), (35.0, 20.0), "5 plus 25, heal 15");
+    idle(&mut h, 30);
+    wheel_punch(&mut h.w, a, b);
+    idle(&mut h, 149);
+    let (before_a, before_b) = (damage(&h.w, a), damage(&h.w, b));
+    wheel_punch(&mut h.w, b, a);
+    assert_eq!((damage(&h.w, a), damage(&h.w, b)), (before_a + 5.0, before_b), "still on cooldown");
+}
+
+#[test]
+fn pickpocket_needs_an_active_dodge_and_can_steal_again_after_two_seconds() {
+    use mvs_sim::actors::ActorRef;
+    use mvs_sim::fighter::control::{attack_dodged, enable_invulnerability, try_dodge};
+    let Some(mut h) = landed() else { return };
+    let (a, b) = (h.fighter(0), h.fighter(1));
+    change_to(&mut h.w, Some(at("Chaos_Pickpocket")));
+    h.w.fighter_mut(b).stats.damage = 35.0;
+    let overlap = |w: &mut World, id| {
+        let tick = w.flow.tick;
+        assert!(attack_dodged(w, ActorRef::Fighter(a), b, id, 100.0, tick, Some(a), false));
+        (damage(w, a), damage(w, b))
+    };
+    enable_invulnerability(&mut h.w, b, true, false);
+    assert_eq!(overlap(&mut h.w, 1), (0.0, 35.0), "passive immunity");
+    enable_invulnerability(&mut h.w, b, false, false);
+    assert!(try_dodge(&mut h.w, b, true));
+    assert_eq!(overlap(&mut h.w, 2), (20.0, 15.0));
+    idle(&mut h, 119);
+    assert!(try_dodge(&mut h.w, b, true));
+    assert_eq!(overlap(&mut h.w, 3), (20.0, 15.0), "still on cooldown");
+    idle(&mut h, 1);
+    // A dodged stage pickup has no spawner. Steal from the fighter who threw it.
+    let name = h.w.lit("Item_Rock_C");
+    let def = mvs_sim::world::items::resolve_def(&h.w, None, "Item_Rock_C").unwrap();
+    let item = mvs_sim::world::items::spawn_world_item(&mut h.w, name, def, 0.0, 300.0).unwrap();
+    h.w.actors.items.get_mut(item).unwrap().owner = Some(a);
+    let tick = h.w.flow.tick;
+    assert!(attack_dodged(&mut h.w, ActorRef::Item(item), b, 4, 100.0, tick, None, false));
+    assert_eq!((damage(&h.w, a), damage(&h.w, b)), (40.0, 0.0), "heal stops at zero");
+}
+
+#[test]
+fn seventh_heaven_counts_both_fighters_direct_hits_and_triples_only_the_seventh_launch() {
+    let Some(mut h) = landed() else { return };
+    let (a, b) = (h.fighter(0), h.fighter(1));
+    change_to(&mut h.w, Some(at("Chaos_SeventhHeaven")));
+    let speed = |w: &World| w.fighter(b).hit.launch.as_ref().expect("a launch").vx.abs();
+    wheel_punch(&mut h.w, a, b);
+    let plain = speed(&h.w);
+    assert!(plain > 0.0);
+    // Damage without an attack must not advance the count.
+    mvs_sim::combat::hit::apply_direct_damage(&mut h.w, a, 2.0, Some(b));
+    for (att, vic) in [(b, a), (a, b), (b, a), (a, b), (b, a)] {
+        idle(&mut h, 30);
+        wheel_punch(&mut h.w, att, vic);
+    }
+    assert_eq!((damage(&h.w, a), damage(&h.w, b)), (17.0, 15.0));
+    idle(&mut h, 30);
+    wheel_punch(&mut h.w, a, b);
+    assert_eq!(damage(&h.w, b), 60.0);
+    assert_eq!(mvs_sim::world::wheel_combat::seventh(&h.w), Some((7, 0)));
+    assert!((speed(&h.w) / plain - 3.0).abs() < 0.001);
+    idle(&mut h, 30);
+    wheel_punch(&mut h.w, a, b);
+    assert_eq!(damage(&h.w, b), 65.0);
+    assert_eq!(speed(&h.w), plain);
+    change_to(&mut h.w, None);
+    assert!(mvs_sim::world::wheel_combat::seventh(&h.w).is_none());
+    change_to(&mut h.w, Some(at("Chaos_SeventhHeaven")));
+    assert_eq!(mvs_sim::world::wheel_combat::seventh(&h.w).unwrap().0, 0);
+}
+
+#[test]
+fn overload_blasts_a_nearby_opponent_at_forty_damage_dealt() {
+    use mvs_sim::combat::hit::apply_direct_damage;
+
+    let Some(mut h) = landed() else { return };
+    let (a, b) = (h.fighter(0), h.fighter(1));
+    change_to(&mut h.w, Some(at("Chaos_Overload")));
+    h.w.fighter_mut(a).body.x = -100.0;
+    h.w.fighter_mut(b).body.x = 100.0;
+    apply_direct_damage(&mut h.w, b, 39.0, Some(a));
+    h.step_recorded();
+    assert_eq!(damage(&h.w, b), 39.0);
+    assert_eq!(mvs_sim::world::wheel_combat::gauges(&h.w, a).charge, 39.0 / 40.0);
+    // The blast earns offstage credit even if no earlier hit named the attacker.
+    let x = mvs_sim::math::narrow(h.w.stage.ground.right) + 600.0;
+    for (f, dx) in [(a, 0.0), (b, 200.0)] {
+        mvs_sim::fighter::set_grounded(&mut h.w, f, false);
+        h.w.fighter_mut(f).body.x = x + dx;
+    }
+    apply_direct_damage(&mut h.w, b, 1.0, Some(a));
+    h.step_recorded();
+    assert_eq!((damage(&h.w, a), damage(&h.w, b)), (0.0, 70.0));
+    assert!(h.w.fighter(b).attackers.last_attacker_off_ledge);
+    assert_eq!(h.w.fighter(b).attackers.most_recent_attacker, Some(a));
+    assert!(h.w.fighter(b).hit.launch.as_ref().is_some_and(|l| l.vx > 0.0), "outward launch");
+}
+
+#[test]
+fn combo_breaker_counts_only_the_last_two_seconds_and_rearms_after_five() {
+    use mvs_sim::combat::hit::apply_direct_damage;
+    use mvs_sim::fighter::invulnerable;
+
+    let Some(mut h) = landed() else { return };
+    let (a, b) = (h.fighter(0), h.fighter(1));
+    change_to(&mut h.w, Some(at("Chaos_ComboBreaker")));
+    h.w.fighter_mut(a).body.x = -100.0;
+    h.w.fighter_mut(b).body.x = 100.0;
+    apply_direct_damage(&mut h.w, b, 5.0, Some(a));
+    idle(&mut h, 60);
+    apply_direct_damage(&mut h.w, b, 12.0, Some(a));
+    idle(&mut h, 60);
+    apply_direct_damage(&mut h.w, b, 5.0, Some(a));
+    idle(&mut h, 59);
+    assert_eq!(damage(&h.w, a), 0.0, "the first five expired");
+    apply_direct_damage(&mut h.w, b, 1.0, Some(a));
+    h.step_recorded();
+    assert_eq!((damage(&h.w, a), damage(&h.w, b)), (25.0, 23.0));
+    assert!(h.w.fighter(a).hit.launch.as_ref().is_some_and(|l| l.vx < 0.0));
+    idle(&mut h, 43);
+    assert!(invulnerable(&h.w, b));
+    idle(&mut h, 2);
+    assert!(!invulnerable(&h.w, b));
+    idle(&mut h, 252);
+    apply_direct_damage(&mut h.w, b, 18.0, Some(a));
+    h.step_recorded();
+    assert!(!invulnerable(&h.w, b), "still on cooldown");
+    idle(&mut h, 2);
+    apply_direct_damage(&mut h.w, b, 18.0, Some(a));
+    h.step_recorded();
+    assert!(invulnerable(&h.w, b), "ready again");
+    mvs_sim::fighter::control::enable_invulnerability_raw(&mut h.w, b);
+    change_to(&mut h.w, None);
+    assert_eq!(h.w.fighter(b).invuln.invuln_count, 1, "only the other protection survives");
+}
+
+#[test]
+fn two_at_once_neither_blast_triggers_the_other() {
+    use mvs_sim::combat::hit::apply_direct_damage;
+    use mvs_sim::world::wheel::wheel_latent;
+
+    let Some(mut h) = landed() else { return };
+    let (a, b) = (h.fighter(0), h.fighter(1));
+    let wheel = h.w.wheel.as_mut().expect("a wheel");
+    wheel.next = i32::try_from(at("Chaos_Overload")).unwrap();
+    wheel.also_next = i32::try_from(at("Chaos_ComboBreaker")).unwrap();
+    wheel.change_at = h.w.flow.tick;
+    wheel_latent(&mut h.w);
+    h.w.fighter_mut(a).body.x = -100.0;
+    h.w.fighter_mut(b).body.x = 100.0;
+    apply_direct_damage(&mut h.w, a, 15.0, Some(b));
+    for _ in 0..2 {
+        apply_direct_damage(&mut h.w, b, 15.0, Some(a));
+        idle(&mut h, 121);
+    }
+    // A seek between charges must restore both players' meters, even after leaving the window.
+    let saved = h.record();
+    change_to(&mut h.w, None);
+    let load = mvs_sim_trace::load_frame(&mut h.w, &h.book, &saved);
+    assert!(!load.misses.iter().any(|m| m.contains("wheel")), "{:?}", load.misses);
+    // A reaches 40 dealt, but B took only 10 recently. Overload's 30 must not set off Combo Breaker.
+    apply_direct_damage(&mut h.w, b, 10.0, Some(a));
+    idle(&mut h, 2);
+    assert_eq!((damage(&h.w, a), damage(&h.w, b)), (15.0, 70.0));
+    assert!(!mvs_sim::fighter::invulnerable(&h.w, b));
+    // B now breaks the combo. The 25 from that blast must not top up B's 15 to a second Overload.
+    apply_direct_damage(&mut h.w, b, 8.0, Some(a));
+    idle(&mut h, 2);
+    assert_eq!((damage(&h.w, a), damage(&h.w, b)), (40.0, 78.0));
+    assert!(mvs_sim::fighter::invulnerable(&h.w, b));
 }

@@ -31,6 +31,7 @@ pub mod stage_query;
 pub mod starts;
 pub mod wall_bp;
 pub mod wheel;
+pub mod wheel_combat;
 pub mod wheel_events;
 pub mod winter;
 

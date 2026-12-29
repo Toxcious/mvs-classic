@@ -263,6 +263,9 @@ pub struct Renderer {
     pub wind_at: Option<crate::wind::WindAt>,
     hole: Option<crate::hole::Hole>,
     pub hole_at: Option<crate::hole::HoleAt>,
+    /// The Chaos Wheel's combat effects. The app supplies only the pulses still visible this frame.
+    wheel_fx: Option<crate::look::Look>,
+    pub wheel_fx_at: Vec<crate::wheel_fx::Pulse>,
     /// (the port's own) Blackout's look (`load_blackout`: a match whose rules may turn it on) and its dark and pools
     /// this frame (None: not drawn).
     blackout: Option<crate::blackout::Blackout>,
@@ -553,6 +556,8 @@ impl Renderer {
             wind_at: None,
             hole: None,
             hole_at: None,
+            wheel_fx: None,
+            wheel_fx_at: Vec::new(),
             blackout: None,
             blackout_at: None,
             ko_zoom: None,
@@ -1700,6 +1705,13 @@ impl Renderer {
             wind.look.draw(&fr)?;
         }
         self.timer.mark(gpu, "looks");
+        if !menu
+            && !self.wheel_fx_at.is_empty()
+            && let Some(look) = &mut self.wheel_fx
+        {
+            crate::wheel_fx::draw(look, &fr, &self.wheel_fx_at)?;
+            self.timer.mark(gpu, "wheel combat");
+        }
         // The impact pass precedes Blackout so it cannot reveal a fighter outside a light pool.
         if let (false, Some(impact), Some(look)) = (menu, self.ko_zoom, &mut self.ko_zoom_look) {
             look.file.params[0] = impact;
@@ -1821,6 +1833,14 @@ impl Renderer {
     pub fn load_ko_zoom(&mut self) -> Result<()> {
         if self.ko_zoom_look.is_none() {
             self.ko_zoom_look = Some(crate::ko_zoom::load(&self.gpu, &self.assets)?);
+        }
+        Ok(())
+    }
+
+    /// Load the combat marks and shockwaves before a match that could draw them.
+    pub fn load_wheel_fx(&mut self) -> Result<()> {
+        if self.wheel_fx.is_none() {
+            self.wheel_fx = Some(crate::wheel_fx::load(&self.gpu, &self.assets)?);
         }
         Ok(())
     }

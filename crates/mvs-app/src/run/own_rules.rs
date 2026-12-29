@@ -3,6 +3,28 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+/// Leave the splash at the hit. Interpolate the fighter separately so the shield and healing travel with them.
+pub(super) fn wheel_pulses(w: &World, alpha: f32, pulses: &mut Vec<mvs_render::wheel_fx::Pulse>) {
+    let Some(wheel) = &w.wheel else { return };
+    for c in &wheel.combat.cues {
+        let slot = usize::try_from(c.slot).expect("a player slot");
+        let f = w.fighter(w.players[slot]);
+        if f.life.dead > 0.0 {
+            continue;
+        }
+        let b = &f.body;
+        let x = b.prev_x + (b.x - b.prev_x) * alpha;
+        let y = b.prev_y + (b.y - b.prev_y) * alpha;
+        let age = (mvs_sim::real(w.flow.tick - c.tick) + alpha - 1.0).max(0.0);
+        pulses.push(mvs_render::wheel_fx::Pulse {
+            kind: c.kind,
+            origin: [-c.x, c.y],
+            fighter: [-x, y],
+            age: age * mvs_sim::consts::DT,
+        });
+    }
+}
+
 /// The port's own Rising Lava as drawn this frame: its surface between the last two ticks, None while it is off or
 /// at rest on the blast box's bottom.
 pub(super) fn lava_at(w: &World, alpha: f32, time: f32) -> Option<mvs_render::lava::LavaAt> {

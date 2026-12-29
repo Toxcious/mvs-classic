@@ -21,8 +21,7 @@ pub enum Tier {
 pub struct Mutator {
     pub key: &'static str,
     pub tier: Tier,
-    /// Played only on the wheel: an event at a window's start, or a rule that needs the window's end. The Mutators
-    /// row of a custom game and the Lab does not offer it.
+    /// Played only on the wheel. The Mutators row of a custom game and the Lab does not offer it.
     pub wheel_only: bool,
 }
 
@@ -76,6 +75,11 @@ pub const ALL: &[Mutator] = &[
     wheel_only("Chaos_BodySwap", Tier::Chaos),
     // (a picture of the port's own, for a window: a whole match in the dark is no match to watch)
     wheel_only("Chaos_Blackout", Tier::Wild),
+    wheel_only("Chaos_Revenge", Tier::Mild),
+    wheel_only("Chaos_Overload", Tier::Wild),
+    wheel_only("Chaos_ComboBreaker", Tier::Wild),
+    wheel_only("Chaos_Pickpocket", Tier::Wild),
+    wheel_only("Chaos_SeventhHeaven", Tier::Chaos),
 ];
 
 /// The list's index of `key`.

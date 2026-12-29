@@ -52,6 +52,7 @@ pub mod translucency;
 pub mod view;
 pub mod warm;
 pub mod weather;
+pub mod wheel_fx;
 pub mod wind;
 pub mod winter;
 

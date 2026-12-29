@@ -253,6 +253,10 @@ impl MatchLoop {
         renderer.lava_at = lava_at(&self.world, alpha, game as f32);
         renderer.wind_at = wind_at(&self.world, alpha, game as f32);
         renderer.hole_at = hole_at(&self.world, alpha, game as f32);
+        renderer.wheel_fx_at.clear();
+        if zoom.is_none() {
+            wheel_pulses(&self.world, alpha, &mut renderer.wheel_fx_at);
+        }
         renderer.blackout_at = mvs_view::blackout::blackout(&self.world, &self.poser, alpha);
         renderer.flood_at = flood_at(&self.world, alpha, game as f32);
         renderer.winter_at = winter_at(&self.world, alpha, game as f32);
