@@ -21,7 +21,9 @@ beta (`docs/development.md`):
 
 ```powershell
 cargo dev baseline        # before your change, on a clean checkout: records every match from your store
-cargo dev trace           # after it: steps every match again and compares
+cargo dev trace --list --changed  # show which recordings the diff selects
+cargo dev trace --changed         # compare those matches
+cargo dev trace --all             # compare every trace in the folder
 ```
 
 The recordings hold the beta's numbers, so they are never in the repo: you record your own (the baseline) and compare
@@ -90,8 +92,9 @@ effect (a different stop, a different first frame). The note a match starts from
    over it. Record it at a commit you trust, before your change.
 2. Make the change. `cargo dev trace` (the kept set), or `cargo dev trace --all`, or `cargo dev trace --changed`
    (the matches the diff can reach; see "Coverage map").
-3. Read each line. `<name>: same (<n> ticks)` is good. `<name>: differs at tick <n>` is followed by up to three
-   difference lines (below). Exit code: 0 all same, 1 a difference, 2 an error.
+3. Check how many matches ran. `<name>: same (<n> ticks)` reports a match. `<name>: differs at tick <n>` is
+   followed by up to three difference lines. The runner exits with 1 for a difference and 2 for an error.
+   A successful comparison, a list and a skip all exit with 0. Only a comparison checks the sim.
 4. A change meant to change a match: read what it moved, then `cargo dev baseline --replace` at the new commit.
 
 ### Read a difference and find the code
@@ -176,20 +179,19 @@ default to `MVS_TRACES`, else `.scratch/traces`: give them `--traces .scratch/ba
 | `--bot-log <dir>` | each match stepped as a plain run steps it, nothing compared; its bots' log written to `<dir>/<name>.botlog` | the frames stepped and the thinks logged |
 | `--record <dir>` | each match of `matches.json` (or those `--match` names) stepped from its definition on the store's data and written to `<dir>/<name>.trace` | the ticks recorded and why it stopped |
 
-The options:
-- `--match <name>` can be repeated. Without it the run checks the kept set (below, "Coverage map") and the traces
-  the map does not know; `--all` checks every trace of the folder; `--changed [<rev>]` the matches a diff reaches.
-  `--match`, `--changed` and `--all` exclude each other.
-- `--changed [<rev>]` picks the matches whose sim code `git diff <rev>` changes (the working tree and untracked
-  files included; `<rev>` defaults to HEAD's merge base with `main`), prints them and why on one line, and runs
-  them as a plain run does. A changed line counts in the innermost function of the map that holds it; a line between
-  functions (a type, a constant, an attribute) counts for every function of its file; a hunk of comments and blank
-  lines counts for none. It falls back to the default set, saying why, for a sim file the map does not hold (a new
-  file), a change to the record or the trace tools (`mvs-trace`, `mvs-sim-trace`'s source), to a sim crate's
-  manifest or proc macro (`mvs-sim-derive`), to the workspace's `Cargo.toml` or `Cargo.lock`, or a file changed
-  between `<rev>` and the map's commit when the map is not the older of the two (its lines cannot be placed). A
-  change only outside the sim's crates and the trace tools, or only in code no match runs, runs nothing and says so.
-  A trace the map does not know is added to every pick.
+The runner reports whether the build supports custom fighters, why it selected the matches and how many it
+checked. A recording can use only built-in fighters even when support is enabled. Check the count against the
+expected set, especially with a partial baseline. The runner reports missing mapped matches and uses the
+available ones. An empty selection or a comparison that checks no ticks fails.
+
+- `--list` prints one selected name per line without reading trace contents or opening the store. It needs the
+  trace folder and works with any replay selector. It cannot be used with `--record`.
+- Use one selector. Repeat `--match <name>` for specific matches. A missing name is an error. `--all` checks
+  every trace in the folder. The default checks the kept set plus recordings absent from the coverage map.
+- `--changed [<rev>]` uses the working tree diff against the revision, including untracked files. The revision
+  defaults to HEAD's merge base with `main`. On clean main, supply the revision before your change.
+  An unrelated diff skips replay and says why. For relevant changes the runner adds recordings absent from the
+  map. If no recording covers your change, use a focused test.
 - `--jobs <n>` sets the matches run at once. The default is half the available threads. A positive `MVS_MAX_THREADS`
   from the launcher replaces that default, up to the available threads. The default falls further if the jobs' peak
   memory (`machine::JOB_BYTES` each) would pass a quarter of physical memory. In a build slot the result also caps
@@ -276,11 +278,15 @@ Each has a `//!` header with its options. They run headless on the dev store and
 `coverage/kept.txt` is the default set: a greedy cover over the code regions the matches run, so each kept match
 runs a region no other kept match runs. Both are line numbers and match names only.
 
-The map is made by an instrumented run with a script that is not part of the public repo. You cannot remake it, and
-two things follow. A match you add is not in it; it is added to every default run and every `--changed` pick. And
-`--changed` places a diff by lines at the map's commit: when that commit is not in your clone's history, or a file
-changed since it, `--changed` says why and runs the default set instead of narrowing. `cargo dev trace` (the default
-set) and `--all` always work.
+The map comes from an instrumented run with a script outside the public repo. `--changed` uses each changed line's
+innermost mapped function. Lines between functions count for every function in the file. Hunks with only blank
+lines or `//` comments in mapped source files are ignored. If a file changed between an older map and the chosen
+revision, the selector compares both sides against the map. This can widen the selection.
+
+A source file absent from the map, a change the selector cannot place, or a change to the record, trace tools,
+sim data, proc macros or build selects every available trace and reports why. This includes runtime dependencies
+such as `mvs-mutators`, `mvs-stage`, `mvs-protocol` and `mvs-script` when the map predates their coverage.
+Running every recording still leaves branches that none of them exercise.
 
 ## What a load leaves
 - **Events.** A frame's events are the step's output. The loaded ones are returned, not put in the World.

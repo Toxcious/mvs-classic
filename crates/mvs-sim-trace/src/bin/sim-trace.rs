@@ -53,6 +53,7 @@ struct Args {
     matches: Vec<String>,
     /// `--all`: every trace of the folder, not the kept set.
     all: bool,
+    list: bool,
     /// `--changed [<rev>]`: the revision, or none for the default.
     changed: Option<Option<String>>,
     from: usize,
@@ -68,7 +69,7 @@ struct Args {
 
 const USAGE: &str = "usage: sim-trace [--seeded [--from <tick>] [--show <n>] | --round-trip | --bot-log <dir> | \
                      --record <dir>] \
-                     [--match <name>... | --changed [<rev>] | --all] \
+                     [--list] [--match <name>... | --changed [<rev>] | --all] \
                      [--until <tick>] [--out <dir>] [--traces <dir>] [--fields <n>] [--owner <module|file>] \
                      [--not <path>]... [--stage-b] [--all-paths] [--ignore-header] [--jobs <n>] [--help]";
 
@@ -85,11 +86,12 @@ modes:
                       data and written to <dir>/<name>.trace: a baseline, made before a change, that a plain
                       run with --traces <dir> compares with after it (takes --match and --jobs only)
 options:
+  --list              print selected match names without opening the store or reading the traces
   --match <name>      run this match only (repeatable)
   --changed [<rev>]   the matches whose sim code git diff <rev> (the working tree included) changes, by the
                       coverage map (crates/mvs-sim-trace/coverage); rev defaults to HEAD's merge base with main.
-                      Prints what it picked and why; a change the map cannot place, or one to the record, the
-                      trace tools or a manifest, runs the default set; one outside the sim runs nothing
+                      Changes the map cannot place and changes to the record, trace tools or build select
+                      every available trace. No relevant code change skips replay and says why.
   --all               every trace of the folder
                       (none of the three: the kept set, coverage/kept.txt, and the traces the map lacks)
   --until <tick>      stop a match there
@@ -120,6 +122,7 @@ fn args() -> Result<Args, String> {
         mode: Mode::Run,
         matches: Vec::new(),
         all: false,
+        list: false,
         changed: None,
         from: 0,
         until: None,
@@ -132,15 +135,22 @@ fn args() -> Result<Args, String> {
         jobs: mvs_sim_trace::machine::default_jobs(),
     };
     let mut it = std::env::args().skip(1).peekable();
+    let mut record_options = true;
     while let Some(s) = it.next() {
+        record_options &= matches!(s.as_str(), "--record" | "--match" | "--jobs");
+        if a.mode != Mode::Run && matches!(s.as_str(), "--record" | "--seeded" | "--round-trip" | "--bot-log") {
+            return Err("choose one mode from --record, --seeded, --round-trip and --bot-log".to_owned());
+        }
         if s == "--changed" {
             a.changed = Some(it.next_if(|r| !r.starts_with("--")));
             continue;
         }
-        let mut val = |what: &str| it.next().ok_or(format!("{s} needs {what}"));
+        let mut val =
+            |what: &str| it.next_if(|v| !v.starts_with("--") && !v.is_empty()).ok_or(format!("{s} needs {what}"));
         match s.as_str() {
             "--match" => a.matches.push(val("a match name")?),
             "--all" => a.all = true,
+            "--list" => a.list = true,
             "--until" => a.until = Some(val("a tick")?.parse().map_err(|_| "bad --until")?),
             // (ticks are printed from 1: tick t is frame t - 1)
             "--from" => a.from = val("a tick")?.parse::<usize>().map_err(|_| "bad --from")?.saturating_sub(1),
@@ -206,15 +216,7 @@ fn args() -> Result<Args, String> {
     {
         return Err("--owner, --stage-b, --not and --out do not apply to --bot-log (it compares nothing)".to_owned());
     }
-    if matches!(a.mode, Mode::Record(_))
-        && (a.all
-            || a.changed.is_some()
-            || a.until.is_some()
-            || a.out.is_some()
-            || !a.filter.owner.is_empty()
-            || !a.filter.not.is_empty()
-            || a.ignore_header)
-    {
+    if matches!(a.mode, Mode::Record(_)) && !record_options {
         return Err("--record takes --match and --jobs only (it records every match by default)".to_owned());
     }
     if a.mode != Mode::Seeded && (a.from > 0 || a.show != 3) {
@@ -241,12 +243,25 @@ fn main() -> ExitCode {
 /// Whether every match was the same.
 fn main_() -> Result<bool, String> {
     let a = args()?;
+    let custom = cfg!(any(feature = "custom-fighters", feature = "package-parity"));
+    eprintln!("sim-trace: custom-fighters support {}", if custom { "enabled" } else { "disabled" });
     mvs_sim_trace::machine::lower_priority();
     let started = std::time::Instant::now();
     if let Mode::Record(out) = &a.mode {
         return record_all(&a, out, &open_store()?, started);
     }
     let Some(list) = chosen(&a)? else { return Ok(true) };
+    if list.is_empty() {
+        return Err(format!("selected 0 traces in {} ({})", a.traces.display(), run::RECORD_HINT));
+    }
+    eprintln!("sim-trace: selected {} traces in {}", list.len(), a.traces.display());
+    if a.list {
+        for (name, _) in list {
+            println!("{name}");
+        }
+        eprintln!("sim-trace: --list only, checked 0 matches");
+        return Ok(true);
+    }
     let store = open_store()?;
     for o in a.out.iter().chain(match &a.mode {
         Mode::BotLog(d) => Some(d),
@@ -260,8 +275,9 @@ fn main_() -> Result<bool, String> {
     let mut order: Vec<usize> = (0..list.len()).collect();
     order.sort_by_key(|&i| std::cmp::Reverse(std::fs::metadata(&list[i].1).map_or(0, |m| m.len())));
     let next = AtomicUsize::new(0);
-    let (tx, rx) = mpsc::channel::<(usize, Result<(String, bool), String>)>();
+    let (tx, rx) = mpsc::channel::<(usize, Result<Replay, String>)>();
     let mut all_same = true;
+    let mut checked = 0;
     let mut first_err = None;
     std::thread::scope(|sc| {
         for _ in 0..jobs {
@@ -278,15 +294,16 @@ fn main_() -> Result<bool, String> {
         }
         drop(tx);
         // Printed in the list's order as each next one is done.
-        let mut done: Vec<Option<Result<(String, bool), String>>> = (0..list.len()).map(|_| None).collect();
+        let mut done: Vec<Option<Result<Replay, String>>> = (0..list.len()).map(|_| None).collect();
         let mut shown = 0;
         for (i, r) in rx {
             done[i] = Some(r);
             while let Some(r) = done.get_mut(shown).and_then(Option::take) {
                 match r {
-                    Ok((out, same)) => {
-                        print!("{out}");
-                        all_same &= same;
+                    Ok(r) => {
+                        print!("{}", r.output);
+                        all_same &= r.ok;
+                        checked += usize::from(r.checked);
                     }
                     Err(e) => {
                         first_err.get_or_insert(e);
@@ -296,11 +313,19 @@ fn main_() -> Result<bool, String> {
             }
         }
     });
+    let peak = mvs_sim_trace::machine::peak_memory().map_or(String::new(), |b| format!(", peak memory {} MB", b >> 20));
+    let action = if matches!(a.mode, Mode::BotLog(_)) { "logged" } else { "checked" };
+    eprintln!(
+        "sim-trace: {action} {checked} of {} selected matches, {jobs} jobs, {:.1} s{peak}",
+        list.len(),
+        started.elapsed().as_secs_f64()
+    );
     if let Some(e) = first_err {
         return Err(e);
     }
-    let peak = mvs_sim_trace::machine::peak_memory().map_or(String::new(), |b| format!(", peak memory {} MB", b >> 20));
-    eprintln!("sim-trace: {} matches, {jobs} jobs, {:.1} s{peak}", list.len(), started.elapsed().as_secs_f64());
+    if checked == 0 && all_same {
+        return Err("no ticks checked in the selected matches".to_owned());
+    }
     Ok(all_same)
 }
 
@@ -326,7 +351,7 @@ fn record_all(a: &Args, out: &Path, store: &mvs_store::Store, started: std::time
     let jobs = a.jobs.min(list.len()).max(1);
     let next = AtomicUsize::new(0);
     let (tx, rx) = mpsc::channel::<(usize, String, bool)>();
-    let mut ok = true;
+    let mut written = 0;
     std::thread::scope(|sc| {
         for _ in 0..jobs {
             let tx = tx.clone();
@@ -356,73 +381,84 @@ fn record_all(a: &Args, out: &Path, store: &mvs_store::Store, started: std::time
             done[i] = Some((line, good));
             while let Some((line, good)) = done.get_mut(shown).and_then(Option::take) {
                 print!("{line}");
-                ok &= good;
+                written += usize::from(good);
                 shown += 1;
             }
         }
     });
     eprintln!(
-        "sim-trace: {} matches recorded into {}, {jobs} jobs, {:.1} s",
+        "sim-trace: recorded {written} of {} selected matches into {}, {jobs} jobs, {:.1} s",
         list.len(),
         out.display(),
         started.elapsed().as_secs_f64()
     );
-    Ok(ok)
+    Ok(written > 0 && written == list.len())
 }
 
-/// The traces the run checks (`--match`, `--changed`, `--all` or the default set), or `None` when `--changed`
-/// picked none. What `--changed` and the default set chose is printed on stderr.
+/// Only an unrelated diff may skip replay. A code change with no known coverage can still use new traces.
 fn chosen(a: &Args) -> Result<Option<Vec<(String, PathBuf)>>, String> {
-    let empty = || format!("no traces in {} ({})", a.traces.display(), run::RECORD_HINT);
     if !a.matches.is_empty() || a.all {
-        let list = run::traces(&a.traces, &a.matches)?;
-        return if list.is_empty() { Err(empty()) } else { Ok(Some(list)) };
-    }
-    let all = run::traces(&a.traces, &[])?;
-    if all.is_empty() {
-        return Err(empty());
+        let why = if a.all { "--all, every available trace" } else { "--match, named traces only" };
+        eprintln!("sim-trace: {why}");
+        return run::traces(&a.traces, &a.matches).map(Some);
     }
     let dir = coverage::dir();
     let map = coverage::Map::read(&dir.join("map.txt"))?;
-    // (a trace the map does not know is new since the map: neither its reach nor its share of the cover is known)
-    let unmapped: Vec<&String> = all.iter().map(|(n, _)| n).filter(|n| !map.matches.contains(n)).collect();
-    let new = if unmapped.is_empty() { String::new() } else { format!(" and {} the map lacks", unmapped.len()) };
-    let kept = coverage::read_kept(&dir.join("kept.txt"))?;
-    let default = |why: &str| {
-        let list: Vec<(String, PathBuf)> =
-            all.iter().filter(|(n, _)| kept.contains(n) || unmapped.contains(&n)).cloned().collect();
-        eprintln!(
-            "sim-trace: {why}the kept set, {} of {} traces{new} (--all runs every one)",
-            list.len() - unmapped.len(),
-            all.len()
-        );
-        list
+    let wanted = if let Some(rev) = &a.changed {
+        let rev = rev.clone().unwrap_or_else(|| coverage::default_rev(&map));
+        match coverage::changed(&rev, &map)? {
+            Pick::Nothing(why) => {
+                eprintln!("sim-trace --changed: skipped, selected 0 and checked 0 matches ({why})");
+                return Ok(None);
+            }
+            Pick::All(why) => {
+                eprintln!("sim-trace --changed: every available trace ({why})");
+                return run::traces(&a.traces, &[]).map(Some);
+            }
+            Pick::Matches(picked, why) => {
+                eprintln!("sim-trace --changed: {} mapped matches reach the changes {why}", picked.len());
+                picked.into_iter().map(|i| map.matches[i].clone()).collect()
+            }
+        }
+    } else {
+        eprintln!("sim-trace: the kept set plus new traces (--all runs every trace)");
+        coverage::read_kept(&dir.join("kept.txt"))?
     };
-    let Some(rev) = &a.changed else { return Ok(Some(default(""))) };
-    let rev = rev.clone().unwrap_or_else(|| coverage::default_rev(&map));
-    match coverage::changed(&rev, &map)? {
-        Pick::Nothing(why) => {
-            eprintln!("sim-trace --changed: {why}: no match to run");
-            Ok(None)
-        }
-        Pick::Default(why) => Ok(Some(default(&format!("--changed: {why}: ")))),
-        Pick::Matches(picked, why) => {
-            let names: Vec<&String> = picked.iter().map(|&i| &map.matches[i]).collect();
-            let list: Vec<(String, PathBuf)> =
-                all.iter().filter(|(n, _)| names.contains(&n) || unmapped.contains(&n)).cloned().collect();
-            eprintln!(
-                "sim-trace --changed: {} of {} matches{new} reach the code changed {why}: {}",
-                names.len(),
-                map.matches.len(),
-                list.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(" ")
-            );
-            Ok(Some(list))
-        }
-    }
+    let mut files = run::traces(&a.traces, &[])?;
+    keep_selected(&mut files, &map, &wanted)?;
+    Ok(Some(files))
 }
 
-/// One match's lines and whether it was the same.
-fn one(name: &str, path: &Path, a: &Args, store: &mvs_store::Store) -> Result<(String, bool), String> {
+/// Keep available selections and every trace added since the map.
+fn keep_selected(files: &mut Vec<(String, PathBuf)>, map: &coverage::Map, wanted: &[String]) -> Result<(), String> {
+    let mut new = 0;
+    files.retain(|(name, _)| {
+        if map.matches.contains(name) {
+            wanted.contains(name)
+        } else {
+            new += 1;
+            true
+        }
+    });
+    let found = files.len() - new;
+    eprintln!("sim-trace: found {found} of {} requested mapped matches and {new} new traces", wanted.len());
+    if files.is_empty() {
+        return Err(if wanted.is_empty() {
+            "no mapped match covers the change. Use a focused test or name a trace with --match".to_owned()
+        } else {
+            format!("selected 0 traces. None of the requested recordings are available ({})", run::RECORD_HINT)
+        });
+    }
+    Ok(())
+}
+
+struct Replay {
+    output: String,
+    ok: bool,
+    checked: bool,
+}
+
+fn one(name: &str, path: &Path, a: &Args, store: &mvs_store::Store) -> Result<Replay, String> {
     let mut o = String::new();
     let mut same = true;
     let t = Trace::read(path).map_err(|e| e.to_string())?;
@@ -438,10 +474,10 @@ fn one(name: &str, path: &Path, a: &Args, store: &mvs_store::Store) -> Result<(S
         }
         let _ = writeln!(o, "    (after an import, record the baseline again: sim-trace --record <dir>)");
         if !a.ignore_header {
-            return Ok((o, false));
+            return Ok(Replay { output: o, ok: false, checked: false });
         }
     }
-    match &a.mode {
+    let checked = match &a.mode {
         Mode::Run => {
             let c = run::run_match(&t, store, a.until, &a.filter, 1, a.out.is_some())?;
             if let (Some(o), Some(bytes)) = (&a.out, &c.trace) {
@@ -465,6 +501,7 @@ fn one(name: &str, path: &Path, a: &Args, store: &mvs_store::Store) -> Result<(S
                     );
                 }
             }
+            c.ticks > 0
         }
         Mode::Seeded => {
             let c = run::seeded(&t, store, a.from, a.until, &a.filter, a.show)?;
@@ -476,6 +513,7 @@ fn one(name: &str, path: &Path, a: &Args, store: &mvs_store::Store) -> Result<(S
             }
             let _ = writeln!(o, "{}", scope(&a.filter));
             print_checked(&mut o, &t, &c, a.fields)?;
+            c.ticks > c.blocked
         }
         Mode::RoundTrip => {
             let rt = run::round_trip(&t, store, a.until)?;
@@ -490,6 +528,7 @@ fn one(name: &str, path: &Path, a: &Args, store: &mvs_store::Store) -> Result<(S
             print_paths(&mut o, "    differing", &rt.paths, a.fields);
             print_paths(&mut o, "    not loaded", &rt.misses, a.fields);
             print_paths(&mut o, "    not written", &rt.unmapped, a.fields);
+            rt.frames > 0
         }
         Mode::BotLog(dir) => {
             let l = mvs_sim_trace::bot_log::bot_log(&t, store, a.until)?;
@@ -500,10 +539,11 @@ fn one(name: &str, path: &Path, a: &Args, store: &mvs_store::Store) -> Result<(S
                 same = false;
                 let _ = writeln!(o, "    frame {i}: panicked: {e}");
             }
+            true
         }
         Mode::Record(_) => unreachable!("--record runs from record_all"),
-    }
-    Ok((o, same))
+    };
+    Ok(Replay { output: o, ok: same, checked })
 }
 
 fn scope(f: &Filter) -> String {
@@ -579,5 +619,24 @@ fn print_paths(o: &mut String, what: &str, m: &indexmap::IndexMap<String, usize>
     }
     if v.len() > n {
         let _ = writeln!(o, "{what} ... {} more", v.len() - n);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_partial_baseline_cannot_pass_an_empty_selection() {
+        let map = coverage::Map::parse("commit abc\nmatch a 10\nmatch b 20\n").unwrap();
+        let trace = |name: &str| (name.to_owned(), PathBuf::from(format!("{name}.trace")));
+        assert!(keep_selected(&mut vec![trace("a")], &map, &["b".to_owned()]).is_err());
+        assert!(keep_selected(&mut vec![trace("a")], &map, &[]).is_err());
+
+        let mut files = vec![trace("a"), trace("b"), trace("new")];
+        keep_selected(&mut files, &map, &["a".to_owned()]).unwrap();
+        assert_eq!(files, [trace("a"), trace("new")]);
+        keep_selected(&mut files, &map, &[]).unwrap();
+        assert_eq!(files, [trace("new")]);
     }
 }

@@ -8,9 +8,19 @@ use std::process::Command;
 
 use indexmap::{IndexMap, IndexSet};
 
-/// The crates the sim's run reaches (`mvs-sim` and the workspace crates it depends on): their `src/*.rs` lines are
-/// in the map.
-pub const SIM_CRATES: &[&str] = &["mvs-sim", "mvs-math", "mvs-data", "mvs-anim", "mvs-collision", "mvs-store"];
+/// Runtime dependencies of the sim and replay setup. The coverage generator reads this list too.
+pub const SIM_CRATES: &[&str] = &[
+    "mvs-sim",
+    "mvs-math",
+    "mvs-data",
+    "mvs-anim",
+    "mvs-collision",
+    "mvs-store",
+    "mvs-mutators",
+    "mvs-stage",
+    "mvs-protocol",
+    "mvs-script",
+];
 
 /// The sim's proc macros: no line of theirs runs in a match, so a change to one reaches every match.
 const SIM_MACROS: &[&str] = &["mvs-sim-derive"];
@@ -93,6 +103,9 @@ impl Map {
                     let (not, list) = s.strip_prefix("! ").map_or((false, s.as_str()), |l| (true, l));
                     let v: Vec<usize> =
                         list.split(' ').map(str::parse).collect::<Result<_, _>>().map_err(|_| s.clone())?;
+                    if v.iter().any(|&i| i >= n) {
+                        return Err(format!("set {s} names a match the map lacks"));
+                    }
                     if not { (0..n).filter(|i| !v.contains(i)).collect() } else { v }
                 }
             });
@@ -146,9 +159,9 @@ pub fn read_kept(path: &Path) -> Result<Vec<String>, String> {
 pub enum Pick {
     /// These matches of the map (its numbering), and why.
     Matches(Vec<usize>, String),
-    /// The default set, and why (a change the map cannot place, or one that can move every match).
-    Default(String),
-    /// No match: the change is outside the sim and the trace tools, or in code no match runs.
+    /// Every available trace. A change the map cannot place could affect even a match outside the kept set.
+    All(String),
+    /// No sim or trace code changed.
     Nothing(String),
 }
 
@@ -255,47 +268,42 @@ fn changed_lines(diff: &str) -> Vec<u32> {
 /// The matches `git diff <rev>` (the working tree included, untracked files too) can reach.
 pub fn changed(rev: &str, map: &Map) -> Result<Pick, String> {
     let root = root()?;
-    let mut files: Vec<String> =
-        git_text(&root, &["diff", "--name-only", "--no-renames", rev])?.lines().map(str::to_owned).collect();
-    files.extend(git_text(&root, &["ls-files", "--others", "--exclude-standard"])?.lines().map(str::to_owned));
-    files.sort();
+    let tracked = git_text(&root, &["diff", "--name-only", "--no-renames", "-z", rev, "--"])?;
+    let untracked = git_text(&root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    let untracked: IndexSet<&str> = untracked.split_terminator('\0').collect();
+    let mut files: Vec<&str> = tracked.split_terminator('\0').chain(untracked.iter().copied()).collect();
+    files.sort_unstable();
     files.dedup();
     if files.is_empty() {
         return Ok(Pick::Nothing(format!("nothing changed since {rev}")));
     }
-    let untracked: Vec<String> =
-        git_text(&root, &["ls-files", "--others", "--exclude-standard"])?.lines().map(str::to_owned).collect();
     let map_older = git(&root, &["merge-base", "--is-ancestor", &map.commit, rev])?.status.success();
     let mut picked: IndexSet<usize> = IndexSet::new();
     let mut why: Vec<String> = Vec::new();
     let mut sim_files = 0;
-    for f in &files {
+    for f in files {
         match kind(f) {
             Kind::Outside => {}
-            Kind::All(what) => return Ok(Pick::Default(format!("{f} changed ({what})"))),
+            Kind::All(what) => return Ok(Pick::All(format!("{f} changed ({what})"))),
             Kind::Sim => {
                 sim_files += 1;
-                if untracked.contains(f) || !map.files.get(f.as_str()).is_some_and(|v| !v.is_empty()) {
-                    return Ok(Pick::Default(format!("{f} is not in the coverage map")));
+                if untracked.contains(f) || map.files.get(f).is_none_or(Vec::is_empty) {
+                    return Ok(Pick::All(format!("{f} is new or absent from the coverage map")));
                 }
-                // The map's lines are at its commit: a file unchanged between the map and `rev` takes `rev`'s
-                // diff; else the map's own diff (a wider one) when the map is older than `rev`.
-                let same = git(&root, &["diff", "--quiet", &map.commit, rev, "--", f])?.status.success();
-                let base = if same {
-                    rev
-                } else if map_older {
-                    map.commit.as_str()
-                } else {
-                    return Ok(Pick::Default(format!(
-                        "{f} changed between {rev} and the map's commit {}, which is not older: its lines cannot be \
-                         placed",
-                        short(&map.commit)
-                    )));
-                };
-                let diff = git_text(&root, &["diff", "-U0", "--no-color", "--no-ext-diff", base, "--", f])?;
-                let lines = changed_lines(&diff);
+                let diff = |base: &str| git_text(&root, &["diff", "-U0", "--no-color", "--no-ext-diff", base, "--", f]);
+                let mut lines = changed_lines(&diff(rev)?);
                 if lines.is_empty() {
                     continue;
+                }
+                // Place both sides against the map. A reverted hunk disappears from the working tree's diff
+                // against the map but remains in the revision's diff against it.
+                let prior = git(&root, &["diff", "-U0", "--no-color", "--no-ext-diff", &map.commit, rev, "--", f])?;
+                if !prior.status.success() || (!prior.stdout.is_empty() && !map_older) {
+                    return Ok(Pick::All(format!("{f} cannot be placed against map commit {}", short(&map.commit))));
+                }
+                if !prior.stdout.is_empty() {
+                    lines = changed_lines(&String::from_utf8_lossy(&prior.stdout));
+                    lines.extend(changed_lines(&diff(&map.commit)?));
                 }
                 let (m, fns, outside) = map.place(f, &lines).expect("the file is in the map");
                 let name = f.strip_prefix("crates/").unwrap_or(f);
@@ -312,13 +320,6 @@ pub fn changed(rev: &str, map: &Map) -> Result<Pick, String> {
     }
     if why.is_empty() {
         return Ok(Pick::Nothing(format!("only comments or blank lines of the sim changed since {}", short(rev))));
-    }
-    if picked.is_empty() {
-        return Ok(Pick::Nothing(format!(
-            "the changes since {} are in code no match runs: {}",
-            short(rev),
-            why.join(", ")
-        )));
     }
     let mut v: Vec<usize> = picked.into_iter().collect();
     v.sort_unstable();
@@ -363,6 +364,10 @@ mod tests {
     #[test]
     fn files_are_sorted_by_what_they_reach() {
         assert_eq!(kind("crates/mvs-sim/src/fighter/body.rs"), Kind::Sim);
+        for name in ["mvs-mutators", "mvs-stage", "mvs-protocol", "mvs-script"] {
+            assert_eq!(kind(&format!("crates/{name}/src/lib.rs")), Kind::Sim);
+        }
+        assert!(matches!(kind("crates/mvs-stage/layouts/sky_arena_large.json"), Kind::All(_)));
         assert_eq!(kind("crates/mvs-sim/tests/x.rs"), Kind::Outside);
         assert!(matches!(kind("crates/mvs-sim/Cargo.toml"), Kind::All(_)));
         assert!(matches!(kind("crates/mvs-trace/src/record.rs"), Kind::All(_)));
