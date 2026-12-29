@@ -882,7 +882,29 @@ enum Into {
     SceneColor,
 }
 
+fn reads_volume(vs: &Binds, ps: &Binds) -> bool {
+    vs.srvs
+        .iter()
+        .chain(&ps.srvs)
+        .any(|(_, src)| matches!(src, Src::TranslucentBasePass(slot) if crate::translucency::volume_slot(*slot)))
+}
+
 impl Particles {
+    /// Only draw_into uses the translucent bindings. Distortion reads its own pass.
+    pub(crate) fn reads_volume(&self) -> bool {
+        self.items.iter().any(|item| {
+            let m = &self.materials[item.material];
+            if m.blend.opaque() {
+                return false;
+            }
+            match m.passes.get(&(item.vf, false)) {
+                None => true,        // Not bound yet.
+                Some(None) => false, // No draw for this vertex factory.
+                Some(Some(p)) => reads_volume(&p.vs_binds, &p.ps_binds),
+            }
+        })
+    }
+
     pub fn new(gpu: &Gpu, assets: &Assets) -> Result<Particles> {
         let _ = assets;
         let corners: Vec<u8> = QUAD_CORNERS.iter().flatten().flat_map(|x| x.to_le_bytes()).collect();
@@ -1551,6 +1573,18 @@ mod tests {
 
     fn row(r: [u32; 4]) -> [f32; 4] {
         r.map(f32::from_bits)
+    }
+
+    #[test]
+    fn particle_volume_reads_include_vertex_bindings_and_exclude_distortion() {
+        let other = Binds::default();
+        let mut binds = Binds::default();
+        binds.srvs.push((0, Src::DistortionPass(56)));
+        binds.srvs.push((1, Src::TranslucentBasePass(57)));
+        assert!(!reads_volume(&binds, &other));
+        binds.srvs.push((2, Src::TranslucentBasePass(62)));
+        assert!(reads_volume(&binds, &other));
+        assert!(reads_volume(&other, &binds));
     }
 
     #[test]

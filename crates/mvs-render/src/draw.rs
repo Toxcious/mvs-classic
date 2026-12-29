@@ -177,6 +177,36 @@ pub fn execute(
     pass: PassKind,
     pass_input: Option<PassInput>,
 ) -> Result<()> {
+    draw_meshes::<false>(gpu, assets, scene, targets, materials, items, pass, pass_input)
+}
+
+/// Draw depth with the exact base vertex shader, including material offsets. DepthOnly can
+/// substitute the default material. The full base pass still resolves ties in its original
+/// order (GREATER_EQUAL) and writes all colour targets and the stencil.
+pub(crate) fn scenery_depth(fr: &mut crate::renderer::Frame, count: usize) -> Result<()> {
+    draw_meshes::<true>(
+        fr.gpu,
+        fr.assets,
+        fr.scene,
+        fr.targets,
+        fr.materials,
+        &fr.list.opaque[..count],
+        PassKind::Base,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_meshes<const EARLY_DEPTH: bool>(
+    gpu: &Gpu,
+    assets: &Assets,
+    scene: &SceneBuffers,
+    targets: &SceneTargets,
+    materials: &mut Materials,
+    items: &[DrawItem],
+    pass: PassKind,
+    pass_input: Option<PassInput>,
+) -> Result<()> {
     // SAFETY: a plain state call.
     unsafe { gpu.ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) };
     let lightmap_sampler =
@@ -185,6 +215,13 @@ pub fn execute(
     // (the shaders and states the last draw set: a run of items of one material sets them once)
     let mut last_shaders = None;
     let mut last_states = None;
+    let depth_only = EARLY_DEPTH.then(|| {
+        gpu.state(StateKey::Depth(crate::gpu::DepthKey {
+            depth_write: true,
+            depth_func: D3D11_COMPARISON_GREATER_EQUAL.0 as u8,
+            stencil: None,
+        }))
+    });
     let under_fighters = gpu.state(StateKey::Depth(crate::material::under_fighters_depth()));
     for item in items.iter().filter(|i| i.passes.has(pass)) {
         let slice = item.mesh.as_ref().unwrap_or_else(|| panic!("a {:?} item with no mesh", item.vf));
@@ -197,9 +234,13 @@ pub fn execute(
         inst.bind(gpu, assets, item.vf, pass, item.policy)?;
         let inst = &*inst;
         let bp = inst.bound(item.vf, pass, item.policy).expect("bound above");
-        if last_shaders != Some((bp.vs, bp.ps)) {
-            gpu.set_shaders(bp.vs, bp.ps);
-            last_shaders = Some((bp.vs, bp.ps));
+        if EARLY_DEPTH && (!bp.early_depth || item.layer != Layer::Scene || item.clip.is_some()) {
+            continue;
+        }
+        let ps = if EARLY_DEPTH { None } else { bp.ps };
+        if last_shaders != Some((bp.vs, ps)) {
+            gpu.set_shaders(bp.vs, ps);
+            last_shaders = Some((bp.vs, ps));
         }
         let (stencil, depth) = match pass {
             PassKind::CustomDepth => (item.custom_stencil, bp.depth),
@@ -214,6 +255,7 @@ pub fn execute(
         };
         let raster = if item.mirrored { bp.raster_mirrored } else { bp.raster };
         let clip = item.clip.filter(|_| !matches!(pass, PassKind::ShadowDepth | PassKind::DepthOnly));
+        let depth = depth_only.unwrap_or(depth);
         let states = (bp.blend, raster, depth, stencil, clip);
         if last_states != Some(states) {
             let raster = clip.map_or(raster, |rect| gpu.clipped_raster(raster, rect));
@@ -236,8 +278,9 @@ pub fn execute(
             last_primitive = item.primitive;
         }
         let r = Resolver { gpu, scene, targets, inst, item, lod, lightmap_sampler, pass: pass_input };
-        for (stage, binds) in [(Stage::Vertex, &bp.vs_binds), (Stage::Pixel, &bp.ps_binds)] {
-            r.bind(stage, binds);
+        r.bind(Stage::Vertex, &bp.vs_binds);
+        if !EARLY_DEPTH {
+            r.bind(Stage::Pixel, &bp.ps_binds);
         }
         // SAFETY: the draw reads the buffers bound above; the instance is the PrimitiveId (ATTRIBUTE13's stream
         // holds 0.., so instance `primitive` reads its own id).

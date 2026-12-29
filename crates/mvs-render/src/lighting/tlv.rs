@@ -123,6 +123,8 @@ pub struct Cascade {
 
 #[derive(Debug)]
 pub struct Tlv {
+    /// Keep the first draw so the input layout is made during warm-up.
+    pub(crate) warmed: bool,
     vs: ShaderId,
     gs: ShaderId,
     directional: Inject,
@@ -408,6 +410,7 @@ impl Tlv {
         add.targets[0] = one_one;
         add.targets[1] = one_one;
         Ok(Tlv {
+            warmed: false,
             vs,
             gs,
             directional,
@@ -560,6 +563,7 @@ impl Tlv {
             gpu.ctx.OMSetRenderTargets(None, None);
             gpu.ctx.PSSetShaderResources(0, Some(&[None, None, None]));
         }
+        self.warmed = true;
         Ok(())
     }
 

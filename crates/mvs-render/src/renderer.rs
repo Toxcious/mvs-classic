@@ -161,7 +161,10 @@ pub(crate) enum Owner {
 /// level (crate::menuscene).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ViewOf {
-    Stage,
+    /// The prefix of the opaque list belonging to the stage's static meshes.
+    Stage {
+        scenery: usize,
+    },
     Menu,
 }
 
@@ -1334,6 +1337,7 @@ impl Renderer {
         })();
         self.statics = statics;
         r?;
+        let scenery = self.list.opaque.len();
         // The blast box's edge: its translucent sections take the part's TranslucencySortPriority.
         if let Some(border) = self.blast_border.take() {
             let r = (|| {
@@ -1375,7 +1379,7 @@ impl Renderer {
             Ok::<(), Error>(())
         })();
         r?;
-        self.draw_items(f, vfx, out, start, ViewOf::Stage)
+        self.draw_items(f, vfx, out, start, ViewOf::Stage { scenery })
     }
 
     /// The frame's draw list, primitive and lightmap rows emptied (a frame's first step).
@@ -1504,9 +1508,20 @@ impl Renderer {
             }
             let dsv = t.depth.dsv.as_ref().expect("a depth view");
             gpu.ctx.ClearDepthStencilView(dsv, D3D11_CLEAR_DEPTH.0 | D3D11_CLEAR_STENCIL.0, 0.0, 0);
-            gpu.ctx.OMSetRenderTargets(Some(&rtvs), dsv);
         }
         gpu.viewport([0, 0, size[0], size[1]]);
+        // The extra geometry pays for itself on stages with large overlapping surfaces.
+        // Stop before fighters, effects and decorations that use the fighter stencil.
+        if let ViewOf::Stage { scenery } = of
+            && scenery != 0
+            && matches!(self.stage_shown.as_ref().map(|(key, _)| key.as_str()), Some("m008" | "batcave" | "treehouse"))
+        {
+            // SAFETY: the freshly cleared depth view belongs to this device.
+            unsafe { gpu.ctx.OMSetRenderTargets(None, t.depth.dsv.as_ref()) };
+            crate::draw::scenery_depth(&mut fr, scenery)?;
+        }
+        // SAFETY: all seven views belong to this device and have matching dimensions.
+        unsafe { gpu.ctx.OMSetRenderTargets(Some(&rtvs), t.depth.dsv.as_ref()) };
         execute(gpu, &self.assets, &self.scene, t, fr.materials, &self.list.opaque, PassKind::Base, None)?;
         // (the opaque and masked particles in the base pass, on the targets it bound)
         if passes.particles {
@@ -1573,9 +1588,19 @@ impl Renderer {
         };
         self.translucency.set_custom_stencil(stencil);
         if passes.translucency || passes.particles {
-            let shadows = if menu { self.menu.tlv_shadows() } else { crate::lighting::tlv::TlvShadows::Stage };
-            self.tlv.draw(&fr, shadows)?;
-            self.translucency.set_volume(self.tlv.srvs());
+            // Only omit the pass on stage frames whose draws cannot sample it. A reader
+            // always gets both cascades rebuilt for this view, including on its first draw.
+            if !stage
+                || !self.tlv.warmed
+                || (passes.translucency && crate::translucency::meshes_read_volume(&mut fr))
+                || (passes.particles && self.particles.reads_volume())
+            {
+                let shadows = if menu { self.menu.tlv_shadows() } else { crate::lighting::tlv::TlvShadows::Stage };
+                self.tlv.draw(&fr, shadows)?;
+                self.translucency.set_volume(self.tlv.srvs());
+            } else {
+                self.translucency.set_volume(Default::default());
+            }
             self.timer.mark(gpu, "translucency volume");
         }
         if passes.translucency {

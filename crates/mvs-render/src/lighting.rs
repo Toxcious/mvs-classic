@@ -72,7 +72,7 @@ fn tile_count(size: [u32; 2]) -> [u32; 2] {
 /// its bounding cube's corners projected by `to_clip`, in pixels, divided by TILE as deferred.hlsl takes a pixel's
 /// tile; every tile when a corner is not in front of the camera, None when the box is off the screen. `row` is the
 /// light's GpuLight (translated position, 1 / radius).
-fn tile_rect(row: &GpuLight, to_clip: &M4, size: [u32; 2]) -> Option<[u32; 4]> {
+fn cube_tiles(row: &GpuLight, to_clip: &M4, size: [u32; 2]) -> Option<[u32; 4]> {
     let tiles = tile_count(size);
     let all = Some([0, 0, tiles[0] - 1, tiles[1] - 1]);
     let [x, y, z, inv_r] = row.0[0];
@@ -106,6 +106,71 @@ fn tile_rect(row: &GpuLight, to_clip: &M4, size: [u32; 2]) -> Option<[u32; 4]> {
     let tx = |v: f64| tile((v * 0.5 + 0.5) * size[0] as f64, 0);
     let ty = |v: f64| tile((0.5 - v * 0.5) * size[1] as f64, 1);
     Some([tx(lo[0]), ty(hi[1]), tx(hi[0]), ty(lo[1])])
+}
+
+/// Tighten the projected cube against the radial light's actual reach. Test the outer strips
+/// in world space, where the sphere and spotlight cone are simple even across the near plane.
+fn tile_rect(row: &GpuLight, to_clip: &M4, size: [u32; 2]) -> Option<[u32; 4]> {
+    let bounds = cube_tiles(row, to_clip, size)?;
+    let [x, y, z, inv_radius] = row.0[0].map(f64::from);
+    let [tx, ty, tz, _] = row.0[1].map(f64::from);
+    let [_, _, outer, scale] = row.0[3].map(f64::from);
+    if inv_radius <= 0.0
+        || scale <= 0.0
+        || ![x, y, z, inv_radius, tx, ty, tz, outer, scale].iter().all(|v| v.is_finite())
+    {
+        return Some(bounds);
+    }
+
+    // deferred.hlsl tests the vector from the sample to the light. The cone extends in
+    // the opposite direction. Widen it for the shader's float32 normalization and dot.
+    let radius = 1.001 / inv_radius;
+    let length = (tx * tx + ty * ty + tz * tz).sqrt();
+    let (axis, cos) = if outer == -2.0 {
+        ([0.0; 3], -1.0) // point light
+    } else if (0.99..=1.01).contains(&length) && (0.0..=1.0).contains(&outer) {
+        ([-tx / length, -ty / length, -tz / length], (outer / length - 0.001).min(1.0))
+    } else {
+        return Some(bounds);
+    };
+    let guard = 1.0 + 0.0001 * ((x * x + y * y + z * z).sqrt() + radius);
+    let mut rect = bounds;
+    for a in 0..2 {
+        let sign = if a == 0 { 1.0 } else { -1.0 };
+        let outside = |edge: u32, side: f64| {
+            // The plane through the tile edge, positive on the side we want to discard.
+            let u = (edge * TILE).min(size[a]) as f64 * 2.0 / size[a] as f64 - 1.0;
+            let [nx, ny, nz, d] = [0, 1, 2, 3].map(|i| side * (sign * to_clip[i][a] - u * to_clip[i][3]));
+            let norm2 = nx * nx + ny * ny + nz * nz;
+            let norm = norm2.sqrt();
+            let dot = nx * axis[0] + ny * axis[1] + nz * axis[2];
+            // The farthest point along the normal is on the sphere if that direction lies
+            // inside the cone. Otherwise project onto its rim, keeping the apex too.
+            let reach = if dot >= norm * cos {
+                norm
+            } else {
+                (dot * cos + ((norm2 - dot * dot).max(0.0) * (1.0 - cos * cos)).sqrt()).max(0.0)
+            };
+            nx * x + ny * y + nz * z + d + radius * reach < -guard * norm
+        };
+        let (mut lo, mut hi) = (bounds[a], bounds[a + 2]);
+        while outside(lo + 1, -1.0) {
+            if lo == hi {
+                return None;
+            }
+            lo += 1;
+        }
+        while outside(hi, 1.0) {
+            if lo == hi {
+                return None;
+            }
+            hi -= 1;
+        }
+        // Keep one extra tile on both sides for pixel position reconstruction.
+        rect[a] = lo.saturating_sub(1).max(bounds[a]);
+        rect[a + 2] = (hi + 1).min(bounds[a + 2]);
+    }
+    Some(rect)
 }
 
 /// Each pass's tile words: per tile, `words` u32 whose bit j is the pass's radial light 32 w + j; the passes one
@@ -695,6 +760,74 @@ mod tests {
         assert_eq!(words[99], 0b10);
         assert_eq!(words[100], 1);
         assert_eq!(words[199], 1);
+    }
+
+    #[test]
+    fn spot_tiles_trim_the_cube_and_fall_back_for_unknown_cones() {
+        let m = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 0., 1.], [0., 0., 10., 0.]];
+        let size = [801, 601];
+        let mut spot = Light {
+            position: [0.0, 0.0, 500.0],
+            direction: [1.0, 0.0, 0.0],
+            inv_radius: 1.0 / 300.0,
+            spot_angles: [0.95, 20.0],
+            ..light(LightKind::Spot, 1)
+        };
+        let row = |l: &Light| gpu_light(l, [0.0; 3], None);
+        let cube = cube_tiles(&row(&spot), &m, size).unwrap();
+        let rect = tile_rect(&row(&spot), &m, size).unwrap();
+        assert!(rect[0] > cube[0] && rect[1] > cube[1] && rect[3] < cube[3]);
+        spot.direction = [0.0; 3];
+        assert_eq!(tile_rect(&row(&spot), &m, size), Some(cube));
+        spot.position = [500.0, 0.0, -50.0];
+        spot.direction = [0.0, 0.0, -1.0];
+        assert_eq!(tile_rect(&row(&spot), &m, size), None);
+        spot.spot_angles[1] = -1.0;
+        assert_eq!(tile_rect(&row(&spot), &m, size), cube_tiles(&row(&spot), &m, size));
+    }
+
+    #[test]
+    fn spot_tiles_hold_the_samples_that_pass_the_shader_tests() {
+        let size = [337, 211];
+        let [w, h] = size.map(f64::from);
+        let m = [[h / w, 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 0., 1.], [0., 0., 10., 0.]];
+        for (position, direction, outer) in [
+            ([0.0, 0.0, 250.0], [1.0, 0.0, 0.0], 0.98),
+            ([420.0, 0.0, 250.0], [-1.0, 0.0, 0.0], 0.88),
+            ([25.0, -220.0, 250.0], [0.0, 1.0, 0.0], 0.65),
+            ([-40.0, 90.0, 250.0], [0.0, -1.0, 0.0], 0.95),
+            ([-10.0, 10.0, -20.0], [0.0, 0.0, 1.0], 0.99),
+            ([0.0, 0.0, 3.0], [0.6, 0.0, 0.8], 0.96),
+        ] {
+            let spot = Light {
+                position,
+                direction,
+                inv_radius: 1.0 / 160.0,
+                spot_angles: [outer, 100.0],
+                ..light(LightKind::Spot, 1)
+            };
+            let row = gpu_light(&spot, [0.0; 3], None);
+            let rect = tile_rect(&row, &m, size).unwrap();
+            let [x, y, z, inv] = row.0[0];
+            let [dx, dy, dz, _] = row.0[1];
+            let mut lit = false;
+            for depth in [10.0, 47.0, 100.0, 190.0, 250.0, 291.0, 375.0] {
+                for j in 0..size[1] {
+                    let b = y - depth * (1.0 - (2 * j + 1) as f32 / h as f32);
+                    for i in 0..size[0] {
+                        let a = x - depth * ((2 * i + 1) as f32 - w as f32) / h as f32;
+                        let c = z - depth;
+                        let d2 = a * a + b * b + c * c;
+                        if d2 * inv * inv < 1.0 && (a * dx + b * dy + c * dz) > outer * d2.sqrt() {
+                            assert!((rect[0]..=rect[2]).contains(&(i / TILE)));
+                            assert!((rect[1]..=rect[3]).contains(&(j / TILE)));
+                            lit = true;
+                        }
+                    }
+                }
+            }
+            assert!(lit, "{position:?} {direction:?}");
+        }
     }
 
     #[test]

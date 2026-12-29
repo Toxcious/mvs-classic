@@ -127,6 +127,36 @@ const FORWARD_ISR: usize = 8;
 /// TranslucencyLightingVolumeAmbientInner, AmbientOuter, DirectionalInner, DirectionalOuter.
 const VOLUME: [usize; 4] = [56, 58, 60, 62];
 
+pub(crate) fn volume_slot(slot: u16) -> bool {
+    VOLUME.contains(&usize::from(slot))
+}
+
+fn mesh_reads_volume(vs: &crate::material::StageBinds, ps: &crate::material::StageBinds) -> bool {
+    vs.srvs
+        .iter()
+        .chain(&ps.srvs)
+        .any(|(_, src)| matches!(src, crate::material::Source::Pass(slot) if volume_slot(*slot)))
+}
+
+/// Check both ordinary and late draws before sorting splits them. An unseen binding can
+/// read the volume on its very first draw, so keep the pass until we know.
+pub(crate) fn meshes_read_volume(fr: &mut Frame) -> bool {
+    fr.list.translucent.iter().any(|item| {
+        if !item.passes.has(PassKind::Translucent) {
+            return false;
+        }
+        if let Some(slice) = &item.mesh
+            && slice.mesh.lods[slice.lod as usize].sections[slice.section as usize].triangles == 0
+        {
+            return false;
+        }
+        fr.materials
+            .get_mut(item.material)
+            .bound(item.vf, PassKind::Translucent, item.policy)
+            .is_none_or(|p| mesh_reads_volume(&p.vs_binds, &p.ps_binds))
+    })
+}
+
 /// The samplers of the resource table, by index (a texture's index + 1).
 // Unverified: 4.26's static sampler states for each (SetupSharedBasePassParameters,
 // SetupSceneTextureUniformParameters, CreateTranslucentBasePassUniformBuffer); the exe's are not read.
@@ -628,6 +658,24 @@ impl Translucency {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mesh_volume_reads_come_from_both_shader_stages() {
+        use crate::material::{Source, StageBinds};
+
+        let mut binds = StageBinds::default();
+        let other = StageBinds::default();
+        binds.cbs.push((0, Source::Pass(56)));
+        binds.samplers.push((1, Source::Pass(58)));
+        binds.srvs.push((2, Source::Material(60)));
+        binds.srvs.push((3, Source::Pass(SCENE_COLOR_COPY as u16)));
+        assert!(!mesh_reads_volume(&binds, &other));
+        for k in [56, 58, 60, 62] {
+            binds.srvs[0] = (2, Source::Pass(k));
+            assert!(mesh_reads_volume(&binds, &other));
+            assert!(mesh_reads_volume(&other, &binds));
+        }
+    }
 
     #[test]
     fn the_composite_compiles() {

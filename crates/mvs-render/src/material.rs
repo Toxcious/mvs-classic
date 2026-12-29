@@ -2,6 +2,8 @@
 //! buffer filled by the preshaders over the instance's parameters, its textures and samplers bound by the shaders'
 //! resource tables, and its draw state (the contexts and the policy).
 
+mod coverage;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -290,6 +292,8 @@ pub struct StageBinds {
 /// A material bound for one (vertex factory, pass, policy): its shaders, the state, and its resources.
 #[derive(Debug)]
 pub struct BoundPass {
+    /// The base vertex shader alone gives the same coverage and depth.
+    pub(crate) early_depth: bool,
     pub vs: ShaderId,
     /// None for a depth-only pass with no pixel shader.
     pub ps: Option<ShaderId>,
@@ -404,7 +408,7 @@ pub fn view_sampler(name: &str) -> SamplerKey {
 /// SetDepthStencilStateForBasePass (14193d4a0) has it: write mask 0xf0, the receive-decals bit in bit 7 and the
 /// lighting channels in bits 4-6 (lighting::channel_stencil); bit 0, the decal pass's sandbox bit, stays 0. The port's
 /// own draw::FIGHTER_BIT is written too (0 but for a fighter's items).
-// Unverified: no depth prepass (the base pass writes depth; r.EarlyZPass is not read from the exe).
+// Unverified: r.EarlyZPass is not read from the exe. The port draws some stage depth early (draw.rs).
 pub fn base_depth() -> DepthKey {
     let replace = StencilFace {
         func: D3D11_COMPARISON_ALWAYS.0 as u8,
@@ -962,6 +966,7 @@ impl MaterialInstance {
         Ok(BoundPass {
             vs,
             ps: Some(ps_id),
+            early_depth: false,
             blend: gpu.state(StateKey::Blend(blend)),
             raster: gpu.state(StateKey::Raster(raster)),
             depth: gpu.state(StateKey::Depth(DepthKey {
@@ -1220,6 +1225,10 @@ impl MaterialInstance {
             _ => BlendKey::OPAQUE,
         };
         Ok(BoundPass {
+            early_depth: pass == PassKind::Base
+                && vf == VertexFactory::Local
+                && st.blend == "BLEND_Opaque"
+                && codes.get(1).is_some_and(|(_, code)| coverage::covers_mesh(code)),
             vs,
             ps,
             blend: gpu.state(StateKey::Blend(blend)),
