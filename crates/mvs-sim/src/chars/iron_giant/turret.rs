@@ -333,13 +333,6 @@ fn kick_pilot(w: &mut World, f: FighterId, in_weapon_mode: bool) {
     sfx(w, f, name!("sfx_cha_C017_weaponsmode_tenticle_attack_loop_stop"));
 }
 
-/// SetActorEnableCollision(false) is on: the pilot from his placing on (Buff_C017_Ally_Pilot @1502, back on @4446)
-/// and a fighter in Buff_StunnedMoveToPositionThroughGeo's move or Buff_Teleporting3 (`actor_collision_off`). No
-/// component of his has a pair.
-fn collision_off(w: &World, f: FighterId) -> bool {
-    actor_collision_off(w, f) || pilot_stage(w, f) == 2
-}
-
 /// An active hit shape of `a` over a hurt box of `b` that generates overlap events: the shapes of a's live Hitframes
 /// at their HitBoxScale (Comp_Pawn_HitBoxHandler @16817-16855: SetCollisionEnabled(3), SetRelativeScale3D) against
 /// b's hurt capsules, HurtBoxFloorBounce during a floor or ceiling bounce and without those UpdateHurtBoxes turned off,
@@ -387,7 +380,11 @@ fn hit_over_hurt(w: &mut World, a: FighterId, b: FighterId) -> bool {
 // between two of these reads is missed, and when the end comes after a hit shape's SetCollisionEnabled(0) (in the call
 // or at the next move) is not read. The hit shapes' class default bGenerateOverlapEvents is taken as on.
 fn touching(w: &mut World, f: FighterId, o: FighterId) -> bool {
-    if w.fighter(o).life.dead > 0.0 || w.fighter(f).life.dead > 0.0 || collision_off(w, o) || collision_off(w, f) {
+    if w.fighter(o).life.dead > 0.0
+        || w.fighter(f).life.dead > 0.0
+        || actor_collision_off(w, o)
+        || actor_collision_off(w, f)
+    {
         return false;
     }
     if !no_collision(w, o) && !no_collision(w, f) {
@@ -934,6 +931,12 @@ fn pilot_tick(w: &mut World, vic: FighterId, b: BuffRef) -> bool {
     false
 }
 
+/// SetActorEnableCollision(false) on the pilot, from his placing (@1502) to the buff's end (@4446): his capsule and
+/// his hurt boxes both, so no attack meets him where he waits.
+fn pilot_collision_off(w: &World, _vic: FighterId, b: BuffRef) -> bool {
+    hold(w, b).is_some_and(|e| e.stage == 2 && !e.ended)
+}
+
 /// ReceiveEndPlay @6662, after the parent's (the stun's end): the widgets back; @3039 (authority): zero rotation
 /// @3545, SetMovementMode(Falling) @3672, FMC.RemoveGrapple and ClearGravityOverride (@3748-4055), the owner's
 /// K2_SetActorLocation((0, the Instigator's Y and Z, each FClamp'ed to the blast limits), teleport) @4107-4364,
@@ -985,6 +988,7 @@ pub fn register(r: &mut Registry) -> Result<(), RegistryError> {
                 begin: Some(pilot_begin),
                 tick: Some(pilot_tick),
                 end: Some(pilot_end),
+                actor_collision_off: Some(pilot_collision_off),
                 ..BuffHooks::default()
             },
         ),

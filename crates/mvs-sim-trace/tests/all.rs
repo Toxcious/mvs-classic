@@ -63,6 +63,7 @@ mod irongiant_b;
 mod irongiant_c;
 mod irongiant_d;
 mod irongiant_e;
+mod irongiant_pilot_hit;
 mod irongiant_reach_paths;
 mod jake_aim_paths;
 mod jake_eat_slow_paths;

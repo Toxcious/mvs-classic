@@ -889,6 +889,8 @@ pub fn overlaps(w: &mut World, f: FighterId, mesh: bool) {
     let mut pending = take_pending(w);
     if alive(w, f) {
         melee_self_test(w, f, mesh, &mut pending);
+        // SetActorEnableCollision(false): his own update meets no hit box either
+        let off = actor_collision_off(w, f);
         let mut nf = 0;
         while let Some(o) = hits::fighter_at(w, nf) {
             nf += 1;
@@ -901,7 +903,7 @@ pub fn overlaps(w: &mut World, f: FighterId, mesh: bool) {
                 // An ally under a hit box: no hit (CanBeHitBy: another team), but pfgDoDamage runs for it and its
                 // OnHitBuffs rows for an ally apply, and NotifyAllyOfHit broadcasts the ally's HitByAlly.
                 if o != f {
-                    if ally_rows(w, o) || buff::hit_by_ally_bound(w, f) || hits::ally_observed(w, o) {
+                    if !off && (ally_rows(w, o) || buff::hit_by_ally_bound(w, f) || hits::ally_observed(w, o)) {
                         melee_test(w, o, f, false, true, &mut pending, true);
                     }
                     if ally_rows(w, f) || buff::hit_by_ally_bound(w, o) || hits::ally_observed(w, f) {
@@ -913,7 +915,7 @@ pub fn overlaps(w: &mut World, f: FighterId, mesh: bool) {
             // The update visits the hurtboxes before the fighter's own hitboxes (attach order). A mover whose damage
             // is off (DamageDisabled: CanBeHitBy @29-105 refuses every dealer) takes no hit from its own update
             // either; the pair's test above reads the other fighter's alone.
-            if !w.fighter(f).invuln.damage_disabled {
+            if !off && !w.fighter(f).invuln.damage_disabled {
                 melee_test(w, o, f, false, true, &mut pending, false);
             }
             melee_test(w, f, o, mesh, false, &mut pending, false);
