@@ -214,17 +214,15 @@ struct Tape {
     reached: Reached,
 }
 
-/// A local fighter may have only a ground neutral. Let the pair land,
-/// walk the first player into reach and release the stick before pressing.
-/// The other player stands still so different walk speeds cannot cross them.
-fn local_opening(w: &World, tick: usize) -> Vec<InputState> {
-    let gap = w.fighter(w.players[1]).body.x - w.fighter(w.players[0]).body.x;
-    let mut inputs = vec![InputState::default(); 2];
-    if (40..=175).contains(&tick) && gap.abs() > 140.0 {
-        inputs[0].x = mvs_sim::math::sign(gap);
+/// A local fighter may have only a ground neutral. Start both worlds in
+/// reach, as in package_moves, so even a slow fighter can land the opening hit.
+fn face_off(w: &mut World) {
+    for (id, x, dir) in [(w.players[0], -52.5, 1.), (w.players[1], 52.5, -1.)] {
+        let body = &mut w.fighter_mut(id).body;
+        body.x = x;
+        body.prev_x = x;
+        body.facing_dir = dir;
     }
-    inputs[0].attack = tick == 190;
-    inputs
 }
 
 fn record(w: &mut World, ticks: usize, local: bool) -> Tape {
@@ -237,7 +235,10 @@ fn record(w: &mut World, ticks: usize, local: bool) -> Tape {
     let opening = if local { 225 } else { 0 };
     for frame in 0..opening + ticks {
         let inputs = if frame < opening {
-            local_opening(w, frame + 1)
+            // Let both players land before pressing neutral attack.
+            let mut opening_inputs = vec![InputState::default(); 2];
+            opening_inputs[0].attack = frame == 90;
+            opening_inputs
         } else {
             pilots.iter_mut().enumerate().map(|(i, p)| p.input(w, i, frame - opening)).collect()
         };
@@ -324,6 +325,10 @@ fn check(name: &str, m: &Match, ticks: usize) -> Reached {
 fn check_tape(name: &str, m: &Match, ticks: usize, local: bool) -> Reached {
     let mut direct = m.world(&m.defs);
     let mut peer = m.world(&m.defs.iter().rev().cloned().collect::<Vec<_>>());
+    if local {
+        face_off(&mut direct);
+        face_off(&mut peer);
+    }
     peer.events.clear();
     let tape = record(&mut direct, ticks, local);
     assert_eq!(hash_of(&peer), tape.hashes[0], "{name}: the peers start apart");
