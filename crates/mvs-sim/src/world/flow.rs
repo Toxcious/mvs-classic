@@ -18,6 +18,8 @@ use crate::world::{World, blast, mutators, pawns, spawning};
 use mvs_data::stage::ItemsData;
 use mvs_data::{ArcadeBuffs, MutatorsData};
 
+pub(crate) mod arena;
+
 /// A pending game mode or game state timer or Delay that nothing clears (`timers`): what a closure would hold
 /// is the call it makes.
 #[derive(State, Copy, PartialEq, Debug)]
@@ -81,6 +83,7 @@ pub struct VoShared {
 /// The PandaGameMode / PandaGameState match state.
 #[derive(State, Debug, Default)]
 pub struct MatchState {
+    pub(crate) arena: arena::Run,
     pub tick: i32,
     /// `introTicks`: steps counted for `setup.flow` (the countdown card's timeline).
     pub intro_ticks: i32,
@@ -497,6 +500,10 @@ pub fn player_attacker(w: &World, f: Option<FighterId>) -> Option<FighterId> {
     if pawns::slot_of(w, f) < 0 {
         return None;
     }
+    // A hit before its owner's reroll can still earn that player's ringout or assist.
+    if w.setup.physics.random_fighter && w.fighter(f).life.slot.is_none() {
+        return w.by_id(w.fighter(f).id);
+    }
     let held = matches!(w.pawn_ctl.ctl.get(&f), Some(pawns::PawnCtl::Player));
     (w.fighter(f).life.slot.is_none() || held).then_some(f)
 }
@@ -516,6 +523,7 @@ const FFA_CATCH_UP_BUFFS: [(Name, Real); 3] = [
 pub fn start_match(w: &mut World) {
     w.flow.match_started = true;
     w.flow.match_start_tick = w.flow.tick;
+    arena::start(w);
     let d = w.setup.rules.map_or(0.0, |r| r.duration);
     let lead = d - S::END_WARNING_LEAD;
     if lead > 0.0 {
@@ -805,6 +813,7 @@ fn track_ring_out(w: &mut World, killer: FighterId, loser: FighterId) {
         k.stats.double_ring_outs += 1;
     }
     k.stats.last_ring_out_time = now;
+    super::rewards::ring_out(w, killer, loser);
 }
 
 /// `mostRecentAssistAttacker`: the assist attacker while its window runs.
@@ -1516,7 +1525,7 @@ pub fn match_tick(w: &mut World) {
             w.events.push(Event::DoublePoints);
         }
         // SetTimer with a time of 0 arms nothing (stock UE): the lobby's "Unlimited" (0) has no MatchTimer.
-        if rules.duration > 0.0 && t == sec(rules.duration) {
+        if rules.duration > 0.0 && arena::time_up(w, t, sec(rules.duration)) {
             let best = winners(w);
             let tiebreak = match w.flow.team_knockouts.as_slice() {
                 [a, b] if w.setup.team_style == TeamStyle::OneVsOne && a == b => {
@@ -1549,10 +1558,15 @@ pub fn match_tick(w: &mut World) {
 
 /// `respawn`.
 pub fn respawn(w: &mut World, f: FighterId) {
+    // An instant respawn precedes the KO's half-second camera timer. The new life stays tracked.
+    if w.setup.physics.respawn_delay == 1 {
+        w.flow.timers.retain(|t| !matches!(t.cmd, TimerCmd::RemoveCameraFocus { fighter } if fighter == f));
+    }
     let s = super::starts::with_spawn_offset(w, f, w.stage.respawns[fi(w, f)]);
     // The registered passive buffs other fighters' managers gave this one since its defeat (`reset_passives`).
     let kept: Vec<FighterId> = w.players.iter().copied().filter(|&o| o != f && buffs::passive_from(w, f, o)).collect();
     match_side::spawn(w, f, s.x, s.y, s.facing);
+    let f = if w.setup.physics.random_fighter { super::reset::reroll(w, f) } else { f };
     match_side::reset_for_respawn(w, f);
     crate::world::reset::reset_passives(w, f, &kept);
     #[cfg(feature = "custom-fighters")]
@@ -1583,6 +1597,9 @@ pub fn respawn(w: &mut World, f: FighterId) {
     // themselves in BeginPlay (owner's spawner), so the item spawned at a projectile's death counts.
     spawning::destroy_with_instigator(w, f);
     mutators::world_mutators_respawned(w, f); // PlayerRespawned (BPI_RespawnFighter @26815)
+    if w.flow.arena.overtime {
+        arena::sudden_damage(w, f);
+    }
 }
 
 /// `ffaCatchUp`: FFAGameMode SpawnAndInitPlayer (override) with Respawn, after the parent's spawn: counts the other
@@ -1807,6 +1824,7 @@ impl World {
     pub fn round_time_remaining(&self) -> Real {
         let d = self.setup.rules.map_or(0.0, |r| r.duration);
         let f = &self.flow;
+        let d = if f.arena.overtime { d + crate::real(arena::OVERTIME) } else { d };
         round_time_remaining(d, f.match_started, f.match_over, f.tick, f.match_start_tick, f.match_over_tick)
     }
 }

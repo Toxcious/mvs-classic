@@ -330,7 +330,9 @@ pub fn damage_dealt(w: &mut World, f: FighterId, damage: Real, dealer: Option<Fi
 
 /// Whether `f` dodges under Dodge Frenzy: the rule, or a Gauntlet card on the run's player.
 fn dodge_frenzy(w: &World, f: FighterId) -> bool {
-    on(w, Rule::DodgeFrenzy) || crate::modes::gauntlet::seams::dodge_frenzy(w, f)
+    super::physics::settings(w, f).unlimited_dodges
+        || on(w, Rule::DodgeFrenzy)
+        || crate::modes::gauntlet::seams::dodge_frenzy(w, f)
 }
 
 /// The air dodges fighter `f` may make in one airtime: the build's, or no limit under Dodge Frenzy.

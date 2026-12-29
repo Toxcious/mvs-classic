@@ -1438,9 +1438,15 @@ fn run_do(
             cx.visit::<mvs_ui::menu::widgets::custom_game::CustomGame, _>(m, |g, _| g.script_spectators(&names));
         }),
         "spectatePreMatch" => screen.with_cx(run, |cx| script_spectate_pre_match(cx, frame)),
-        // `lobbyOption` (args [key, value]: "teams" with a count, "rotation", "koZoom" or "friendlyFire"
-        // with a boolean, "duration"
-        // with the match's seconds) is the port's own: a test run's change of a lobby option, online ones included
+        "lobbySettings" => screen.with_cx(run, |cx| {
+            let Some(m) = cx.view.manager.get_modal("customGame") else {
+                eprintln!("mvs: script: frame {frame}: do {what} -> no customGame");
+                return;
+            };
+            let guest = s(0) == "guest";
+            cx.visit::<mvs_ui::menu::widgets::custom_game::CustomGame, _>(m, |g, cx| g.script_settings(cx, guest));
+        }),
+        // A test run's lobby edit, including online (see script.rs for the available options).
         "lobbyOption" => screen.with_cx(run, |cx| {
             use mvs_protocol::lobby_rules::{OptionKey, OptionValue};
             let Some(m) = cx.view.manager.get_modal("customGame") else {
@@ -1458,6 +1464,10 @@ fn run_do(
                     .and_then(serde_json::Value::as_u64)
                     .and_then(|n| u8::try_from(n).ok())
                     .map(|n| (OptionKey::Teams, OptionValue::Count(n))),
+                Some("physics") => value
+                    .and_then(|v| serde_json::from_value::<mvs_mutators::Physics>(v.clone()).ok())
+                    .filter(mvs_mutators::Physics::valid)
+                    .map(|o| (OptionKey::Physics, OptionValue::Physics(o))),
                 Some("rotation") => {
                     value.and_then(serde_json::Value::as_bool).map(|b| (OptionKey::Rotation, OptionValue::Bool(b)))
                 }

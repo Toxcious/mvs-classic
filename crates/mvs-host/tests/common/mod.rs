@@ -36,6 +36,13 @@ pub struct PeerLog {
     pub throws: bool,
 }
 
+/// Vote for the same gameplay revision this peer last saw.
+pub fn ready(log: &Mutex<PeerLog>) -> serde_json::Value {
+    let log = log.lock().expect("log");
+    let state = log.got.iter().rev().find(|m| m["t"] == "lobby.state").expect("lobby before Ready");
+    serde_json::json!({ "t": "lobby.setReady", "on": true, "revision": state["data"]["revision"] })
+}
+
 /// A player on an in-memory link to a core: the test keeps the log, the core the link.
 pub struct MemoryPeer {
     pub id: String,

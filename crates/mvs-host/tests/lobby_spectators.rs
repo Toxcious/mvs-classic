@@ -120,10 +120,10 @@ fn two_spectators_watch_a_lobby_match() {
     assert_eq!(players, ["p0", "p1"]);
 
     // a spectator is not waited for: the players ready start it, s1 ready or not
-    say(&mut core, &s1, json!({ "t": "lobby.setReady", "on": true }), 0.0);
+    say(&mut core, &s1, common::ready(&s1.log), 0.0);
     say(&mut core, &a, json!({ "t": "lobby.startMatch" }), 0.0);
     assert_eq!(a.of("lobby.startFailed").len(), 1, "a player not ready");
-    say(&mut core, &b, json!({ "t": "lobby.setReady", "on": true }), 0.0);
+    say(&mut core, &b, common::ready(&b.log), 0.0);
     assert!(!a.state()["ready"].as_array().unwrap().contains(&json!("p3")), "s2 is not ready");
     say(&mut core, &a, json!({ "t": "lobby.startMatch" }), 0.0);
     assert_eq!(a.of("pm.begin").len(), 1, "{:?}", a.of("lobby.startFailed"));
@@ -238,7 +238,7 @@ fn a_spectator_joins_a_match_under_way() {
     say(&mut core, &a, json!({ "t": "lobby.invite", "id": "p2", "spectator": true }), 0.0);
     say(&mut core, &s1, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), 0.0);
     for p in [&b, &s1] {
-        say(&mut core, p, json!({ "t": "lobby.setReady", "on": true }), 0.0);
+        say(&mut core, p, common::ready(&p.log), 0.0);
     }
     say(&mut core, &a, json!({ "t": "lobby.startMatch" }), 0.0);
     for p in [&a, &b] {
@@ -305,7 +305,7 @@ fn watched_by_the_leader(calls: &Calls) -> (Core, [Peer; 3]) {
     say(&mut core, &a, json!({ "t": "lobby.joinSpectators" }), 0.0);
     for p in [&b, &c] {
         say(&mut core, p, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), 0.0);
-        say(&mut core, p, json!({ "t": "lobby.setReady", "on": true }), 0.0);
+        say(&mut core, p, common::ready(&p.log), 0.0);
     }
     assert_eq!(ids(&a.state()["spectators"]), ["p0"]);
     say(&mut core, &a, json!({ "t": "lobby.startMatch" }), 0.0);

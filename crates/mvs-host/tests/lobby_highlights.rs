@@ -78,8 +78,10 @@ fn the_ko_cam_reaches_every_start_and_the_next_waits_for_every_member() {
     say(&mut core, &a, json!({ "t": "lobby.setOption", "key": "playOfMatch", "value": false }), 0.0);
     say(&mut core, &a, json!({ "t": "lobby.setOption", "key": "koZoom", "value": true }), 0.0);
     say(&mut core, &b, json!({ "t": "lobby.setOption", "key": "koZoom", "value": false }), 0.0);
+    let physics = mvs_mutators::Physics { gravity: 50, jump: 125, ..Default::default() };
+    say(&mut core, &a, json!({ "t": "lobby.setOption", "key": "physics", "value": physics }), 0.0);
     for p in [&a, &b, &s] {
-        say(&mut core, p, json!({ "t": "lobby.setReady", "on": true }), 0.0);
+        say(&mut core, p, common::ready(&p.log), 0.0);
     }
     say(&mut core, &a, json!({ "t": "lobby.startMatch" }), 0.0);
     assert_eq!(a.of("pm.begin").len(), 1, "{:?}", a.of("lobby.startFailed"));
@@ -90,6 +92,7 @@ fn the_ko_cam_reaches_every_start_and_the_next_waits_for_every_member() {
         assert_eq!(start.len(), 1, "a match.start");
         assert_eq!(start[0]["highlights"], want, "{}", start[0]);
         assert_eq!(start[0]["setup"]["koZoom"], true);
+        assert_eq!(start[0]["setup"]["physics"], json!(physics));
     }
 
     // the match's end: the leader is back in the lobby and ready at once, the member still shows its KO cam
@@ -100,9 +103,9 @@ fn the_ko_cam_reaches_every_start_and_the_next_waits_for_every_member() {
     }
     say(&mut core, &s, json!({ "t": "match.leave" }), end);
     say(&mut core, &a, json!({ "t": "lobby.enter", "compat": "c1" }), end);
-    say(&mut core, &a, json!({ "t": "lobby.setReady", "on": true }), end);
+    say(&mut core, &a, common::ready(&a.log), end);
     say(&mut core, &s, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), end);
-    say(&mut core, &s, json!({ "t": "lobby.setReady", "on": true }), end);
+    say(&mut core, &s, common::ready(&s.log), end);
     say(&mut core, &a, json!({ "t": "lobby.startMatch" }), end);
     assert_eq!(a.of("lobby.startFailed").len(), 1, "the member is not back: no start");
     assert_eq!(a.of("pm.begin").len(), 1);
@@ -110,7 +113,7 @@ fn the_ko_cam_reaches_every_start_and_the_next_waits_for_every_member() {
     // the member back and ready: the next match starts, with the option still on
     let back = end + 9000.0;
     say(&mut core, &b, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), back);
-    say(&mut core, &b, json!({ "t": "lobby.setReady", "on": true }), back);
+    say(&mut core, &b, common::ready(&b.log), back);
     say(&mut core, &a, json!({ "t": "lobby.startMatch" }), back);
     assert_eq!(a.of("pm.begin").len(), 2, "{:?}", a.of("lobby.startFailed"));
     pre_match(&mut core, &[&a, &b], back);
@@ -136,7 +139,7 @@ fn a_lobby_with_neither_option_sends_no_highlights() {
         json!({ "t": "lobby.addBot", "team": 1, "character": "shaggy", "skin": "", "difficulty": 4 }),
         0.0,
     );
-    say(&mut core, &a, json!({ "t": "lobby.setReady", "on": true }), 0.0);
+    say(&mut core, &a, common::ready(&a.log), 0.0);
     say(&mut core, &a, json!({ "t": "lobby.startMatch" }), 0.0);
     say(&mut core, &a, json!({ "t": "pm.lock", "character": "shaggy", "skin": "" }), 0.0);
     let later = 600_000.0;

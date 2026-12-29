@@ -437,15 +437,55 @@ fn a_click_on_the_social_tab_opens_the_panel() {
     assert_eq!(l.screen.view.tree().widget(small).vis, Vis::Collapsed, "the clicked tab opens the panel");
 }
 
-/// The painted box of `w` as (top, bottom), in device pixels.
-/// The Experimental page's list scrolled to its end by the mouse wheel.
-fn scroll_to_end(l: &mut Lobby) {
-    let (x, y) = l.centre(l.find("customGameExperimental", "SettingsScroll"));
-    l.frames(3, &[MenuInput::MouseMove { x, y }]);
-    for _ in 0..20 {
-        l.frames(2, &[MenuInput::Wheel { notches: -3.0 }]);
+impl Lobby {
+    fn scroll_settings(&mut self, offset: f64) {
+        let sb = self.find("customGameSettings", "SettingsScroll");
+        mvs_ui::menu::scroll::set_scroll_offset(self.screen.view.tree_mut(), sb, offset);
+        self.frames(30, &[]);
     }
-    l.frames(20, &[]);
+
+    fn settings_board(&self) -> WidgetId {
+        self.find("customGameSettings", "RoomBoard")
+    }
+
+    fn settings_text(&self) -> Vec<WidgetId> {
+        let t = self.screen.view.tree();
+        t.post_order(self.settings_board())
+            .into_iter()
+            .filter(|&w| t.widget(w).name == "RoomText" && t.painted(w).is_some())
+            .collect()
+    }
+
+    fn open_mods(&mut self) {
+        self.click(self.find("customGame", "LobbySettingsButton"));
+        self.click(self.setting("MODS"));
+        self.frames(30, &[]);
+    }
+
+    fn setting(&self, name: &str) -> WidgetId {
+        let t = self.screen.view.tree();
+        self.settings_text()
+            .into_iter()
+            .filter(|&w| t.widget(w).text.eq_ignore_ascii_case(name))
+            .min_by(|&a, &b| self.centre(a).0.total_cmp(&self.centre(b).0))
+            .unwrap_or_else(|| panic!("no visible setting {name}"))
+    }
+
+    // The label, then the closest matching control to its right on the same line.
+    fn change_setting(&mut self, label: &str, choice: &str) {
+        let (x, y) = self.centre(self.setting(label));
+        let button = self
+            .settings_text()
+            .into_iter()
+            .filter(|&w| self.screen.view.tree().widget(w).text.eq_ignore_ascii_case(choice))
+            .filter(|&w| {
+                let (u, v) = self.centre(w);
+                u > x && (v - y).abs() < 3.
+            })
+            .min_by(|&a, &b| self.centre(a).0.total_cmp(&self.centre(b).0))
+            .unwrap_or_else(|| panic!("no {choice} beside {label}"));
+        self.click(button);
+    }
 }
 
 fn left_right(l: &Lobby, w: WidgetId) -> Option<(f64, f64)> {
@@ -462,48 +502,87 @@ fn top_bottom(l: &Lobby, w: WidgetId) -> Option<(f64, f64)> {
 }
 
 #[test]
-fn the_experimental_settings_lists_stay_on_screen() {
+fn room_settings_sidebar_steps_back_one_screen_at_a_time() {
     let Some(mut l) = Lobby::new(env()) else { return };
-    let b = l.find("customGame", "ResetToDefaultsButton");
+    let nav = l.find("customGame", "WBP_GlobalNav_CustomGame");
+    let icon = l.screen.view.tree().find_in(nav, "SettingsTab");
+    let back = l.screen.view.tree().find_in(nav, "QuitButton");
+    l.click(l.find("customGame", "LobbySettingsButton"));
+    assert!(l.up("customGameSettings"));
+    let v = &l.screen.view;
+    let gear = v.tree().find_in(icon, "UI_Interactor");
+    assert_eq!(v.manager.interactor(gear).unwrap().context, v.manager.get_current_context(0));
+    l.click(icon);
+    assert!(l.up("settings"), "the gear opens global settings");
+    assert!(l.up("customGameSettings") && l.up("customGame"));
+    l.frames(30, &[]);
+    l.click(back);
+    l.frames(30, &[]);
+    assert!(!l.up("settings") && l.up("customGameSettings") && l.up("customGame"));
+    l.click(back);
+    l.frames(30, &[]);
+    assert!(!l.up("customGameSettings") && l.up("customGame"));
+    assert!(l.screen.view.visible_in_hierarchy(l.find("customGame", "LobbyChat")));
+    l.click(icon);
+    assert!(l.up("settings"), "the lobby sidebar is still active after returning");
+}
+
+#[test]
+fn the_room_settings_lists_stay_on_screen() {
+    let Some(mut l) = Lobby::new(env()) else { return };
+    let nav = l.find("customGame", "WBP_GlobalNav_CustomGame");
+    let icon = l.screen.view.tree().find_in(nav, "SettingsTab");
+    let sidebar = left_right(&l, icon).expect("the lobby sidebar is visible");
+    let b = l.find("customGame", "LobbySettingsButton");
+    let header = top_bottom(&l, b).expect("the header is visible");
     l.click(b);
-    assert!(l.up("customGameExperimental"));
-    // (the rows in view without a scroll: the first group's)
-    let rows: Vec<WidgetId> = {
-        let t = l.screen.view.tree();
-        let parent = l.find("customGameExperimental", "SettingsRows");
-        let (_, fold) = top_bottom(&l, l.find("customGameExperimental", "SettingsScroll")).expect("the list");
-        t.widget(parent)
-            .children
-            .iter()
-            .copied()
-            .filter(|&c| t.user_class(c) == Some("UI_DropMenuRework") && t.widget(c).vis != Vis::Collapsed)
-            .filter(|&c| top_bottom(&l, c).is_some_and(|(_, b)| b <= fold))
-            .collect()
-    };
-    assert!(rows.len() >= 3, "the page shows its first rows");
-    for (k, row) in rows.into_iter().enumerate() {
-        let open = l.screen.view.tree().find_in(row, "mainInteractor");
-        l.click(open);
-        l.frames(30, &[]);
-        let t = l.screen.view.tree();
-        let menus: Vec<WidgetId> = t
-            .ids()
-            .filter(|&w| t.user_class(w) == Some("UI_ContextMenu") && t.widget(w).parent.is_some())
-            .map(|w| t.find_in(w, "menu"))
-            .collect();
-        assert_eq!(menus.len(), 1, "row {k} opens its list");
-        let (top, bottom) = top_bottom(&l, menus[0]).expect("the list is painted");
-        assert!(top >= 0.0 && bottom <= f64::from(SIZE[1]), "row {k}'s list spans {top}..{bottom}");
-        l.key("Escape");
-        l.frames(20, &[]);
+    assert!(l.up("customGameSettings"));
+    for tab in ["MATCH", "FIGHTERS", "MUTATORS", "CHAOS WHEEL", "OVERVIEW"] {
+        l.click(l.setting(tab));
+        let board = l.settings_board();
+        let v = &l.screen.view;
+        assert!(v.visible_in_hierarchy(icon) && v.visible_in_hierarchy(b), "{tab} keeps the lobby navigation");
+        assert_eq!(left_right(&l, icon), Some(sidebar));
+        assert_eq!(top_bottom(&l, b), Some(header));
+        assert!(!v.visible_in_hierarchy(l.find("customGame", "HorizontalBox_281")), "the lobby body is hidden");
+        assert!(top_bottom(&l, l.setting("OVERVIEW")).unwrap().0 > header.1, "the tabs clear the header");
+        for w in v.tree().post_order(board) {
+            if v.tree().widget(w).name == "RoomFill"
+                && let Some((x, _)) = left_right(&l, w)
+            {
+                assert!(x >= sidebar.1 - 1., "{tab} overlaps the sidebar at {x}, sidebar {sidebar:?}");
+            }
+        }
+        let (top, bottom) = top_bottom(&l, board).unwrap();
+        let (left, right) = left_right(&l, board).unwrap();
+        let [w, h] = view_size();
+        assert!(top >= 0. && bottom <= f64::from(h) && left >= 0. && right <= f64::from(w), "{tab}");
+        let mut count = 0;
+        let sb = l.find("customGameSettings", "SettingsScroll");
+        let (start, end) = top_bottom(&l, sb).unwrap();
+        assert!(top < start && end < bottom);
+        let rows = l.screen.view.tree().post_order(sb);
+        for id in l.settings_text() {
+            let (x, y) = l.centre(id);
+            assert!(
+                (rows.contains(&id) || (top..bottom).contains(&y)) && (left..right).contains(&x),
+                "{tab}: {x}, {y}"
+            );
+            count += 1;
+        }
+        assert!(count > 10, "{tab} paints its contents");
     }
+    l.click(b);
+    l.frames(30, &[]);
+    assert!(!l.up("customGameSettings") && l.up("customGame"), "the same header button returns to the lobby");
+    assert!(l.screen.view.visible_in_hierarchy(l.find("customGame", "LobbyChat")));
 }
 
 #[test]
 fn each_lobby_modal_opens_after_another_closed() {
     let Some(mut l) = Lobby::new(env()) else { return };
     let close = |l: &mut Lobby, id: &str| {
-        let b = l.find(id, "buttonClose");
+        let b = l.setting("DONE");
         l.click(b);
         assert!(!l.up(id), "{id} closed by its button");
     };
@@ -515,22 +594,12 @@ fn each_lobby_modal_opens_after_another_closed() {
         l.click(b);
         assert!(!l.up("mapSelector"), "the stage select screen closed by its Back");
     };
-    // Experimental Settings, then Select Maps
-    let b = l.find("customGame", "ResetToDefaultsButton");
-    l.click(b);
-    assert!(l.up("customGameExperimental"), "the experimental settings open");
-    close(&mut l, "customGameExperimental");
-    maps(&mut l);
-    // Room Settings, then Select Maps, then Experimental Settings again
+    // Room Settings, then Select Maps, then Room Settings again
     let b = l.find("customGame", "LobbySettingsButton");
     l.click(b);
     assert!(l.up("customGameSettings"), "the room settings open");
     close(&mut l, "customGameSettings");
     maps(&mut l);
-    let b = l.find("customGame", "ResetToDefaultsButton");
-    l.click(b);
-    assert!(l.up("customGameExperimental"), "the experimental settings open again");
-    close(&mut l, "customGameExperimental");
     let b = l.find("customGame", "LobbySettingsButton");
     l.click(b);
     assert!(l.up("customGameSettings"), "the room settings open again");
@@ -741,10 +810,10 @@ fn mods_seats(l: &mut Lobby, guest: &str, leader: &str, disabled_mods: Vec<ModKe
         disabled_mods,
         ..LobbyRules::new().data()
     };
-    mods_echo(l, data);
+    settings_echo(l, data);
 }
 
-fn mods_echo(l: &mut Lobby, data: LobbyData) {
+fn settings_echo(l: &mut Lobby, data: LobbyData) {
     l.screen.view.session.online.events = vec![OnlineEvent::Server(Box::new(ServerMessage::LobbyState {
         id: "L1".into(),
         ev: "options".into(),
@@ -771,51 +840,61 @@ fn mods() -> Vec<LobbyMod> {
     ]
 }
 
-/// Read the displayed sections in order, independent of decorative wrappers.
+/// Include rows outside the viewport. The board draws each row's text from left to right.
+fn mod_labels(l: &Lobby) -> Vec<WidgetId> {
+    let t = l.screen.view.tree();
+    t.post_order(l.find("customGameSettings", "SettingsScroll"))
+        .into_iter()
+        .filter(|&w| t.widget(w).name == "RoomText")
+        .collect()
+}
+
 fn mod_order(l: &Lobby) -> Vec<String> {
     let t = l.screen.view.tree();
-    t.post_order(l.find("lobbyFighters", "FightersList"))
-        .into_iter()
-        .filter_map(|w| {
-            let item = t.widget(w);
-            match item.name.as_str() {
-                "ModGroup" => Some(item.text.split_whitespace().collect::<Vec<_>>().join(" ")),
-                "ModName" => Some(item.text.clone()),
-                _ => None,
-            }
-        })
-        .collect()
+    let mods = &l.screen.view.session.online.session.as_ref().unwrap().mods;
+    let mut order = Vec::new();
+    for w in mod_labels(l) {
+        let label = &t.widget(w).text;
+        if ["MATCH POOL ", "OFF FOR THIS LOBBY ", "BLOCKED "].iter().any(|prefix| label.starts_with(prefix)) {
+            order.push(label.split_whitespace().collect::<Vec<_>>().join(" "));
+        } else if mods.iter().any(|m| m.name == *label) {
+            order.push(label.clone());
+        }
+    }
+    order
 }
 
-fn mod_row(l: &Lobby, name: &str) -> WidgetId {
+fn mod_details<'a>(l: &'a Lobby, name: &str) -> [&'a str; 3] {
     let t = l.screen.view.tree();
-    t.post_order(l.find("lobbyFighters", "FightersList"))
-        .into_iter()
-        .find(|&w| t.widget(w).name == "ModRow" && t.widget(t.find_in(w, "ModName")).text == name)
-        .unwrap_or_else(|| panic!("missing mod {name}"))
+    let labels = mod_labels(l);
+    let at = labels.iter().position(|&w| t.widget(w).text == name).unwrap_or_else(|| panic!("missing mod {name}"));
+    std::array::from_fn(|i| t.widget(labels[at + i + 1]).text.as_str())
 }
 
-fn mod_players<'a>(l: &'a Lobby, name: &str) -> Vec<&'a str> {
+fn hover_first_mod(l: &mut Lobby) {
     let t = l.screen.view.tree();
-    t.post_order(mod_row(l, name))
-        .into_iter()
-        .map(|w| t.widget(w))
-        .filter(|w| w.name == "ModPlayer")
-        .map(|w| w.text.as_str())
-        .collect()
+    let off = mod_labels(l).into_iter().find(|&w| t.widget(w).text.eq_ignore_ascii_case("Off")).expect("first switch");
+    let (x, y) = l.centre(off);
+    l.frames(3, &[MenuInput::MouseMove { x, y }]);
+}
+
+fn focused_mod(l: &Lobby, name: &str) -> WidgetId {
+    let hit = l.screen.view.manager.get_currently_focused(0).expect("a mod switch has focus");
+    let (_, y) = l.centre(hit);
+    let (left, row) = l.centre(l.setting(name));
+    assert!(l.centre(hit).0 > left && (row - y).abs() < 3., "focus at {y} should follow {name} at {row}");
+    hit
 }
 
 #[test]
 fn the_lobby_mods_page_follows_the_players_and_their_versions() {
     let Some(mut l) = Lobby::new(env()) else { return };
-    let b = l.find("customGame", "LobbyFightersButton");
-    let vis = |l: &Lobby| l.screen.view.tree().widget(b).vis;
+    let has_mods = |l: &Lobby| l.settings_text().iter().any(|&w| l.screen.view.tree().widget(w).text == "MODS");
     mods_lobby(&mut l, Vec::new(), "Rob");
-    assert_eq!(vis(&l), Vis::Collapsed, "no button in a vanilla game");
+    l.click(l.find("customGame", "LobbySettingsButton"));
+    assert!(!has_mods(&l), "no Mods tab in a vanilla game");
     mods_lobby(&mut l, mods(), "Rob");
-    assert_eq!(vis(&l), Vis::Visible);
-    l.click(b);
-    assert!(l.up("lobbyFighters"));
+    l.click(l.setting("MODS"));
     let all = mod_order(&l);
     assert_eq!(
         all,
@@ -832,17 +911,12 @@ fn the_lobby_mods_page_follows_the_players_and_their_versions() {
         ]
     );
     for row in mods() {
-        let t = l.screen.view.tree();
-        let kind = t.find_in(mod_row(&l, &row.name), "ModType");
-        assert_eq!(
-            t.widget(kind).text,
-            match row.kind {
-                ModKind::Fighter => "FIGHTER",
-                ModKind::Stage => "STAGE",
-                ModKind::Rule => "RULE",
-            }
-        );
-        assert_eq!(mod_players(&l, &row.name), ["Tester", "MiddleName_22", "Rob"], "only seated humans");
+        let kind = match row.kind {
+            ModKind::Fighter => "FIGHTER",
+            ModKind::Stage => "STAGE",
+            ModKind::Rule => "RULE",
+        };
+        assert_eq!(mod_details(&l, &row.name), [kind, "All 3 players", ""], "only seated humans");
     }
     let mut mixed = mods();
     mixed[0].lacks = vec!["rob".into()];
@@ -866,38 +940,29 @@ fn the_lobby_mods_page_follows_the_players_and_their_versions() {
     );
     // Only the name changes. The mod report itself is still the same allocation.
     mods_seats(&mut l, "Robin", "local", Vec::new());
-    assert_eq!(mod_players(&l, "Comet"), ["Tester", "MiddleName_22", "Robin"]);
+    assert_eq!(mod_details(&l, "Comet"), ["FIGHTER", "Missing", "Robin"]);
+    assert_eq!(mod_details(&l, "Landing"), ["STAGE", "Other version", "MiddleName_22"]);
     mods_lobby(&mut l, mods(), "Rob");
     assert_eq!(mod_order(&l), all);
     let mut partial = mods();
     partial[3].unconfirmed = vec!["rob".into()];
     mods_lobby(&mut l, partial, "Rob");
     assert!(mod_order(&l).ends_with(&["BLOCKED 1".into(), "Landing".into()]));
-    let t = l.screen.view.tree();
-    assert!(
-        t.post_order(mod_row(&l, "Landing"))
-            .iter()
-            .any(|&w| t.widget(w).text == mvs_ui::menu::custom_text::MOD_UNKNOWN)
-    );
+    assert_eq!(mod_details(&l, "Landing"), ["STAGE", "Checking", "Rob"]);
     l.screen.view.session.online.session.as_mut().unwrap().more_mods = true;
     l.frames(3, &[]);
-    let t = l.screen.view.tree();
-    assert!(
-        t.post_order(l.find("lobbyFighters", "FightersList"))
-            .iter()
-            .any(|&w| t.widget(w).text == mvs_ui::menu::custom_text::MOD_LIMIT_NOTICE)
-    );
+    l.setting(mvs_ui::menu::custom_text::MOD_LIMIT_NOTICE);
     l.screen.view.session.online.session.as_mut().unwrap().more_mods = false;
     l.key("Escape");
     l.frames(30, &[]);
-    assert!(!l.up("lobbyFighters") && l.up("customGame"));
+    assert!(!l.up("customGameSettings") && l.up("customGame"));
     mods_lobby(&mut l, vec![mods().remove(3)], "Rob");
-    l.click(b);
-    assert!(l.up("lobbyFighters"), "stages alone are enough for the Mods page");
+    l.open_mods();
+    assert_eq!(mod_order(&l), ["MATCH POOL 1", "Landing"], "stages alone are enough for the Mods tab");
     mods_lobby(&mut l, Vec::new(), "Rob");
     l.frames(30, &[]);
-    assert!(!l.up("lobbyFighters"));
-    assert_eq!(vis(&l), Vis::Collapsed);
+    assert!(l.up("customGameSettings") && !has_mods(&l));
+    l.setting("ROOM ACCESS");
 }
 
 /// A host may exclude a shared mod for this room only. Guests see the same
@@ -921,44 +986,35 @@ fn only_the_lobby_leader_can_switch_mods_on_the_open_page() {
             .collect::<Vec<_>>()
     };
     let off = |id: &str| vec![ModKey { kind: ModKind::Fighter, id: id.into() }];
-    let toggle = |l: &Lobby, name: &str| l.screen.view.tree().find_in(mod_row(l, name), "ModToggle");
     mods_lobby(&mut l, mods().into_iter().take(3).collect(), "Rob");
-    l.click(l.find("customGame", "LobbyFightersButton"));
+    l.open_mods();
     l.frames(30, &[]);
-    l.click(toggle(&l, "Comet"));
+    l.change_setting("Comet", "Off");
     assert_eq!(sent(&mut l), [(ModKind::Fighter, "mod.example.comet".into(), false)]);
     let pool = ["MATCH POOL 3", "Comet", "Ember", "Nova"];
     assert_eq!(mod_order(&l), pool, "wait for the host's echo");
     mods_seats(&mut l, "Rob", "local", off("mod.example.comet"));
     assert_eq!(mod_order(&l), ["MATCH POOL 2", "Ember", "Nova", "OFF FOR THIS LOBBY 1", "Comet"]);
-    l.click(toggle(&l, "Comet"));
+    l.change_setting("Comet", "On");
     assert_eq!(sent(&mut l), [(ModKind::Fighter, "mod.example.comet".into(), true)]);
     mods_seats(&mut l, "Rob", "local", Vec::new());
     assert_eq!(mod_order(&l), pool);
-    // Comet moved away from the mouse. Start keyboard navigation at the first
-    // switch, move down to Ember, then follow it across both group changes.
-    let focused = |l: &Lobby, name: &str| {
-        let v = &l.screen.view;
-        assert_eq!(
-            v.manager.get_currently_focused(0),
-            Some(v.tree().find_in(toggle(l, name), "UI_Interactor")),
-            "{name}"
-        );
-    };
+    // Move down from the first switch to Ember, then follow it across both group changes.
+    hover_first_mod(&mut l);
     l.key("Down");
-    focused(&l, "Comet");
-    l.key("Down");
-    focused(&l, "Ember");
+    focused_mod(&l, "Ember");
     l.key("Enter");
     assert_eq!(sent(&mut l), [(ModKind::Fighter, "mod.example.ember".into(), false)]);
     mods_seats(&mut l, "Rob", "local", off("mod.example.ember"));
     assert_eq!(mod_order(&l), ["MATCH POOL 2", "Comet", "Nova", "OFF FOR THIS LOBBY 1", "Ember"]);
-    focused(&l, "Ember");
+    focused_mod(&l, "Ember");
+    l.key("Right");
     l.key("Enter");
     assert_eq!(sent(&mut l), [(ModKind::Fighter, "mod.example.ember".into(), true)], "focus follows Ember");
     mods_seats(&mut l, "Rob", "rob", off("mod.example.comet"));
     assert_eq!(mod_order(&l), ["MATCH POOL 2", "Ember", "Nova", "OFF FOR THIS LOBBY 1", "Comet"]);
-    assert!(l.screen.view.tree().find_opt(mod_row(&l, "Comet"), "ModToggle").is_none());
+    l.setting("VIEW ONLY");
+    l.change_setting("Comet", "Off");
     l.key("Gamepad_DPad_Down");
     l.key("Gamepad_FaceButton_Bottom");
     assert!(sent(&mut l).is_empty());
@@ -971,55 +1027,40 @@ fn a_long_mod_list_scrolls_with_the_arrows_and_the_pad() {
         (0..64).map(|i| lobby_mod(ModKind::Fighter, &format!("mod.example.f{i}"), &format!("Fighter {i}"))).collect()
     };
     mods_state(&mut l, many(), "Rob", "rob", Vec::new());
-    let b = l.find("customGame", "LobbyFightersButton");
-    let i = l.screen.view.tree().find_in(b, "UI_Interactor");
-    let page = l.find("customGame", "LobbySettingsButton");
-    let page = l.screen.view.tree().find_in(page, "UI_Interactor");
-    let context = |l: &Lobby, w| l.screen.view.manager.interactor(w).map(|s| s.context.clone());
-    assert_eq!(context(&l, i), context(&l, page), "the button is in the page's context");
-    l.click(b);
-    let first = l.find("lobbyFighters", "ModGroup");
+    l.open_mods();
+    l.setting("VIEW ONLY");
+    let first = mod_labels(&l)[0];
     let top = |l: &Lobby| top_bottom(l, first).expect("painted").0;
     let at = top(&l);
-    let (x, y) = l.centre(l.find("lobbyFighters", "FightersScroll"));
+    let (x, y) = l.centre(l.find("customGameSettings", "SettingsScroll"));
     l.frames(3, &[MenuInput::MouseMove { x, y }]);
     l.frames(30, &[MenuInput::Wheel { notches: -1.0 }]);
     assert!(top(&l) < at - 5.0, "the mouse wheel works over the guest's read-only rows");
     l.frames(30, &[MenuInput::Wheel { notches: 1.0 }]);
     assert!((top(&l) - at).abs() < 1.0);
-    l.key("Down");
+    for _ in 0..10 {
+        l.frames(1, &[MenuInput::Analog { key: "Gamepad_RightY", value: -1., player: 0 }]);
+    }
+    l.frames(1, &[MenuInput::Analog { key: "Gamepad_RightY", value: 0., player: 0 }]);
     l.frames(30, &[]);
-    let down = top(&l);
-    assert!(down < at - 5.0, "Down scrolls: {at} -> {down}");
-    l.key("Up");
+    assert!(top(&l) < at - 5.0, "the guest can scroll with the right stick");
+    l.click(l.setting("BACK TO LOBBY"));
     l.frames(30, &[]);
-    assert!(top(&l) > down + 5.0, "Up scrolls back");
-    l.key("Gamepad_DPad_Down");
-    l.frames(30, &[]);
-    assert!(top(&l) < at - 5.0, "the pad's cross scrolls");
+    assert!(!l.up("customGameSettings"));
 
-    // Start the leader's own lobby without inheriting the guest's scroll or focus on Done.
+    // Start the leader's own lobby without inheriting the guest's scroll or focus.
     let mut l = Lobby::new(env()).expect("store already opened");
     mods_lobby(&mut l, many(), "Rob");
-    l.click(l.find("customGame", "LobbyFightersButton"));
-    l.frames(30, &[]);
-    assert!(l.up("lobbyFighters"));
-    let (x, y) = l.centre(l.find("lobbyFighters", "ModGroup"));
-    l.frames(3, &[MenuInput::MouseMove { x, y }]);
-    l.key("Gamepad_DPad_Down");
+    l.open_mods();
+    hover_first_mod(&mut l);
+    l.key("Gamepad_DPad_Right");
+    l.key("Gamepad_DPad_Left");
     let visible = |l: &Lobby, expected: usize| {
-        let v = &l.screen.view;
-        let t = v.tree();
-        let row = mod_row(l, "Fighter 0");
-        let hit = t.find_in(t.find_in(row, "ModToggle"), "UI_Interactor");
-        let index = t
-            .post_order(l.find("lobbyFighters", "FightersList"))
-            .into_iter()
-            .filter(|&w| t.widget(w).name == "ModRow")
-            .position(|w| w == row);
+        let order = mod_order(l);
+        let index = order.iter().filter(|name| name.starts_with("Fighter ")).position(|name| name == "Fighter 0");
         assert_eq!(index, Some(expected), "Fighter 0 moved to its new group");
-        assert_eq!(v.manager.get_currently_focused(0), Some(hit), "focus follows Fighter 0 at row {expected}");
-        let (top, bottom) = top_bottom(l, l.find("lobbyFighters", "FightersScroll")).unwrap();
+        let hit = focused_mod(l, "Fighter 0");
+        let (top, bottom) = top_bottom(l, l.find("customGameSettings", "SettingsScroll")).unwrap();
         let (a, b) = top_bottom(l, hit).expect("focused switch painted");
         assert!(a >= top - 1.0 && b <= bottom + 1.0, "focused switch {a}..{b} outside {top}..{bottom}");
     };
@@ -1027,6 +1068,9 @@ fn a_long_mod_list_scrolls_with_the_arrows_and_the_pad() {
     visible(&l, 0);
     let first = ModKey { kind: ModKind::Fighter, id: "mod.example.f0".into() };
     for (off, expected) in [(vec![first], 63), (Vec::new(), 0)] {
+        if off.is_empty() {
+            l.key("Gamepad_DPad_Right");
+        }
         l.key("Gamepad_FaceButton_Bottom");
         let sent = l.screen.view.take_online_cmds();
         assert!(
@@ -1068,10 +1112,12 @@ fn draw_mod_groups(dir: &str, file: &str, names: &[&str]) {
         meteor,
     ]
     .into();
-    mods_echo(&mut l, data.clone());
-    l.click(l.find("customGame", "LobbyFightersButton"));
+    settings_echo(&mut l, data.clone());
+    l.open_mods();
     l.frames(60, &[]);
-    assert_eq!(mod_players(&l, "Rivet"), names);
+    assert_eq!(mod_details(&l, "Rivet")[1], format!("All {} players", names.len()));
+    assert_eq!(mod_details(&l, "Brook")[2], names[1]);
+    assert_eq!(mod_details(&l, "Meteor Shower")[2], names[3]);
     draw(&mut l, &format!("{dir}/{file}"));
     draw_long_list(&mut l, data, dir, names.len() > 4);
 }
@@ -1119,8 +1165,8 @@ fn draw_long_list(l: &mut Lobby, mut data: LobbyData, dir: &str, full: bool) {
     }
     rows.sort_by(|a, b| (a.kind, &a.name).cmp(&(b.kind, &b.name)));
     session.mods = rows.into();
-    mods_echo(l, data);
-    let (x, y) = l.centre(l.find("lobbyFighters", "FightersScroll"));
+    settings_echo(l, data);
+    let (x, y) = l.centre(l.find("customGameSettings", "SettingsScroll"));
     let (prefix, step) = if full { ("eight_thirty", -32.0) } else { ("thirty", -28.0) };
     for (part, notches) in [("top", 0.0), ("middle", step), ("end", -80.0)] {
         l.frames(3, &[MenuInput::MouseMove { x, y }]);
@@ -1168,10 +1214,10 @@ fn draw_the_custom_fighters() {
     draw(&mut l, &format!("{dir}/stages.png"));
     l.key("Escape");
     l.frames(30, &[]);
-    let b = l.find("customGame", "ResetToDefaultsButton");
+    let b = l.find("customGame", "LobbySettingsButton");
     l.click(b);
     l.frames(45, &[]);
-    assert!(l.up("customGameExperimental"));
+    assert!(l.up("customGameSettings"));
     draw(&mut l, &format!("{dir}/rules.png"));
     let mut l = Lobby::new(env()).expect("store already opened");
     l.screen.view.session.online.events = vec![spectator_leader(true)];
@@ -1179,43 +1225,30 @@ fn draw_the_custom_fighters() {
     draw(&mut l, &format!("{dir}/waiting.png"));
 }
 
-/// The Experimental page drawn to PNGs for a look (`EXPERIMENTAL_SHOT=<folder>` cargo test --test
-/// custom_lobby_clicks -- --ignored draw_the_experimental): top.png, scrolled.png three notches down and end.png.
+/// Draw the host's tabs, the bottom of the mutator list and an expanded dodge meter.
 #[test]
 #[ignore]
 fn draw_the_experimental_pages() {
     let Some(mut l) = Lobby::new(env()) else { return };
     let dir = std::env::var("EXPERIMENTAL_SHOT").unwrap_or_else(|_| ".".into());
-    let b = l.find("customGame", "ResetToDefaultsButton");
-    l.click(b);
+    l.click(l.find("customGame", "LobbySettingsButton"));
     l.frames(30, &[]);
-    draw(&mut l, &format!("{dir}/top.png"));
-    let (x, y) = l.centre(l.find("customGameExperimental", "SettingsScroll"));
-    l.frames(3, &[MenuInput::MouseMove { x, y }]);
-    l.frames(30, &[MenuInput::Wheel { notches: -3.0 }]);
-    draw(&mut l, &format!("{dir}/scrolled.png"));
-    scroll_to_end(&mut l);
-    draw(&mut l, &format!("{dir}/end.png"));
-    // the dodge meter's switch on Custom shows its rows
-    let row = l.find("customGameExperimental", "Option_Dodge");
-    let (x, y) = l.centre(l.find("customGameExperimental", "SettingsScroll"));
-    l.frames(3, &[MenuInput::MouseMove { x, y }]);
-    for _ in 0..20 {
-        l.frames(2, &[MenuInput::Wheel { notches: 3.0 }]);
+    for tab in mvs_ui::menu::custom_text::room::TABS.into_iter().filter(|&tab| tab != "Mods") {
+        l.click(l.setting(&tab.to_uppercase()));
+        l.out = ElementList::default();
+        l.frames(1, &[]);
+        draw(&mut l, &format!("{dir}/{tab}.png"));
     }
-    l.frames(20, &[]);
-    let open = l.screen.view.tree().find_in(row, "mainInteractor");
-    l.click(open);
-    l.frames(30, &[]);
-    let custom = {
-        let t = l.screen.view.tree();
-        t.ids()
-            .filter(|&w| t.user_class(w) == Some("UI_ContextButton") && t.widget(w).parent.is_some())
-            .find(|&w| t.widget(t.find_in(w, "label")).text.ends_with(mvs_ui::menu::custom_text::DODGE_CUSTOM))
-            .expect("the Custom row")
-    };
-    l.click(custom);
-    l.frames(30, &[]);
+    l.click(l.setting("MUTATORS"));
+    l.scroll_settings(5000.);
+    l.out = ElementList::default();
+    l.frames(1, &[]);
+    draw(&mut l, &format!("{dir}/end.png"));
+    l.click(l.setting("FIGHTERS"));
+    l.scroll_settings(5000.);
+    l.change_setting(mvs_ui::menu::custom_text::DODGE_METER, ">");
+    l.out = ElementList::default();
+    l.frames(1, &[]);
     draw(&mut l, &format!("{dir}/custom.png"));
 }
 
@@ -1447,15 +1480,12 @@ fn a_ready_guests_missing_stage_stays_ticked_and_returns_automatically() {
     let mut bridge = lobby_mod(ModKind::Stage, "map_custom_moonbridge", "Moonbridge");
     l.screen.view.session.online.session.as_mut().unwrap().mods = vec![landing.clone(), bridge.clone()].into();
     l.frames(5, &[]);
-    l.click(l.find("customGame", "LobbyFightersButton"));
+    l.open_mods();
     assert_eq!(mod_order(&l), ["MATCH POOL 2", "Landing", "Moonbridge"]);
     l.screen.view.session.online.events = vec![check(vec![Check::Unsupported, Check::Available])];
     l.frames(5, &[]);
     assert_eq!(mod_order(&l), ["MATCH POOL 1", "Landing", "BLOCKED 1", "Moonbridge"]);
-    let tree = l.screen.view.tree();
-    let row = mod_row(&l, "Moonbridge");
-    assert_eq!(mod_players(&l, "Moonbridge"), ["Tester", "Robin"]);
-    assert!(tree.find_opt(row, "ModMismatch").is_none(), "neither player lacks the stage");
+    assert_eq!(mod_details(&l, "Moonbridge"), ["STAGE", "Skipped", ""], "neither player lacks the stage");
 
     // An abbreviated inventory can omit a copy that the actual stage check confirms.
     bridge.unconfirmed.push("guest".into());
@@ -1463,9 +1493,7 @@ fn a_ready_guests_missing_stage_stays_ticked_and_returns_automatically() {
     l.screen.view.session.online.events = vec![check(vec![Check::Available; 2])];
     l.frames(5, &[]);
     assert_eq!(mod_order(&l), ["MATCH POOL 2", "Landing", "Moonbridge"]);
-    let tree = l.screen.view.tree();
-    let unknown = tree.find_in(mod_row(&l, "Moonbridge"), "ModMismatch");
-    assert_eq!(tree.widget(unknown).text, mvs_ui::menu::custom_text::MOD_UNKNOWN);
+    assert_eq!(mod_details(&l, "Moonbridge"), ["STAGE", "All 2 players", ""]);
 
     // A seat can change before the last agreement is replaced. A missing copy
     // must never appear under Match pool while an earlier check is still positive.
@@ -1682,16 +1710,16 @@ fn an_unshared_rule_is_skipped_without_a_prompt_or_a_settings_edit() {
     shared_rules(&mut l);
     assert!(l.start_on());
     assert!(l.error_line().is_none());
-    l.click(l.find("customGame", "LobbyFightersButton"));
+    l.open_mods();
     let order = mod_order(&l);
     let pos = |text: &str| order.iter().position(|v| v == text).unwrap();
     assert!(pos("Low Gravity") < pos("BLOCKED 4"));
     assert!(pos("Meteor Shower") > pos("BLOCKED 4"));
     l.key("Escape");
     l.frames(30, &[]);
-    l.click(l.find("customGame", "ResetToDefaultsButton"));
+    l.click(l.find("customGame", "LobbySettingsButton"));
     l.frames(30, &[]);
-    assert!(l.up("customGameExperimental"));
+    assert!(l.up("customGameSettings"));
     assert!(!Manager::is_dialog_active(&mut l.screen.view));
     assert!(l.maps_sent().is_empty(), "opening the settings must not rewrite the selection");
 }
@@ -1747,24 +1775,16 @@ fn the_rule_checklist_proposes_exact_sorted_references() {
     for (name, reference) in [("Snow", snow.clone()), ("Bright", clear.clone())] {
         l.screen.view.rule_library.choices.push(RuleChoice { name: name.into(), reference, mode: false, zone: None });
     }
-    let button = l.find("customGame", "ResetToDefaultsButton");
+    let button = l.find("customGame", "LobbySettingsButton");
     l.click(button);
     l.frames(30, &[]);
-    let row = l.find("customGameExperimental", "Option_CustomRules");
-    let open = l.screen.view.tree().find_in(row, "mainInteractor");
-    l.click(open);
-    l.frames(30, &[]);
+    l.click(l.setting("MATCH"));
     let _ = l.screen.view.take_online_cmds();
     let mut sent = Vec::new();
     for name in ["Snow", "Bright"] {
-        let button = {
-            let t = l.screen.view.tree();
-            t.ids()
-                .filter(|&w| t.user_class(w) == Some("UI_ContextButton") && t.widget(w).parent.is_some())
-                .find(|&w| t.widget(t.find_in(w, "label")).text.ends_with(name))
-                .expect("the rule is visible")
-        };
-        l.click(button);
+        let label = mvs_ui::menu::custom_text::rule_choice(name, false, None);
+        l.scroll_settings(5000.);
+        l.click(l.setting(&label));
         l.frames(20, &[]);
         for cmd in l.screen.view.take_online_cmds() {
             if let OnlineCmd::Send(m) = cmd
@@ -1778,90 +1798,175 @@ fn the_rule_checklist_proposes_exact_sorted_references() {
     assert_eq!(sent, [vec![snow.clone()], vec![clear, snow]]);
 }
 
-/// The experimental page's Mutators row is a checklist: each click on a row of its list asks the lobby for the set
-/// with one more ticked (the second from the page's own copy, before the lobby answers the first), and the list stays
-/// up for the next.
+/// The same overview links a host and a guest to the changed fighter rules.
 #[test]
-fn the_mutators_list_ticks_more_than_one() {
-    use mvs_protocol::messages::{ClientMessage, OptionWire};
-    use mvs_ui::menu::custom_text;
-    use mvs_ui::menu::online::OnlineCmd;
+fn the_host_can_edit_fighter_settings_and_the_guest_can_inspect_them() {
+    use mvs_protocol::messages::OptionWire;
     let Some(mut l) = Lobby::new(env()) else { return };
-    let b = l.find("customGame", "ResetToDefaultsButton");
-    l.click(b);
-    assert!(l.up("customGameExperimental"));
-    scroll_to_end(&mut l);
-    let row = l.find("customGameExperimental", "Option_Mutators");
-    let open = l.screen.view.tree().find_in(row, "mainInteractor");
-    l.click(open);
-    l.frames(30, &[]);
-    let _ = l.screen.view.take_online_cmds();
-    // The mutator checklist scrolls after its first eight entries.
-    {
-        let t = l.screen.view.tree();
-        let list = t
-            .ids()
-            .find(|&w| t.user_class(w) == Some("UI_ContextMenu") && t.widget(w).parent.is_some())
-            .expect("the list is up");
-        let first = t.widget(t.find_in(list, "Container")).children[0];
-        let row_h = t.arranged_size(first)[1];
-        let h = t.widget(t.find_in(list, "SizeBox")).h_override;
-        assert!(row_h > 0.0 && (h - row_h * 8.0).abs() < 0.01, "the list is 8 rows of {row_h} high, not {h}");
-    }
-    let rows = |l: &Lobby| -> Vec<(WidgetId, String)> {
-        let t = l.screen.view.tree();
-        t.ids()
-            .filter(|&w| t.user_class(w) == Some("UI_ContextButton") && t.widget(w).parent.is_some())
-            .map(|w| (w, t.widget(t.find_in(w, "label")).text.clone()))
-            .collect()
-    };
-    let mut sent = Vec::new();
-    for k in [2, 6] {
-        let (w, _) = rows(&l).into_iter().find(|(_, t)| t.ends_with(custom_text::MUTATORS[k])).expect("the row");
-        l.click(w);
-        l.frames(20, &[]);
-        for c in l.screen.view.take_online_cmds() {
-            if let OnlineCmd::Send(m) = c
-                && let ClientMessage::LobbySetOption { key, value: OptionWire::Number(n) } = *m
-            {
-                sent.push((key, n));
-            }
+    l.click(l.find("customGame", "LobbySettingsButton"));
+    l.click(l.setting("FIGHTERS"));
+    l.change_setting("Gravity", "<");
+    l.change_setting("Fighter size", ">");
+    let mut edits = Vec::new();
+    for cmd in l.screen.view.take_online_cmds() {
+        if let OnlineCmd::Send(m) = cmd
+            && let ClientMessage::LobbySetOption { key, value: OptionWire::Physics(p), .. } = *m
+        {
+            assert_eq!(key, "physics");
+            edits.push(p);
         }
-        assert_eq!(rows(&l).len(), custom_text::MUTATORS.len(), "the list stays up after a tick");
     }
-    assert_eq!(sent, [("mutators".to_string(), 1 << 2), ("mutators".to_string(), (1 << 2) | (1 << 6))]);
+    assert_eq!(edits.len(), 2);
+    assert_eq!((edits[0].gravity, edits[0].size), (75, 100));
+    assert_eq!((edits[1].gravity, edits[1].size), (75, 125));
+    l.click(l.setting("OVERVIEW"));
+    l.setting("75%");
+    l.setting("125%");
+
+    let rob = LobbyPlayer { account_id: "rob".into(), username: "Rob".into(), ..me() };
+    let mut data =
+        LobbyData { leader_id: "rob".into(), teams: vec![vec![me()], vec![rob]], ..LobbyRules::new().data() };
+    data.options.physics = edits[1];
+    settings_echo(&mut l, data);
+    l.setting("VIEW ONLY");
+    l.setting("125%");
+    l.click(l.setting("Gravity"));
+    l.setting("MOVEMENT");
+    l.click(l.setting("75%"));
+    l.setting("125%");
+    assert!(
+        !l.settings_text()
+            .iter()
+            .any(|&w| matches!(l.screen.view.tree().widget(w).text.as_str(), "<" | ">" | "RESET TAB"))
+    );
+    assert!(
+        !l.screen
+            .view
+            .take_online_cmds()
+            .iter()
+            .any(|cmd| { matches!(cmd, OnlineCmd::Send(m) if matches!(&**m, ClientMessage::LobbySetOption { .. })) })
+    );
 }
 
-/// The Chaos Wheel's first row on the Experimental page (scrolled to) asks the lobby for the option `wheel` with
-/// the wheel on and the rest of its choices kept.
+/// The second player's override inherits Team 2 again after a reset. A guest
+/// can inspect the same override and use the picker without sending any edits.
+#[test]
+fn the_player_picker_edits_and_resets_only_the_selected_fighter() {
+    use mvs_protocol::messages::OptionWire;
+
+    let Some(mut l) = Lobby::new(env()) else { return };
+    let rob = LobbyPlayer { account_id: "rob".into(), username: "Rob".into(), ..me() };
+    let mut data =
+        LobbyData { leader_id: "local".into(), teams: vec![vec![me()], vec![rob]], ..LobbyRules::new().data() };
+    settings_echo(&mut l, data.clone());
+    l.click(l.find("customGame", "LobbySettingsButton"));
+    l.click(l.setting("FIGHTERS"));
+    l.click(l.setting("TEAM 2"));
+    l.change_setting("Gravity", "<");
+    l.click(l.setting("PLAYER 1"));
+    l.setting("Rob");
+    l.click(l.setting("Player 2"));
+    l.setting("75%");
+    l.change_setting("Gravity", "<");
+    l.setting("50%");
+    l.click(l.setting("RESET PLAYER 2"));
+    l.setting("75%");
+
+    let edits: Vec<_> = l
+        .screen
+        .view
+        .take_online_cmds()
+        .into_iter()
+        .filter_map(|cmd| {
+            if let OnlineCmd::Send(m) = cmd
+                && let ClientMessage::LobbySetOption { key, value: OptionWire::Physics(p), slots } = *m
+            {
+                assert_eq!(key, "physics");
+                return Some((p, slots));
+            }
+            None
+        })
+        .collect();
+    assert_eq!(edits.len(), 3);
+    let player = edits[1].0;
+    assert_eq!(edits[1].1, ["local", "rob"], "the request identifies the seats shown in the picker");
+    assert_eq!(player.gravity, 100);
+    assert_eq!(player.resolved(0, 0).gravity, 100);
+    assert_eq!(player.resolved(1, 1).gravity, 50);
+    assert_eq!(edits[2].0, edits[0].0, "reset preserves the team's gravity");
+    assert_eq!(edits[2].0.resolved(1, 1).gravity, 75);
+
+    l.click(l.setting("OVERVIEW"));
+    l.setting("Team 2 / Gravity");
+    data.leader_id = "rob".into();
+    data.options.physics = player;
+    settings_echo(&mut l, data);
+    l.click(l.setting("Player 2 / Gravity"));
+    l.setting("VIEW ONLY");
+    l.setting("50%");
+    assert!(!l.settings_text().iter().any(|&w| l.screen.view.tree().widget(w).text.starts_with("RESET")));
+    l.click(l.setting("PLAYER 2"));
+    l.click(l.setting("Player 1"));
+    l.setting("PLAYER 1");
+    // Switch to the pad with the dropdown open. Down enters the list and moves to Rob.
+    l.click(l.setting("PLAYER 1"));
+    l.key("Gamepad_DPad_Down");
+    l.key("Gamepad_DPad_Down");
+    l.key("Gamepad_FaceButton_Bottom");
+    l.setting("PLAYER 2");
+    l.setting("50%");
+    l.click(l.setting("TEAM 2"));
+    l.setting("75%");
+    assert!(
+        !l.screen
+            .view
+            .take_online_cmds()
+            .iter()
+            .any(|cmd| { matches!(cmd, OnlineCmd::Send(m) if matches!(&**m, ClientMessage::LobbySetOption { .. })) })
+    );
+}
+
+/// Multiple clicks before the lobby replies must preserve all selections while scrolling.
+#[test]
+fn the_mutators_list_ticks_more_than_one() {
+    use mvs_protocol::messages::OptionWire;
+    use mvs_ui::menu::custom_text;
+    let Some(mut l) = Lobby::new(env()) else { return };
+    l.click(l.find("customGame", "LobbySettingsButton"));
+    l.click(l.setting("MUTATORS"));
+    let _ = l.screen.view.take_online_cmds();
+    let mut sent = Vec::new();
+    for k in [2, 6, 9] {
+        if k == 9 {
+            l.scroll_settings(420.);
+        }
+        l.change_setting(custom_text::MUTATORS[k], custom_text::ON);
+        for c in l.screen.view.take_online_cmds() {
+            if let OnlineCmd::Send(m) = c
+                && let ClientMessage::LobbySetOption { key, value: OptionWire::Number(n), .. } = *m
+            {
+                assert_eq!(key, "mutators");
+                sent.push(n);
+            }
+        }
+        assert!(l.up("customGameSettings"));
+    }
+    assert_eq!(sent, [1 << 2, (1 << 2) | (1 << 6), (1 << 2) | (1 << 6) | (1 << 9)]);
+}
+
+/// Turning the wheel on keeps the pool and timing.
 #[test]
 fn the_wheel_row_asks_for_the_option() {
-    use mvs_protocol::messages::{ClientMessage, OptionWire};
+    use mvs_protocol::messages::OptionWire;
     use mvs_ui::menu::custom_text;
-    use mvs_ui::menu::online::OnlineCmd;
     let Some(mut l) = Lobby::new(env()) else { return };
-    let b = l.find("customGame", "ResetToDefaultsButton");
-    l.click(b);
-    assert!(l.up("customGameExperimental"));
-    let row = l.find("customGameExperimental", "Option_Wheel");
-    // the list scrolls: the wheel's rows are under the fold
-    scroll_to_end(&mut l);
-    let (_, bottom) = top_bottom(&l, row).expect("the row is painted");
-    let (_, fold) = top_bottom(&l, l.find("customGameExperimental", "SettingsScroll")).expect("the list");
-    assert!(bottom <= fold + 0.5, "the wheel's row is scrolled into view ({bottom} over {fold})");
-    let open = l.screen.view.tree().find_in(row, "mainInteractor");
-    l.click(open);
-    l.frames(30, &[]);
+    l.click(l.find("customGame", "LobbySettingsButton"));
+    l.click(l.setting("CHAOS WHEEL"));
     let _ = l.screen.view.take_online_cmds();
-    let on = {
-        let t = l.screen.view.tree();
-        t.ids()
-            .filter(|&w| t.user_class(w) == Some("UI_ContextButton") && t.widget(w).parent.is_some())
-            .find(|&w| t.widget(t.find_in(w, "label")).text.ends_with(custom_text::ON))
-            .expect("the On row")
-    };
-    l.click(on);
-    l.frames(20, &[]);
+    l.click(l.setting(custom_text::ON));
+    l.setting(custom_text::WHEEL_TIME);
+    l.setting("WHEEL RULES");
+    l.setting(custom_text::WHEEL_POOL);
     let sent: Vec<(String, mvs_protocol::lobby_rules::WheelOptions)> = l
         .screen
         .view
@@ -1869,7 +1974,7 @@ fn the_wheel_row_asks_for_the_option() {
         .into_iter()
         .filter_map(|c| match c {
             OnlineCmd::Send(m) => match *m {
-                ClientMessage::LobbySetOption { key, value: OptionWire::Wheel(o) } => Some((key, o)),
+                ClientMessage::LobbySetOption { key, value: OptionWire::Wheel(o), .. } => Some((key, o)),
                 _ => None,
             },
             _ => None,
@@ -1965,8 +2070,16 @@ fn the_connection_line_says_the_link_and_greys_a_local_lobby() {
     assert_ne!(l.color("LobbyConnectionHead"), GREEN);
     assert_eq!(l.text("LobbyConnectionDetail"), t::WHY_NOT_REACHED);
     assert!(l.shown("LobbyConnectionTip"), "what to do is the line's tip");
-    assert!(l.shown("LobbyCodeButton") && l.shown("LobbySettingsButton"), "greyed, not hidden");
-    assert!(!l.takes_clicks(code) && !l.takes_clicks(settings));
+    assert!(l.shown("LobbyCodeButton") && l.shown("LobbySettingsButton"), "keep both buttons visible");
+    assert!(!l.shown("ResetToDefaultsButton"));
+    assert!(!l.takes_clicks(code) && l.takes_clicks(settings));
+    l.click(settings);
+    assert!(l.up("customGameSettings"));
+    l.setting("OVERVIEW");
+    l.setting("FIGHTERS");
+    assert!(!l.settings_text().iter().any(|&w| l.screen.view.tree().widget(w).text == "ROOM ACCESS"));
+    l.click(l.setting("DONE"));
+    l.frames(30, &[]);
     assert!(l.invites_take_clicks().iter().all(|&b| !b));
     assert!(!l.shown("LobbyCodeView"), "a local lobby has no code to show");
     l.link(SessionLink::Local(LocalReason::MadeOffline));
@@ -2529,34 +2642,35 @@ fn every_playable_map_can_be_the_only_map_of_a_big_match() {
     }
 }
 
-/// A pad on the Experimental page: its first press focuses the top row with the list at its top, the right stick
-/// scrolls the list.
+/// The first pad press focuses the first tab. Move along the tabs and into a scrolling list.
 #[test]
-fn a_pad_starts_at_the_top_and_its_right_stick_scrolls() {
+fn a_pad_can_open_and_scroll_through_mutators() {
     let Some(mut l) = Lobby::new(env()) else { return };
-    let b = l.find("customGame", "ResetToDefaultsButton");
-    l.click(b);
-    let sb = l.find("customGameExperimental", "SettingsScroll");
-    let offset = |l: &mut Lobby| mvs_ui::menu::scroll::scroll_offset(l.screen.view.tree_mut(), sb);
-    let press = |l: &mut Lobby, key: &'static str| {
-        l.frames(2, &[MenuInput::Key { key, down: true, repeat: false, player: 0, keyboard: 0 }]);
-        l.frames(20, &[MenuInput::Key { key, down: false, repeat: false, player: 0, keyboard: 0 }]);
-    };
-    press(&mut l, "Gamepad_DPad_Down");
-    let first = {
-        let t = l.screen.view.tree();
-        let rows = l.find("customGameExperimental", "SettingsRows");
-        let row = t.widget(rows).children.iter().copied().find(|&c| t.user_class(c) == Some("UI_DropMenuRework"));
-        row.map(|r| t.find_in(r, "mainInteractor"))
-    };
-    assert_eq!(l.screen.view.manager.get_currently_focused(0), first, "the first press focuses the top row");
-    assert_eq!(offset(&mut l), 0.0, "the list stays at its top");
-    for _ in 0..30 {
+    l.click(l.find("customGame", "LobbySettingsButton"));
+    l.key("Gamepad_DPad_Down");
+    let focus = l.screen.view.manager.get_currently_focused(0).expect("a tab has focus");
+    let (x, y) = l.centre(focus);
+    let (u, v) = l.centre(l.setting("OVERVIEW"));
+    let (left, right) = left_right(&l, focus).unwrap();
+    assert!((left..right).contains(&u) && (y - v).abs() < 5., "first focus at {x},{y}, Overview at {u},{v}");
+    for _ in 0..3 {
+        l.key("Gamepad_DPad_Down");
+    }
+    l.key("Gamepad_FaceButton_Bottom");
+    l.setting(mvs_ui::menu::custom_text::MUTATORS[1]);
+    let sb = l.find("customGameSettings", "SettingsScroll");
+    assert_eq!(mvs_ui::menu::scroll::scroll_offset(l.screen.view.tree_mut(), sb), 0.);
+    for _ in 0..60 {
         l.frames(1, &[MenuInput::Analog { key: "Gamepad_RightY", value: -1.0, player: 0 }]);
     }
-    l.frames(1, &[MenuInput::Analog { key: "Gamepad_RightY", value: 0.0, player: 0 }]);
+    l.frames(1, &[MenuInput::Analog { key: "Gamepad_RightY", value: 0., player: 0 }]);
     l.frames(30, &[]);
-    assert!(offset(&mut l) > 100.0, "the right stick scrolls the list down: {}", offset(&mut l));
+    assert!(mvs_ui::menu::scroll::scroll_offset(l.screen.view.tree_mut(), sb) > 100.);
+    let (top, bottom) = top_bottom(&l, sb).unwrap();
+    let (_, y) = l.centre(l.setting(mvs_ui::menu::custom_text::MUTATORS[9]));
+    assert!((top..bottom).contains(&y));
+    l.click(l.setting("FIGHTERS"));
+    assert_eq!(mvs_ui::menu::scroll::scroll_offset(l.screen.view.tree_mut(), sb), 0.);
 }
 
 /// A lobby of `teams` led by `leader`, its team count set, only the players of `ready` ready.

@@ -140,12 +140,12 @@ fn bots_and_switches_reach_every_team_and_fewer_teams_keep_everyone() {
 fn a_start_of_three_teams_names_every_players_team() {
     let mut l = lobby(2);
     l.set_teams(0, json!(3));
-    l.say(1, json!({ "t": "lobby.setReady", "on": true }));
+    l.say(1, common::ready(&l.p[1].log));
     l.say(0, json!({ "t": "lobby.startMatch", "maps": ["map_a"] }));
     assert_eq!(l.p[0].of("lobby.startFailed").len(), 1, "an empty team blocks");
     l.bot(2);
     l.bot(2);
-    l.say(1, json!({ "t": "lobby.setReady", "on": true }));
+    l.say(1, common::ready(&l.p[1].log));
     l.say(0, json!({ "t": "lobby.startMatch", "maps": ["map_a"], "shape": { "teamStyle": 1, "big": false } }));
     let begin = l.p[0].of("pm.begin");
     assert_eq!(begin.len(), 1, "{:?}", l.p[0].of("lobby.startFailed"));
@@ -173,7 +173,7 @@ fn a_start_of_three_teams_names_every_players_team() {
 fn play_and_report(l: &mut Lobby, winner: usize, stats: &[(u32, u32, u32)]) {
     let n = stats.len();
     for p in 1..n {
-        l.say(p, json!({ "t": "lobby.setReady", "on": true }));
+        l.say(p, common::ready(&l.p[p].log));
     }
     l.say(0, json!({ "t": "lobby.startMatch", "maps": ["map_a"], "shape": { "teamStyle": 1, "big": false } }));
     for p in 0..n {

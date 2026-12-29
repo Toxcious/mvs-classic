@@ -469,7 +469,8 @@ fn lan_pair(dir: &Dir) -> (Instant, Vec<LanPlayer>) {
 }
 
 fn lan_start(ps: &mut [LanPlayer], epoch: Instant, start: ClientMessage) {
-    ps[1].say(json!({ "t": "lobby.setReady", "on": true }), epoch);
+    let revision = ps[1].msgs("lobby.state").last().unwrap()["data"]["revision"].clone();
+    ps[1].say(json!({ "t": "lobby.setReady", "on": true, "revision": revision }), epoch);
     assert!(lan_until(ps, epoch, |ps| {
         ps[0].msgs("lobby.state").last().is_some_and(|m| m["data"]["ready"].as_array().is_some_and(|r| r.len() == 2))
     }));
@@ -585,10 +586,16 @@ fn a_full_rotation_survives_loopback_and_the_players_start_on_their_shared_stage
         rules: vec![Check::Available; MAX_RULES],
         mode: false,
     };
+    let revision = ps[1].msgs("lobby.state").last().unwrap()["data"]["revision"].clone();
     answer(&mut ps[0], reply.clone());
     reply.stages[1..].fill(Check::Different("b".repeat(64)));
     answer(&mut ps[1], reply.clone());
     assert!(lan_until(&mut ps, epoch, |ps| ps[0].msgs("lobby.checked").iter().any(|m| m["reply"] == json!(reply))));
+    // The guest must see the revision for the smaller pool before voting.
+    assert!(lan_until(&mut ps, epoch, |ps| ps[1]
+        .msgs("lobby.state")
+        .last()
+        .is_some_and(|m| m["data"]["revision"] != revision)));
     // The host sends the original rotation. The core filters on the two replies, without
     // replacing the proposal or needing a second round of checks.
     let maps = proposal.stages.iter().map(|stage| stage.map.clone()).collect();

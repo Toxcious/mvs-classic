@@ -801,7 +801,7 @@ fn the_relays_match_bound_refuses_a_start_until_a_match_ends() {
     let m = open(&mut w, &h1, &[&a, &b]);
     assert_eq!(w.core.matches(), 1);
     w.say(&c, &h2, "lobby.setTeamStyle", json!({ "style": 0 }));
-    w.say(&d, &h2, "lobby.setReady", json!({ "on": true }));
+    w.say(&d, &h2, "lobby.setReady", json!({ "on": true, "revision": 0 }));
     w.later(100.0);
     w.say(&c, &h2, "lobby.startMatch", json!({}));
     let f = c.f.clone();
@@ -1540,7 +1540,7 @@ fn watched_match() -> (World, [P; 4], HostedMatch) {
         w.say(s, &host, "lobby.joinSpectators", json!({}));
     }
     for p in [&b, &c, &d] {
-        w.say(p, &host, "lobby.setReady", json!({ "on": true }));
+        w.say(p, &host, "lobby.setReady", json!({ "on": true, "revision": 0 }));
     }
     w.later(100.0);
     w.say(&a, &host, "lobby.startMatch", json!({}));

@@ -174,6 +174,8 @@ pub struct MatchSetup {
     /// (the port's own) The dodge meter's rules (`world::own_rules` `dodge_cost` and its neighbours): a custom
     /// game's or the Lab's Defense rows; the beta's by default.
     pub dodge: DodgeRules,
+    /// Host-selected custom match rules, fixed before the first step and shared by every rollback.
+    pub physics: mvs_mutators::Physics,
 }
 
 /// (the port's own) Which predicted ring-out KO Zoom holds and zooms on.

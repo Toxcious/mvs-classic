@@ -725,14 +725,14 @@ pub fn try_bounce(w: &mut World, f: FighterId, nx: Real, ny: Real, landing: bool
     // Unverified: the bounce's damage alone goes through the taken pass (a 1.0 probe); its HitPause, direction and
     // effect are not taken from it (the bounce's DamageAndLaunch not read for them).
     let bm = apply_taken_damage_mods(w, f, 1.0, 0.0, 0.0, None, false, Some(ActorRef::Fighter(att)), None)[0];
-    let bm = if w.sandbox.is_some() { crate::sandbox::combat::damage(w, Some(att), f, bm) } else { bm };
+    let bm = crate::world::physics::damage(w, Some(att), f, bm);
     let res = w.fighter(f).decay.combo_resistance;
     let bd = min(max(if res { bm * DAMAGE_DECAY_MOD } else { bm }, 0.0), 10000.0); // @2309, @2499
     let bt = absorb_temp_health(w, f, bd);
     let post = bt + w.fighter(f).stats.damage; // no cap; the float32 CurrentDamage Calculate Knock Back reads
     let mut k = compute_knock(&hp, post);
-    if w.sandbox.is_some() {
-        let factor = crate::sandbox::combat::launch(w, Some(att), f, &mut k);
+    let factor = crate::world::physics::launch(w, Some(att), f, &mut k);
+    if factor != 1.0 {
         k.speed *= factor;
     }
     // KnockBackDirectionVector (@6411-6788): Normal(LocalBounceVelocity), its Z raised to

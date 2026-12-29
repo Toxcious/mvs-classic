@@ -200,7 +200,7 @@ pub fn set_size_scale_to(w: &mut World, f: FighterId, k: Real) {
     let combined = k * crate::package::script::scale(w, f);
     #[cfg(not(feature = "custom-fighters"))]
     let combined = k;
-    let combined = if w.sandbox.is_some() { crate::sandbox::physics::size(w, f, combined) } else { combined };
+    let combined = crate::world::physics::size(w, f, combined);
     w.fighter_mut(f).body.size_set = (combined != k).then_some(k);
     set_actor_scale_to(w, f, combined);
 }
@@ -209,7 +209,7 @@ pub fn set_size_scale_to(w: &mut World, f: FighterId, k: Real) {
 /// scale, while Comp_SizeManager keeps its CurrentSizeScale, so the next ApplySizeBuffs compares with that.
 pub fn set_actor_scale_outside_manager(w: &mut World, f: FighterId, k: Real) {
     let current = size_manager_scale(w, f);
-    let k = if w.sandbox.is_some() { crate::sandbox::physics::size(w, f, k) } else { k };
+    let k = crate::world::physics::size(w, f, k);
     w.fighter_mut(f).body.size_set = if current == k { None } else { Some(current) };
     set_actor_scale_to(w, f, k);
 }

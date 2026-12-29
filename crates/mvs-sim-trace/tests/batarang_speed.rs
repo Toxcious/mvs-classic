@@ -10,6 +10,38 @@ use mvs_sim::setup::{INPUT_OPEN_TICKS, MatchPlayer, MatchSetup, Rules, TeamStyle
 use mvs_sim_trace::harness;
 
 #[test]
+fn room_physics_scale_a_flying_items_step_without_speeding_up_its_age() {
+    fn flight(percent: u16) -> Option<(f32, i32)> {
+        let player = |team| MatchPlayer { character: Some("batman".into()), team: Some(team), ..Default::default() };
+        let setup = MatchSetup {
+            players: vec![player(0), player(1)],
+            physics: mvs_mutators::Physics { projectile_speed: percent, ..Default::default() },
+            ..Default::default()
+        };
+        let mut h = harness::fresh(&setup, 1)?;
+        for _ in 0..90 {
+            h.step(&[NO_INPUT; 2]);
+        }
+        let cls = h.w.lit("Item_BatarangV2_C");
+        h.step(&[InputState { attack: true, ..NO_INPUT }, NO_INPUT]);
+        for _ in 0..90 {
+            let flying =
+                h.w.actors.items.iter().find(|(_, i)| i.cls == cls && i.flying).map(|(id, i)| (id, i.x, i.age));
+            if let Some((id, x, age)) = flying {
+                h.step(&[NO_INPUT; 2]);
+                let item = h.w.actors.items.get(id).unwrap();
+                return Some(((item.x - x).abs(), item.age - age));
+            }
+            h.step(&[NO_INPUT; 2]);
+        }
+        panic!("no flying batarang");
+    }
+    let (Some((normal, age)), Some((fast, next))) = (flight(100), flight(200)) else { return };
+    assert!(normal > 0.0 && fast > normal * 1.8);
+    assert_eq!((age, next), (1, 1));
+}
+
+#[test]
 fn the_projectile_speed_perk_scales_the_batarangs_launch_and_limit() {
     let batman = |team, perks| MatchPlayer {
         character: Some("batman".into()),

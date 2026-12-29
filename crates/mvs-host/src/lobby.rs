@@ -36,6 +36,7 @@ fn option_value(key: Option<&Value>, value: Option<&Value>) -> Option<(OptionKey
             let o: WheelOptions = serde_json::from_value(value?.clone()).ok()?;
             Some((key, OptionValue::Wheel(o)))
         }
+        OptionKey::Physics => Some((key, OptionValue::Physics(serde_json::from_value(value?.clone()).ok()?))),
         OptionKey::Dodge => {
             let o: DodgeOptions = serde_json::from_value(value?.clone()).ok()?;
             Some((key, OptionValue::Dodge(o)))
@@ -109,6 +110,7 @@ fn setup_wire(r: &LobbyRules, spectators: &[String]) -> (MatchSetupWire, Vec<Str
         friendly_fire: s.friendly_fire,
         ko_zoom: s.ko_zoom,
         dodge: s.dodge,
+        physics: s.physics,
         spectators: spectators
             .iter()
             .filter_map(|id| r.find(id))
@@ -249,7 +251,7 @@ impl Core {
         }
     }
 
-    fn send_lobby_state(&mut self, ev: &str, who: Option<LobbyPlayer>, only: Option<ConnKey>) {
+    pub(crate) fn send_lobby_state(&mut self, ev: &str, who: Option<LobbyPlayer>, only: Option<ConnKey>) {
         let l = self.lobby_mut();
         let leader = l.rules.leader_id.clone();
         if !l.busy() && l.up.contains(&leader) && !l.rules.ready.contains(&leader) {
@@ -575,11 +577,15 @@ impl Core {
             return;
         }
         let r = &mut self.lobby_mut().rules;
+        let previous = r.team_style;
         let last = i64::from(u8::from(LobbyStyle::FreeForAll));
         let style = int(m.get("style"), 0, last, i64::from(u8::from(r.team_style)));
         r.set_team_style(
             u8::try_from(style).ok().and_then(|n| LobbyStyle::try_from(n).ok()).expect("a style: clamped"),
         );
+        if previous != r.team_style {
+            r.reset_guest_ready();
+        }
         self.lobby_state("teamStyle", None, None);
     }
 
@@ -589,7 +595,11 @@ impl Core {
         }
         let r = &mut self.lobby_mut().rules;
         let sec = int(m.get("sec"), 0, 3600, i64::from(r.match_duration));
+        let previous = r.match_duration;
         r.set_match_duration(u32::try_from(sec).expect("clamped to 0..=3600"));
+        if previous != r.match_duration {
+            r.reset_guest_ready();
+        }
         self.lobby_state("matchDuration", None, None);
     }
 
@@ -599,7 +609,11 @@ impl Core {
         }
         let r = &mut self.lobby_mut().rules;
         let n = int(m.get("n"), 1, 99, i64::from(r.num_ringouts_for_win));
-        r.num_ringouts_for_win = u32::try_from(n).expect("clamped to 1..=99");
+        let n = u32::try_from(n).expect("clamped to 1..=99");
+        if r.num_ringouts_for_win != n {
+            r.num_ringouts_for_win = n;
+            r.reset_guest_ready();
+        }
         self.lobby_state("numRingoutsForWin", None, None);
     }
 
@@ -607,7 +621,12 @@ impl Core {
         if !self.leader_of(k) {
             return;
         }
-        self.lobby_mut().rules.allow_hazards = m.get("on") == Some(&Value::Bool(true));
+        let r = &mut self.lobby_mut().rules;
+        let Some(on) = m.get("on").and_then(Value::as_bool) else { return };
+        if r.allow_hazards != on {
+            r.allow_hazards = on;
+            r.reset_guest_ready();
+        }
         self.lobby_state("allowHazards", None, None);
     }
 
@@ -635,8 +654,7 @@ impl Core {
                 weathers.push(pick);
             }
         }
-        self.lobby_mut().rules.set_maps_with(&maps, &weathers);
-        self.lobby_mut().checks.proposal = Default::default();
+        self.lobby_mut().replace_rotation(&maps, &weathers, Default::default());
         self.lobby_state("enabledMaps", None, None);
     }
 
@@ -689,20 +707,30 @@ impl Core {
             }
             _ => return self.lobby_state("mods", None, Some(k)),
         }
+        self.lobby_mut().rules.reset_guest_ready();
         self.lobby_state("mods", None, None);
     }
 
     /// (the port's own) SetOption { key, value }: one of the lobby's settings, as its row allows.
     pub(crate) fn on_lobby_set_option(&mut self, k: ConnKey, m: &Map<String, Value>) {
         let leader = self.leader_of(k);
-        let v = option_value(m.get("key"), m.get("value"));
         if !leader {
             return;
         }
+        let v = option_value(m.get("key"), m.get("value"));
         let was = self.lobby_ref().rules.options.invited_only;
         self.lobby_change(k, "options", |r| {
             if let Some((key, value)) = v {
-                r.set_option(key, value);
+                if let OptionValue::Physics(p) = value
+                    && p.has_player_overrides()
+                    && m.get("slots") != Some(&serde_json::json!(r.match_ids()))
+                {
+                    return;
+                }
+                let previous = r.options.gameplay();
+                if r.set_option(key, value) && previous != r.options.gameplay() {
+                    r.reset_guest_ready();
+                }
             }
         });
         // (the port's own) invitedOnly turned on: the members of that moment are invited, so a lost link lets them
@@ -822,7 +850,14 @@ impl Core {
             return;
         }
         let id = c.id.clone();
-        self.own_change(k, "ready", |r| r.set_ready(&id, on));
+        // A Ready sent before a host edit can arrive afterwards. Echo the current
+        // state to release the pending button, and always allow withdrawing a vote.
+        let revision = m.get("revision").and_then(Value::as_u64);
+        self.own_change(k, "ready", |r| {
+            if !on || revision == Some(r.revision) {
+                r.set_ready(&id, on);
+            }
+        });
     }
 
     /// JoinTeam { team }: the sender changes teams.
@@ -1151,14 +1186,14 @@ impl Core {
 
     /// Between games: an empty seat takes the next of the line, the rule ends under three (and its stop); the stop's
     /// pair and time left as they are now. True: the rule ended now.
-    fn rotation_upkeep(&mut self) -> bool {
+    pub(crate) fn rotation_upkeep(&mut self) -> bool {
         let now = self.now;
         let l = self.lobby_mut();
         if l.match_id.is_none() && l.pm.is_none() && l.set.is_none() {
             l.rules.fill_seats();
         }
         let ended = l.rules.keep_rotation();
-        if !l.rules.options.rotation {
+        if !l.rules.options.rotation || l.rules.stop.is_none() {
             l.rules.stop = None;
             if let Some(t) = l.stop_timer.take() {
                 self.cancel(t);

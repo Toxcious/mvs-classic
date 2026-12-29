@@ -574,8 +574,6 @@ impl Controller for MainSectionButton {
 
 /// The class `profile` opens: UI_Profile_v2 (Unverified: the beta's UI_Functions IsRankedAvailable? decides).
 pub const PROFILE_CLASS: &str = "UI_Profile_v2";
-/// the modals a profile click leaves open (@12084)
-const PROFILE_EXCEPTIONS: [&str; 3] = ["customGame", "guilddungeon", "localPlay"];
 
 /// Update Party Info's looping timer (Construct's SetTimer, 2 s).
 const PARTY_INFO_PERIOD: f64 = 2.0;
@@ -728,7 +726,7 @@ impl PartyMemberSlot {
             }
             return;
         }
-        Manager::dismiss_all_modals_except(cx, &PROFILE_EXCEPTIONS);
+        Manager::dismiss_all_modals_except(cx, &NAV_MODAL_EXCEPTIONS);
         if can_show_modal(cx, PROFILE_CLASS, "profile") {
             Manager::show_modal(cx, PROFILE_CLASS, "profile", "", "");
         }
@@ -1043,8 +1041,8 @@ const NAV_MODALS: [&str; 9] =
 /// The section buttons the port leaves out of the bar (Battle Pass and Shop;
 /// the shop's widgets stay ported, nothing opens them).
 const NAV_LEFT_OUT: [&str; 2] = ["battlepass", "shop"];
-/// Exception Modal IDs (the class default): what a nav click leaves open.
-const NAV_MODAL_EXCEPTIONS: [&str; 3] = ["customGame", "guilddungeon", "localPlay"];
+/// What sidebar and profile clicks leave open (@9077, @12084), including the lobby's Room Settings.
+const NAV_MODAL_EXCEPTIONS: [&str; 4] = ["customGame", super::custom_game::SETTINGS_MODAL, "guilddungeon", "localPlay"];
 /// The modal class of a section, shown with the section's ID as its modal id. `fighters` shows nothing; Battle Pass
 /// and Shop have no button (`NAV_LEFT_OUT`).
 fn nav_modal_class(id: &str) -> Option<&'static str> {
@@ -1319,7 +1317,8 @@ impl GlobalNav {
         }
         let id = Manager::latest_modal_id(cx.view);
         let on = id == "settings";
-        if !id.is_empty() && NAV_MODALS.contains(&id.as_str()) {
+        // Room Settings shares the lobby sidebar but has its own input context.
+        if id == super::custom_game::SETTINGS_MODAL || NAV_MODALS.contains(&id.as_str()) {
             let ctx = cx
                 .view
                 .manager
@@ -1483,6 +1482,9 @@ impl Controller for GlobalNav {
             }
             GN_MODAL_SHOWN => self.refresh_context(cx),
             GN_MODAL_DISMISSED => {
+                if arg.downcast_ref::<String>().is_some_and(|id| id == super::custom_game::SETTINGS_MODAL) {
+                    self.refresh_context(cx);
+                }
                 if let Some(m) = arg.downcast_ref::<String>().filter(|m| NAV_MODALS.contains(&m.as_str())) {
                     let bar = Self::section_bar(cx);
                     if let Some(b) = cx.visit::<SectionBar, _>(bar, |b, _| b.button_by_id(m)).flatten() {

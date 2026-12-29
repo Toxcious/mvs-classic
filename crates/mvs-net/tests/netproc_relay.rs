@@ -242,7 +242,9 @@ fn to_the_go(ps: &mut [P], epoch: Instant) -> (u8, u8, String, String) {
     });
     ps[0].say("lobby.setTeamStyle", json!({ "style": 0 }), epoch);
     ps[0].say("lobby.setMaps", json!({ "maps": ["map_a"] }), epoch);
-    ps[1].say("lobby.setReady", json!({ "on": true }), epoch);
+    until(ps, epoch, "the current stage selection", |ps| ps[1].has("lobby.state", |m| m["ev"] == "enabledMaps"));
+    let (_, maps) = ps[1].msgs().into_iter().rev().find(|(_, m)| m["t"] == "lobby.state").unwrap();
+    ps[1].say("lobby.setReady", json!({ "on": true, "revision": maps["data"]["revision"] }), epoch);
     pump(ps, epoch, 100.0);
 
     // the match to its go

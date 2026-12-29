@@ -1,17 +1,11 @@
-//! (the port's own) A custom lobby's settings: a page of lobby options
-//! (mvs_protocol::lobby_rules `OptionKey`), a row each, drawn on UI_QuickMatchSettings' tree (the art, the panel, a
-//! drop menu per row, Done and the close button; its own three menus and the hazards toggle stay collapsed). Two
-//! pages: the room's (modal id `customGameSettings`, the lobby screen's ROOM SETTINGS button, an online lobby's) and
-//! the experimental rules (`customGameExperimental`, the button in Reset To Defaults' place).
-//! The scroll box groups its rows under headers (Match, Defense for parry and the dodge meter,
-//! Mutators, Chaos Wheel), a row whose group is off collapsed (the wheel's own rows while it is off). The leader's
-//! rows ask the lobby for the change at once (`on_option`); the others' show the values, greyed. The lobby screen
-//! hands the modal its lobby's state and page (`bind`) and calls `refresh` at each change of the options or the
-//! leader.
-//!
-//! Deviation: the modal holds no Lobby; the lobby is the lobby screen's, which is busy while it calls this
-//! modal, so the modal takes a `LobbyView` copy at `bind` / `refresh` and asks for a change through `on_option`.
-
+//! The custom lobby settings board. Only the leader emits changes.
+//! Deviation: the lobby swaps in a tabbed board in place of the half-page artwork.
+mod board;
+pub(super) use board::scope::players;
+use board::scope::{PlayerSlot, Selection};
+mod entries;
+mod physics;
+use crate::menu::custom_text::room as words;
 use std::any::Any;
 
 mod rules;
@@ -24,18 +18,15 @@ use mvs_protocol::lobby_rules::{
 use serde_json::{Value, json};
 
 use super::common::{ModalBase, fill_page};
-use super::controls::bar_buttons::{P_ID, P_LABEL};
-use super::controls::buttons::{ButtonMain, IconButton};
-use super::controls::drop_menu::DropMenu;
-use super::controls::interactor::{self, batch_set_context, batch_set_scroll_box};
+use super::controls::interactor::{self, batch_set_context};
 use super::controls::{find, wd};
 use super::input_binding_modal::CapturePlayersFocus;
-use super::lobby_chat::plain;
-use super::quick_match_settings::{MODE_BG, MODE_FG};
+use super::lobby_fighters::ModRow;
 use crate::menu::controller::{Controller, Cx, Event, Handler};
 use crate::menu::custom_text as text;
 use crate::menu::manager::Modal;
 use crate::slate::{Vis, WidgetId};
+use mvs_protocol::fighters::ModKey;
 
 /// A page's words: a Game string key (the menu's text table) or the port's own text (custom_text).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,12 +85,9 @@ pub struct Row {
 
 #[derive(Clone, Debug)]
 pub struct SettingsPage {
-    pub title: Words,
     pub rows: Vec<Row>,
     /// A header over the rows from each index on (a page with headers scrolls).
     pub headers: Vec<(usize, &'static str)>,
-    /// The art on the left: the lobby's mode art (None), or a texture of its own.
-    pub art: Option<&'static str>,
 }
 
 fn on_off() -> Vec<(Pick, Words)> {
@@ -225,6 +213,7 @@ pub fn dodge_after(o: DodgeOptions, p: DodgePick) -> DodgeOptions {
 }
 
 /// A dodge choice's id in its drop menu.
+#[cfg(test)]
 fn dodge_id(p: DodgePick) -> String {
     match p {
         DodgePick::On(b) => format!("on{}", u8::from(b)),
@@ -269,6 +258,7 @@ pub fn wheel_after(o: WheelOptions, p: WheelPick) -> Option<WheelOptions> {
 }
 
 /// A wheel choice's id in its drop menu.
+#[cfg(test)]
 fn wheel_id(p: WheelPick) -> String {
     match p {
         WheelPick::On(b) => format!("on{}", u8::from(b)),
@@ -280,14 +270,6 @@ fn wheel_id(p: WheelPick) -> String {
         WheelPick::Mild => "mild".into(),
         WheelPick::NoChaos => "nochaos".into(),
         WheelPick::Mutator(i) => format!("m{i}"),
-    }
-}
-
-fn pick_id(p: Pick) -> String {
-    match p {
-        Pick::Value(v) => option_text(v),
-        Pick::Wheel(w) => wheel_id(w),
-        Pick::Dodge(d) => dodge_id(d),
     }
 }
 
@@ -315,15 +297,9 @@ fn pool_label(o: WheelOptions) -> String {
     }
 }
 
-/// The pool checklist's ticked ids: each mutator in it.
-fn pool_ticked(o: WheelOptions) -> Vec<String> {
-    (0..mvs_mutators::ALL.len()).filter(|&i| o.has(i)).map(|i| wheel_id(WheelPick::Mutator(i))).collect()
-}
-
 /// The room's page. A game built without custom fighters has no row for them.
 pub fn room_page() -> SettingsPage {
     SettingsPage {
-        title: Words::Game("2EFD913A40EFFF6563B156AE62312528"), // Settings
         rows: vec![
             Row {
                 key: OptionKey::Public,
@@ -345,7 +321,6 @@ pub fn room_page() -> SettingsPage {
             },
         ],
         headers: Vec::new(),
-        art: None,
     }
 }
 
@@ -379,8 +354,7 @@ fn teams_row() -> Row {
     }
 }
 
-/// The experimental rules, the port's own (not in the beta), under the headers of their groups; the art is the
-/// arcade's hard card background.
+/// The built-in rules and their groups.
 pub fn experimental_page() -> SettingsPage {
     let mut rows = vec![
         teams_row(),
@@ -407,7 +381,6 @@ pub fn experimental_page() -> SettingsPage {
     let wheel = rows.len();
     rows.extend(wheel_rows());
     SettingsPage {
-        title: own(text::EXPERIMENTAL_TITLE),
         rows,
         headers: vec![
             (0, text::SECTION_MATCH),
@@ -415,7 +388,6 @@ pub fn experimental_page() -> SettingsPage {
             (wheel - 1, text::MUTATOR),
             (wheel, text::CHAOS_WHEEL),
         ],
-        art: Some("GameMode_AXHard_BG"),
     }
 }
 
@@ -434,6 +406,7 @@ pub fn mutators_label(set: MutatorSet) -> String {
 }
 
 /// A checklist's ticked rows' ids: Off for the empty set, else each mutator's.
+#[cfg(test)]
 fn ticked_ids(set: MutatorSet) -> Vec<String> {
     if set.is_empty() {
         return vec![option_text(OptionValue::Set(set))];
@@ -442,59 +415,29 @@ fn ticked_ids(set: MutatorSet) -> Vec<String> {
 }
 
 /// What the modal reads of the lobby (`Lobby.amILeader()`, `teamStyle`, `options`).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LobbyView {
+    pub revision: u64,
+    pub ringouts: u32,
+    pub seconds: u32,
+    pub hazards: bool,
+    pub timed: bool,
+    pub stages: usize,
     pub leader: bool,
     /// (the port's own) An online lobby: Winner Stays On's row is offered (a local lobby has one human).
     pub online: bool,
     /// The mode art's ETeamStyle (0 1v1, 1 Teams, 2 Free For All).
     pub team_style: u8,
     pub options: LobbyOptions,
+    pub(super) players: [Option<PlayerSlot>; 8],
 }
 
 /// The leader's request of a row (the lobby's `setOption`).
 pub type OptionRequest = (OptionKey, OptionValue);
 
-const LONG_LIST: usize = 8;
-/// The scroll box's height (the page's units): the room the beta's page has for its rows above Done.
-const SCROLL_H: f64 = 620.0;
-/// A group header's colour: the drop menu rows' border (CHECK_BOX).
-const HEADER: crate::bundle::Rgba = super::controls::buttons::CHECK_BOX;
-const BUILD_ROWS: [&str; 4] = ["UI_DropMenu_TeamStyle", "UI_DropMenu_Ringouts", "UI_DropMenu_Time", "Toggle_Hazards"];
-
-const H_DONE: u32 = 1;
-const H_CLOSE: u32 = 2;
-/// The right stick (the manager's on_scroll) on a page that scrolls.
 const H_SCROLL: u32 = 3;
-/// The pad's first focus (the manager's navigation_start).
 const H_NAV: u32 = 4;
-const H_RULE: u32 = 5;
-/// Row `i`'s drop menu click is `H_ROW + i`.
 const H_ROW: u32 = 16;
-
-/// A row's drop menu.
-#[derive(Debug)]
-struct MenuRow {
-    key: OptionKey,
-    menu: WidgetId,
-    values: Vec<Pick>,
-    multi: bool,
-    when: Option<fn(&LobbyOptions) -> bool>,
-}
-
-#[derive(Debug)]
-pub struct CustomGameSettings {
-    base: ModalBase,
-    view: Option<LobbyView>,
-    page: SettingsPage,
-    menus: Vec<MenuRow>,
-    /// The rows' scroll box, on a page with headers.
-    scroll: Option<WidgetId>,
-    /// (the port's own) the leader's change of an option, for the lobby screen.
-    pub on_option: Event<OptionRequest>,
-    pub(super) rules: rules::RuleMenu,
-}
-
 /// (the port's own) A drop menu made like the drop menu `like` (its class, its props and its slot's layout), named
 /// `name`, with `label` over `items` (`P_LABEL` / `P_ID` entries) and no tooltip. None when `like` has no class.
 /// The caller adds it to a parent and initializes it (`DropMenu::initialize`).
@@ -528,224 +471,356 @@ pub(crate) fn drop_menu_like(
     Some(w)
 }
 
+#[cfg(test)]
 fn option_text(v: OptionValue) -> String {
     match v {
         OptionValue::Bool(b) => b.to_string(),
         OptionValue::Set(m) => m.0.to_string(),
         OptionValue::Count(n) => n.to_string(),
         // (a wheel or dodge row's entries are `Pick::Wheel` / `Pick::Dodge`, each with its own id)
-        OptionValue::Wheel(_) | OptionValue::Dodge(_) => String::new(),
+        OptionValue::Physics(_) | OptionValue::Wheel(_) | OptionValue::Dodge(_) => String::new(),
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tab {
+    Overview,
+    Match,
+    Fighters,
+    Mutators,
+    Wheel,
+    Mods,
+}
+impl Tab {
+    const ALL: [Self; 6] = [Self::Overview, Self::Match, Self::Fighters, Self::Mutators, Self::Wheel, Self::Mods];
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Overview => "UI_icons_movelist",
+            Self::Match => "ui_icons_sliders",
+            Self::Fighters => "ui_icons_fighters",
+            Self::Mutators => "ui_icons_perks",
+            Self::Wheel => "ui_icons_dice",
+            Self::Mods => "ui_icons_box",
+        }
+    }
+    fn name(self) -> &'static str {
+        words::TABS[self as usize]
+    }
+}
+#[derive(Clone, Copy, Debug)]
+enum Action {
+    Tab(Tab),
+    Inspect(Tab, usize, u8),
+    Select(u8),
+    Players,
+    Set(OptionRequest),
+    Rule(usize),
+    Mod(usize, bool),
+    Reset,
+    Done,
+}
+struct Entry {
+    section: Option<&'static str>,
+    tab: Tab,
+    label: String,
+    current: String,
+    standard: String,
+    prev: OptionRequest,
+    next: OptionRequest,
+    binary: bool,
+}
+struct Item {
+    scope: u8,
+    section: Option<&'static str>,
+    index: usize,
+    tab: Tab,
+    label: String,
+    current: String,
+    standard: String,
+    prev: Action,
+    action: Action,
+    binary: bool,
+}
+impl From<Entry> for Item {
+    fn from(e: Entry) -> Self {
+        Self {
+            index: 0,
+            scope: 0,
+            section: e.section,
+            tab: e.tab,
+            label: e.label,
+            current: e.current,
+            standard: e.standard,
+            prev: Action::Set(e.prev),
+            action: Action::Set(e.next),
+            binary: e.binary,
+        }
+    }
+}
+struct Model<'a> {
+    view: LobbyView,
+    picker: Selection,
+    tab: Tab,
+    items: Vec<Item>,
+    reveal: Option<usize>,
+    summary: [String; 5],
+    mods: &'a [ModRow],
+    note: &'a str,
+}
+
+#[derive(Debug)]
+pub struct CustomGameSettings {
+    base: ModalBase,
+    view: Option<LobbyView>,
+    board: Option<board::Board>,
+    picker: Selection,
+    tab: Tab,
+    reveal: Option<usize>,
+    pub(super) mods: Vec<ModRow>,
+    pub(super) mod_notice: Option<&'static str>,
+    pub(super) on_mod: Event<(ModKey, bool)>,
+    note: &'static str,
+    pub on_option: Event<OptionRequest>,
+    pub(super) rules: rules::RuleMenu,
 }
 
 impl CustomGameSettings {
     pub fn make(_cx: &mut Cx<'_>) -> Box<dyn Controller> {
-        Box::new(CustomGameSettings {
+        Box::new(Self {
             base: ModalBase::default(),
             view: None,
-            page: room_page(),
-            menus: Vec::new(),
-            scroll: None,
+            board: None,
+            picker: Selection::default(),
+            tab: Tab::Overview,
+            reveal: None,
+            mods: vec![],
+            mod_notice: None,
+            on_mod: Event::default(),
+            note: "",
             on_option: Event::default(),
             rules: rules::RuleMenu::default(),
         })
     }
-
     fn words(cx: &Cx<'_>, w: &Words) -> String {
         match w {
             Words::Game(k) => cx.view.game_text(k).to_string(),
             Words::Own(s) => s.clone(),
         }
     }
-
-    fn interactors(cx: &Cx<'_>) -> Vec<WidgetId> {
-        let t = cx.view.tree();
-        vec![
-            find(cx, "contextInteractor"),
-            t.find_in(find(cx, "buttonDone"), "UI_Interactor"),
-            t.find_in(find(cx, "buttonClose"), "UI_Interactor"),
-        ]
-    }
-
-    /// The page's rows, made once (`bind`).
-    fn make_rows(&mut self, cx: &mut Cx<'_>) {
-        let like = find(cx, "UI_DropMenu_TeamStyle");
-        let Some(mut parent) = cx.view.tree().widget(like).parent else { return };
-        let done = find(cx, "buttonDone");
-        let mut at = cx.view.tree().widget(parent).children.iter().position(|c| *c == done);
-        let ctx = self.base.context.clone();
-        if !self.page.headers.is_empty() {
-            // the rows in a scroll box of a fixed height, the panel's room above Done
-            let size = plain(cx, "SizeBox", "SettingsScrollSize", json!({}), json!({}), "VerticalBoxSlot");
-            wd(cx, size).h_override = SCROLL_H;
-            let scroll = plain(cx, "ScrollBox", "SettingsScroll", json!({}), json!({}), "SizeBoxSlot");
-            cx.view.tree_mut().add(size, scroll);
-            let list = plain(
-                cx,
-                "VerticalBox",
-                "SettingsRows",
-                json!({}),
-                json!({ "Padding": { "Right": 24 } }),
-                "ScrollBoxSlot",
-            );
-            cx.view.tree_mut().add(scroll, list);
-            cx.view.tree_mut().insert(parent, size, at);
-            cx.view.manager.register_scrollbox(scroll);
-            self.scroll = Some(scroll);
-            // (the port's own) the right stick scrolls the page, as it does the Move List and the replays
-            let me = cx.w;
-            cx.view.manager.on_scroll.add(Handler { owner: me, id: H_SCROLL });
-            parent = list;
-            at = None;
-        }
-        self.rules.build(cx, like, parent, &ctx);
-        let headers = self.page.headers.clone();
-        for (i, r) in self.page.rows.clone().into_iter().enumerate() {
-            if let Some(&(_, h)) = headers.iter().find(|(at_row, _)| *at_row == i) {
-                Self::add_header(cx, parent, h, i == 0 && self.rules.menu.is_none(), &mut at);
-            }
-            let items: Vec<Value> = r
-                .values
-                .iter()
-                .map(|(v, t)| json!({ P_LABEL: { "CultureInvariantString": Self::words(cx, t) }, P_ID: pick_id(*v) }))
-                .collect();
-            let n = items.len();
-            let label = Self::words(cx, &r.label);
-            let Some(w) = drop_menu_like(cx, like, &format!("Option_{:?}", r.key), &label, items) else { return };
-            // a long list (the mutators) scrolls past LONG_LIST rows, by the drop menu's own scroll bar properties
-            if n > LONG_LIST {
-                cx.view.tree_mut().set_prop(w, "EnableScrollBar", Value::Bool(true));
-                cx.view.tree_mut().set_prop(w, "ShowScrollBarAfterCount", json!(LONG_LIST));
-            }
-            crate::menu::view::MenuView::add_child(cx, parent, w, at);
-            at = at.map(|a| a + 1);
-            cx.visit::<DropMenu, _>(w, |m, cx| m.initialize(cx));
-            let me = cx.w;
-            let row = self.menus.len() as u32;
-            cx.visit::<DropMenu, _>(w, |m, _| m.on_click.add(Handler { owner: me, id: H_ROW + row }));
-            self.menus.push(MenuRow {
-                key: r.key,
-                menu: w,
-                values: r.values.iter().map(|(v, _)| *v).collect(),
-                multi: r.multi,
-                when: r.when,
-            });
-            cx.visit_dyn(w, |_, cx| DropMenu::update_context(cx, &ctx, Some(0)));
-        }
-        if let Some(sb) = self.scroll {
-            // (a row the pad's focus reaches is scrolled into view)
-            let list: Vec<WidgetId> = self
-                .rules
-                .menu
-                .into_iter()
-                .chain(self.menus.iter().map(|m| m.menu))
-                .map(|w| cx.view.tree().find_in(w, "mainInteractor"))
-                .collect();
-            batch_set_scroll_box(cx, &list, sb);
-        }
-    }
-
-    /// A group's header over its rows: the title's face, smaller.
-    fn add_header(cx: &mut Cx<'_>, parent: WidgetId, label: &str, first: bool, at: &mut Option<usize>) {
-        let top = if first { 0.0 } else { 28.0 };
-        let h = plain(
-            cx,
-            "TextBlock",
-            &format!("Header_{}", label.replace(' ', "")),
-            json!({
-                "Text": { "CultureInvariantString": label },
-                "Font": { "FontObject": "PFG", "TypefaceFontName": "NormsCond-ExtraBoldItalic", "Size": 26 },
-            }),
-            json!({ "Padding": { "Left": 20, "Top": top, "Bottom": 6 } }),
-            "VerticalBoxSlot",
-        );
-        {
-            let w = wd(cx, h);
-            w.upper = true;
-            w.color = HEADER;
-        }
-        cx.view.tree_mut().insert(parent, h, *at);
-        *at = at.map(|a| a + 1);
-    }
-
-    /// The lobby whose settings these are, and the page of them shown.
-    pub fn bind(&mut self, cx: &mut Cx<'_>, view: LobbyView, page: SettingsPage) {
-        self.view = Some(view);
-        if self.menus.is_empty() {
-            self.page = page;
-            let title = find(cx, "TextBlock_37");
-            let t = Self::words(cx, &self.page.title);
-            wd(cx, title).text = t;
-            self.make_rows(cx);
-            // a page's own art is no tree's texture: held while the modal is up
-            if let Some(art) = self.page.art {
-                cx.view.hold_pictures(&self.base.modal_id, [art]);
-            }
-        }
+    pub fn bind(&mut self, cx: &mut Cx<'_>, view: LobbyView) {
+        self.tab = Tab::Overview;
+        self.picker = Selection::default();
+        self.reveal = Some(0);
+        cx.view.hold_pictures(&self.base.modal_id, ["ui_icons_downarrow"].into_iter().chain(Tab::ALL.map(Tab::icon)));
+        self.board.get_or_insert_with(|| board::Board::new(cx));
         self.refresh(cx, Some(view));
     }
 
-    /// The rows again from the lobby's options; interactable for its leader alone.
+    fn items(&self, cx: &Cx<'_>, v: LobbyView) -> Vec<Item> {
+        let mut items = Vec::new();
+        let overview = self.tab == Tab::Overview;
+        let selected = if self.tab == Tab::Fighters { self.picker.scope } else { 0 };
+        for row in entries::entries(cx, v, selected, Selection::team(&v, selected)) {
+            if overview || self.tab == row.tab {
+                items.push(row.into());
+            }
+        }
+        if overview || self.tab == Tab::Match {
+            for (i, c) in cx.view.rule_library.choices.iter().enumerate() {
+                let on = self.rules.selected.contains(&c.reference);
+
+                let action = Action::Rule(i + 1);
+                items.push(Item {
+                    index: 0,
+                    scope: 0,
+                    section: Some(words::RULES),
+                    tab: Tab::Match,
+                    label: text::rule_choice(&c.name, c.mode, c.zone.as_deref()),
+                    current: if on { self.rules.status(&c.reference.id) } else { text::OFF }.into(),
+                    standard: text::OFF.into(),
+                    prev: action,
+                    action,
+                    binary: false,
+                });
+            }
+            if !self.rules.selected.is_empty() && v.leader {
+                items.push(Item {
+                    index: 0,
+                    scope: 0,
+                    section: Some(words::RULES),
+                    tab: Tab::Match,
+                    label: text::RULE_CLEAR.into(),
+                    current: String::new(),
+                    standard: String::new(),
+                    prev: Action::Rule(0),
+                    action: Action::Rule(0),
+                    binary: false,
+                });
+            }
+            for rule in &self.rules.selected {
+                if !cx.view.rule_library.choices.iter().any(|c| c.reference == *rule) {
+                    items.push(Item {
+                        index: 0,
+                        scope: 0,
+                        section: Some(words::RULES),
+                        tab: Tab::Match,
+                        label: rule.id.clone(),
+                        current: self.rules.status(&rule.id).into(),
+                        standard: text::OFF.into(),
+                        prev: Action::Tab(Tab::Match),
+                        action: Action::Tab(Tab::Match),
+                        binary: false,
+                    });
+                }
+            }
+        }
+        if overview {
+            // Jump directly to a changed setting even in a long list such as the wheel pool.
+            let mut offsets = [0; Tab::ALL.len()];
+            items.retain_mut(|item| {
+                let index = &mut offsets[item.tab as usize];
+                item.index = *index;
+                *index += 1;
+                item.tab == Tab::Overview || item.current != item.standard
+            });
+            for scope in 1..=12 {
+                if !v.options.physics.has_scope(scope) || !Selection::available(&v, scope) {
+                    continue;
+                }
+                let team = Selection::team(&v, scope);
+                for (index, row) in entries::entries(cx, v, scope, team).into_iter().enumerate() {
+                    if row.current != row.standard {
+                        let mut item = Item::from(row);
+                        item.scope = scope;
+                        item.index = index;
+                        item.label = words::scoped(&Selection::name(scope), &item.label);
+                        items.push(item);
+                    }
+                }
+            }
+        }
+        items
+    }
+
     pub fn refresh(&mut self, cx: &mut Cx<'_>, view: Option<LobbyView>) {
-        if view.is_some() {
-            self.view = view;
+        if let Some(v) = view {
+            if self.view.is_some_and(|old| old != v && old.leader == v.leader) {
+                self.note = if v.leader { "" } else { words::UPDATED };
+            }
+            if let Some(old) = &self.view {
+                self.picker.follow(old, &v);
+            }
+            self.view = Some(v);
         }
         let Some(v) = self.view else { return };
-        self.rules.refresh(cx, v.leader);
-        for m in &self.menus {
-            let shown = m.when.is_none_or(|f| f(&v.options)) && (m.key != OptionKey::Rotation || v.online);
-            wd(cx, m.menu).vis = if shown { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
-            let value = v.options.get(m.key);
-            let main = cx.view.tree().find_in(m.menu, "mainInteractor");
-            match (value, m.values.first()) {
-                (OptionValue::Wheel(o), _) if m.multi => {
-                    let (ticked, label) = (pool_ticked(o), pool_label(o));
-                    cx.visit::<DropMenu, _>(m.menu, |d, cx| d.set_checked(cx, ticked, &label));
-                }
-                (OptionValue::Wheel(o), Some(&Pick::Wheel(kind))) => {
-                    let key = wheel_id(wheel_now(kind, o));
-                    cx.visit::<DropMenu, _>(m.menu, |d, cx| d.set_active_by_id(cx, &key));
-                }
-                (OptionValue::Dodge(o), Some(&Pick::Dodge(kind))) => {
-                    let key = dodge_id(dodge_now(kind, o));
-                    cx.visit::<DropMenu, _>(m.menu, |d, cx| d.set_active_by_id(cx, &key));
-                }
-                (OptionValue::Set(set), _) if m.multi => {
-                    let (ticked, label) = (ticked_ids(set), mutators_label(set));
-                    cx.visit::<DropMenu, _>(m.menu, |d, cx| d.set_checked(cx, ticked, &label));
-                }
-                _ => {
-                    let key = option_text(value);
-                    cx.visit::<DropMenu, _>(m.menu, |d, cx| d.set_active_by_id(cx, &key));
-                }
-            }
-            interactor::set_interactable(cx, main, v.leader);
-            if !v.leader {
-                cx.visit::<DropMenu, _>(m.menu, |d, cx| d.close(cx));
-            }
+        if self.tab == Tab::Mods && self.mods.is_empty() {
+            self.tab = Tab::Overview;
+            self.reveal = Some(0);
         }
-        let style = usize::from(v.team_style).min(3);
-        let art = self.page.art;
-        let (bg, fg) = (find(cx, "TeamStyle_BG"), find(cx, "TeamStyle_FG"));
-        wd(cx, bg).tex = art.or(MODE_BG[style]).map(str::to_string);
-        // (an image with no texture draws white: a page's own art hides the mode's colour blend)
-        let f = wd(cx, fg);
-        f.vis = if art.is_some() { Vis::Hidden } else { Vis::SelfHitTestInvisible };
-        if art.is_none() {
-            f.tex = MODE_FG[style].map(str::to_string);
+        self.picker.sync(&v);
+        let items = self.items(cx, v);
+        let summary = [
+            if v.team_style == 1 { text::VERSUS } else { text::RULES_FFA }.into(),
+            if v.timed { "—".into() } else { v.ringouts.to_string() },
+            text::match_time(v.seconds),
+            if v.hazards { text::ON } else { text::OFF }.into(),
+            v.stages.to_string(),
+        ];
+        let model = Model {
+            view: v,
+            picker: self.picker,
+            tab: self.tab,
+            items,
+            reveal: self.reveal.take(),
+            summary,
+            mods: &self.mods,
+            note: if self.tab == Tab::Mods { self.mod_notice.unwrap_or(self.note) } else { self.note },
+        };
+        if let Some(board) = &mut self.board {
+            board.paint(cx, &model, &self.base.context);
         }
     }
 
+    fn send(&mut self, cx: &mut Cx<'_>, request: OptionRequest) {
+        let (key, value) = request;
+        let Some(v) = &mut self.view else { return };
+        if !v.leader || v.options.get(key) == value || !v.options.set(key, value) {
+            return;
+        }
+        self.refresh(cx, None);
+        cx.emit(self, |c| &c.on_option, &request);
+    }
+
+    fn act(&mut self, cx: &mut Cx<'_>, action: Action) {
+        let Some(v) = self.view else { return };
+        self.note = "";
+        match action {
+            Action::Done => {
+                self.request_dismiss(cx, "", false);
+                return;
+            }
+            Action::Tab(t) => {
+                self.picker.open = false;
+                self.tab = t;
+                self.reveal = Some(0);
+            }
+            Action::Players => self.picker.open = !self.picker.open,
+            Action::Select(scope) => {
+                self.picker.select(scope);
+            }
+            Action::Inspect(tab, index, scope) => {
+                self.picker.select(scope);
+                self.tab = tab;
+                self.reveal = Some(index);
+            }
+            _ if !v.leader => return,
+            Action::Set(r) => {
+                self.send(cx, r);
+                return;
+            }
+            Action::Rule(i) => {
+                if let Some(next) = self.rules.pick(cx, i) {
+                    cx.emit(self, |c| &c.rules.changed, &next);
+                }
+            }
+            Action::Mod(index, enabled) => {
+                if let Some(row) = self.mods.get(index)
+                    && row.enabled != enabled
+                {
+                    let request = (row.key.clone(), enabled);
+                    cx.emit(self, |c| &c.on_mod, &request);
+                }
+                return;
+            }
+            Action::Reset => {
+                let mut keys = vec![];
+                for item in self.items(cx, v) {
+                    if let Action::Set((key, _)) = item.action
+                        && !keys.contains(&key)
+                    {
+                        keys.push(key);
+                    }
+                }
+                self.reveal = Some(0);
+                for key in keys {
+                    let value = if key == OptionKey::Physics {
+                        let scope = if self.tab == Tab::Fighters { self.picker.scope } else { 0 };
+                        OptionValue::Physics(physics::reset(v.options.physics, self.tab, scope))
+                    } else {
+                        LobbyOptions::default().get(key)
+                    };
+                    self.send(cx, (key, value));
+                }
+                if self.tab == Tab::Match && !self.rules.selected.is_empty() {
+                    self.act(cx, Action::Rule(0));
+                }
+            }
+        }
+        self.refresh(cx, None);
+    }
     pub fn update_context(&mut self, cx: &mut Cx<'_>, ctx: &str) {
         self.base.context = ctx.to_string();
-        let list = Self::interactors(cx);
-        batch_set_context(cx, &list, ctx);
-        if let Some(w) = self.rules.menu {
-            cx.visit_dyn(w, |_, cx| DropMenu::update_context(cx, ctx, Some(0)));
-        }
-        for m in &self.menus {
-            cx.visit_dyn(m.menu, |_, cx| DropMenu::update_context(cx, ctx, Some(0)));
-        }
+        batch_set_context(cx, &[find(cx, "contextInteractor")], ctx);
         let cap = find(cx, "UI_CapturePlayersFocus");
         cx.visit::<CapturePlayersFocus, _>(cap, |c, cx| c.update_context(cx, ctx));
         // (the port's own) the pad's first press focuses the top row (the manager's default is the newest
@@ -761,11 +836,6 @@ impl Modal for CustomGameSettings {
     }
 
     fn post_show(&mut self, cx: &mut Cx<'_>, _instructions: &str, _extra_data: &str) {
-        let title = find(cx, "TextBlock_37");
-        let t = Self::words(cx, &self.page.title);
-        wd(cx, title).text = t;
-        let me = cx.w;
-        cx.view.play(me, "EnterAnim", false, 1.0);
         let guid = cx.view.manager.new_guid();
         self.update_context(cx, &guid);
         let cap = find(cx, "UI_CapturePlayersFocus");
@@ -784,6 +854,10 @@ impl Modal for CustomGameSettings {
     }
 
     fn request_dismiss(&mut self, cx: &mut Cx<'_>, reason: &str, from_cancel: bool) {
+        if from_cancel && self.picker.open {
+            self.act(cx, Action::Players);
+            return;
+        }
         self.base.request_dismiss(cx, reason, from_cancel);
     }
 
@@ -793,8 +867,7 @@ impl Modal for CustomGameSettings {
 }
 
 impl Controller for CustomGameSettings {
-    /// Port: the 2560 x 1440 SizeBox_0 under the ScaleBox is widened or heightened to the page's aspect (fill_page,
-    /// as the other full-screen menus), so the blur, the dimmer and the art reach the page's edges.
+    /// Use the same page aspect as the lobby so its header and sidebar stay aligned.
     fn construct(&mut self, cx: &mut Cx<'_>) {
         let b = find(cx, "SizeBox_0");
         fill_page(cx, b);
@@ -803,101 +876,41 @@ impl Controller for CustomGameSettings {
     fn tick(&mut self, cx: &mut Cx<'_>, _dt: f64) {
         let b = find(cx, "SizeBox_0");
         fill_page(cx, b);
-    }
-
-    fn on_initialized(&mut self, cx: &mut Cx<'_>) {
-        for n in BUILD_ROWS {
-            let w = find(cx, n);
-            wd(cx, w).vis = Vis::Collapsed;
+        if self.board.as_ref().is_some_and(|board| board.tick(cx)) {
+            self.refresh(cx, None);
         }
-        let me = cx.w;
-        let done = find(cx, "buttonDone");
-        cx.visit::<ButtonMain, _>(done, |b, _| b.on_click.add(Handler { owner: me, id: H_DONE }));
-        let close = find(cx, "buttonClose");
-        cx.visit::<IconButton, _>(close, |b, _| b.on_click.add(Handler { owner: me, id: H_CLOSE }));
     }
 
     fn destruct(&mut self, cx: &mut Cx<'_>) {
-        let me = cx.w;
-        if let Some(sb) = self.scroll {
-            cx.view.manager.unregister_scrollbox(sb);
-            cx.view.manager.on_scroll.remove(Handler { owner: me, id: H_SCROLL });
-        }
+        cx.view.release_pictures(&self.base.modal_id);
         let m = &mut cx.view.manager;
-        if m.navigation_start.get(&self.base.context).is_some_and(|h| h.owner == me) {
+        if let Some(board) = &self.board {
+            m.unregister_scrollbox(board.scroll);
+            m.on_scroll.remove(Handler { owner: cx.w, id: H_SCROLL });
+        }
+        if m.navigation_start.get(&self.base.context).is_some_and(|h| h.owner == cx.w) {
             m.navigation_start.remove(&self.base.context);
         }
-        if self.page.art.is_some() {
-            cx.view.release_pictures(&self.base.modal_id);
-        }
     }
-
-    fn navigation_start(&mut self, cx: &mut Cx<'_>, _id: u32) -> Option<WidgetId> {
-        let v = self.view?;
-        if let Some(w) = self.rules.menu {
-            return Some(cx.view.tree().find_in(w, "mainInteractor"));
-        }
-        let first = self.menus.iter().find(|m| m.when.is_none_or(|f| f(&v.options)))?;
-        Some(cx.view.tree().find_in(first.menu, "mainInteractor"))
+    fn navigation_start(&mut self, _cx: &mut Cx<'_>, _id: u32) -> Option<WidgetId> {
+        let board = self.board.as_ref()?;
+        if self.picker.open { board.picker.first() } else { board.first() }
     }
-
     fn handle(&mut self, cx: &mut Cx<'_>, id: u32, arg: &dyn Any) {
-        match id {
-            H_DONE | H_CLOSE => self.request_dismiss(cx, "", false),
-            H_RULE => {
-                if self.view.is_some_and(|v| v.leader)
-                    && let Some((i, _)) = arg.downcast_ref::<(i32, String)>()
-                    && let Ok(index) = usize::try_from(*i)
-                    && let Some(next) = self.rules.pick(cx, index)
-                {
-                    cx.emit(self, |c| &c.rules.changed, &next);
-                }
-            }
-            H_SCROLL => {
-                let Some((p, _, amount)) = arg.downcast_ref::<(i32, i32, f64)>() else { return };
-                if cx.view.manager.get_current_context(*p) != self.base.context {
-                    return;
-                }
-                if let Some(sb) = self.scroll {
-                    crate::menu::scroll::scroll_list(cx.view.tree_mut(), sb, *amount);
-                }
-            }
-            id if id >= H_ROW => {
-                let Some(row) = self.menus.get((id - H_ROW) as usize) else { return };
-                let Some((i, _)) = arg.downcast_ref::<(i32, String)>() else { return };
-                let i = *i;
-                let leader = self.view.is_some_and(|v| v.leader);
-                if leader
-                    && i >= 0
-                    && let Some(&value) = row.values.get(i as usize)
-                {
-                    let key = row.key;
-                    let value = match (value, self.view.map(|v| v.options.get(key))) {
-                        (Pick::Value(OptionValue::Set(click)), Some(OptionValue::Set(now))) if row.multi => {
-                            OptionValue::Set(toggled(now, click))
-                        }
-                        (Pick::Wheel(p), Some(OptionValue::Wheel(now))) => {
-                            let Some(o) = wheel_after(now, p) else { return };
-                            OptionValue::Wheel(o)
-                        }
-                        (Pick::Dodge(p), Some(OptionValue::Dodge(now))) => OptionValue::Dodge(dodge_after(now, p)),
-                        (Pick::Value(v), _) => v,
-                        (Pick::Wheel(_) | Pick::Dodge(_), _) => return,
-                    };
-                    // (the page's copy takes the change at once: a second click before the lobby's answer toggles
-                    // from it)
-                    if let Some(v) = &mut self.view {
-                        v.options.set(key, value);
-                    }
-                    // (a switch shows or hides its rows at once)
-                    self.refresh(cx, None);
-                    cx.emit(self, |c| &c.on_option, &(key, value));
-                }
-            }
-            _ => {}
+        if id == H_SCROLL
+            && !self.picker.open
+            && let Some((player, _, amount)) = arg.downcast_ref::<(i32, i32, f64)>()
+            && cx.view.manager.get_current_context(*player) == self.base.context
+            && let Some(board) = &self.board
+        {
+            crate::menu::scroll::scroll_list(cx.view.tree_mut(), board.scroll, *amount);
+        }
+        if id >= H_ROW
+            && let Some(a) = self.board.as_ref().and_then(|b| b.event(id))
+        {
+            self.act(cx, a);
         }
     }
-
     fn as_modal(&mut self) -> Option<&mut dyn Modal> {
         Some(self)
     }
@@ -954,7 +967,6 @@ mod tests {
             assert!(o.set(k, OptionValue::Bool(true)));
             assert_eq!(o.get(k), OptionValue::Bool(true));
         }
-        assert_eq!(p.art, Some("GameMode_AXHard_BG"));
         let room: Vec<OptionKey> = room_page().rows.iter().map(|r| r.key).collect();
         assert_eq!(room, [OptionKey::Public, OptionKey::InvitedOnly]);
     }

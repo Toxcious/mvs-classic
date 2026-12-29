@@ -1,17 +1,47 @@
-# Experimental settings
+# Room Settings
 
-The custom lobby's **Experimental** button replaces the beta's Reset To Defaults button.
-The lobby leader picks optional rules for everyone in the room. These rules default to
-off and the lobby keeps its choices across matches.
+Open **Room Settings** in an online or offline custom game to see the match overview and
+changes from standard rules. Select a change to open its category. Online, **Room access** on Overview controls
+visibility and invitations. The **Mods** tab appears when the room reports gameplay mods.
+It groups fighters, stages and rules by availability. Switching one off affects only this lobby.
+Only the leader can change settings. Changes apply immediately and the room keeps its choices
+between games. After a gameplay change, other players must ready up again.
 
-The page groups rules under Match, Defense, Mutators and Chaos Wheel. Match covers
-Teams, Winner Stays On, Stock Mode, KO Cam, KO Zoom, Play of the Match and Friendly Fire.
-Defense covers Parry and the dodge meter. Mutators has a checklist. Turn on the wheel
-to see its settings.
+**Match** covers teams, Winner Stays On, Stock Mode, KO Cam, KO Zoom, Play of the Match,
+Friendly Fire and installed rule packages. **Fighters** groups movement, combat,
+abilities and defense, including Parry and the dodge meter.
+Turn on **Chaos Wheel** to see its timing and event settings. Scroll to **Mutators** to
+choose the wheel pool. Use the mouse wheel or right stick to scroll within a tab.
 
-The lobby stores these choices in `mvs-protocol` under `lobby_rules::OptionKey`. The
-`experimental_page` function in `mvs-ui` builds the list in `menu/widgets/custom_settings.rs`.
-Labels are in `menu/custom_text.rs`.
+### Match
+
+The lobby sets the game type. With Stock Mode off, ordinary two-team matches count ringouts
+toward the winning score. With three or four teams, each team has a shared pool of lives.
+With Stock Mode on, each player gets their own lives.
+
+Respawns can change the wait and protection time. Random Fighter draws from all 23 base
+fighters, excluding the one just knocked out. The match loads the roster up front only
+when this option is enabled. Custom fighters stay as selected. Sudden Death gives tied leaders up to 30 extra seconds to break the tie.
+Fighters start overtime and respawn in it with at least 200 damage. Scripted modes retain their scoring.
+
+Blast Zone Size adjusts the boundaries while keeping spawn points playable. Shrinking Arena
+reduces the starting size by up to 40% over two minutes. Random Gravity changes every ten
+seconds. Explosive Ringouts damage and launch other fighters close to the exit.
+
+### Fighters
+
+Select Everyone, a team, or a player from the dropdown. A player inherits each setting from
+their team, and teams inherit from Everyone. Returning a value to its parent's setting restores
+inheritance. A player's overrides follow them between teams and clear when they leave the match
+seats. Free For All ignores team overrides. Reset affects the selected group on the current tab.
+
+Movement includes gravity, size, jump height, movement speed, air jumps, air specials,
+fast fall and wall fatigue. Default air jumps keeps the fighter's usual limit.
+Combat includes knockback, damage, projectile speed, starting damage, attack speed, weight,
+hitstun, hitstop, attack decay, cooldowns and unlimited ammo. Healing per KO removes damage
+on a credited ringout. Regeneration heals 1 or 3 damage per second. Grow on KO adds 10% size
+per ringout up to 50%. Defense includes unlimited dodges and dodge recharge. Parry and
+the base dodge meter apply to everyone. Standard values preserve the usual match rules.
 
 In the offline 2D Lab, open [Lab Tools](lab-sandbox.md) and choose **Match**. The settings
 take effect in the current experiment. Leaving Lab Tools restores the ordinary Lab.
@@ -23,7 +53,6 @@ take effect in the current experiment. Leaving Lab Tools restores the ordinary L
   a result immediately. **Stop wheel** ends the current result and the countdown.
   Expand **Edit pool** to select individual results. Keep at least one selected.
 
-None of them changes a fighter's moves or feel (`AGENTS.md` "What the game is").
 
 ## Custom rules
 
@@ -70,9 +99,7 @@ team style and with Stock Mode.
   Featherweight, Heavyweight, Vampire, Dodge Frenzy, Rising Lava, Ghosts: see the Chaos Wheel's pool). Mutators
   the port does not run yet (Chicken, Heart, Snowball Fight, Exploding Egg, Reindog Buddy, Fast Charge: no asset
   in the build) are not offered.
-- The row is a checklist: a click ticks or unticks a mutator and the list stays up for the next; Off clears it.
-  A ticked row is white with a bullet (the menu's faces have no tick mark). The row reads Off, the one mutator's
-  name, or the count.
+- Switch individual mutators on or off. Reset Section clears the list.
 - Mutators that act on the same thing (Grow and Miniature, Big Head and Silly) are not kept apart: each applies as
   the build's code would with both in the list.
 - Final Point Shrink (and Silly's) under Stock Mode: the build's test reads the score, so under stocks the shrink

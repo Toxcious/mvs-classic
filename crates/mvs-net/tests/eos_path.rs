@@ -434,12 +434,11 @@ fn eos_path() {
     let _ = s.next("welcome", 10000);
     s.say("lobby.enter", json!({}));
     let _ = s.next("lobby.state", 10000);
+    s.say("lobby.setMaps", json!({ "maps": ["map_a"] }));
+    let _ = s.next("lobby.state", 10000);
     s.tell(json!({ "t": "custom", "code": code }));
     s.heard("joined", 60000);
     s.pause(1000);
-    s.say("lobby.setTeamStyle", json!({ "style": 0 }));
-    s.say("lobby.setMaps", json!({ "maps": ["map_a"] }));
-    s.pause(500);
     s.say("lobby.startMatch", json!({}));
     s.play("custom", true);
     let done = s.heard("custom-done", 60000);
@@ -478,10 +477,8 @@ fn eos_path_guest() {
     s.say("hello", json!({}));
     let _ = s.next("welcome", 10000);
     s.say("lobby.join", json!({ "lobby": code }));
-    if s.next("lobby.state", 10000).is_none() {
-        s.dump();
-    }
-    s.say("lobby.setReady", json!({ "on": true }));
+    let state = s.next("lobby.state", 10000).expect("guest joined");
+    s.say("lobby.setReady", json!({ "on": true, "revision": state["data"]["revision"] }));
     s.tell(json!({ "t": "joined" }));
     s.play("custom", true);
     let failures = s.failures;

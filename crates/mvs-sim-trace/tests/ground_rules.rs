@@ -11,6 +11,157 @@ fn player(ch: &str) -> MatchPlayer {
     MatchPlayer { bot: false, character: Some(ch.to_owned()), ..MatchPlayer::default() }
 }
 
+#[test]
+fn room_physics_survive_a_reset_and_a_rollback_without_lab_tools() {
+    use mvs_sim::fighter::{control, max_walk, moves};
+    use mvs_sim::state::hash_of;
+
+    let mut setup = MatchSetup { players: vec![player("shaggy"), player("batman")], ..MatchSetup::default() };
+    let Some(plain) = harness::fresh(&setup, 17) else { return };
+    setup.physics = mvs_mutators::Physics {
+        size: 125,
+        gravity: 50,
+        jump: 150,
+        speed: 125,
+        starting_damage: 150,
+        unlimited_jumps: true,
+        unlimited_dodges: true,
+        fast_fall: 150,
+        air_specials: 4,
+        ..Default::default()
+    };
+    let Some(mut h) = harness::fresh(&setup, 17) else { return };
+    let w = &mut h.w;
+    assert!(w.sandbox.is_none());
+    for (i, &f) in w.players.iter().enumerate() {
+        let b = plain.fighter(i);
+        assert_eq!(w.fighter(f).stats.damage, 150.0);
+        assert_eq!(w.fighter(f).body.size_scale, 1.25);
+        assert_eq!(max_walk(w, f), max_walk(&plain.w, b) * 1.25);
+        assert_eq!(moves::jump_height(w, f), moves::jump_height(&plain.w, b) * 1.5);
+        assert_eq!(moves::gravity_scale(w, f), moves::gravity_scale(&plain.w, b) * 0.5);
+        assert_eq!(moves::max_jumps(w, f), Real::MAX);
+        assert_eq!(moves::fast_fall_speed(w, f), moves::fast_fall_speed(&plain.w, b) * 1.5);
+        assert_eq!(control::air_special_max(w, f), 4.0);
+        assert_eq!(own_rules::air_evade_max(w, f), Real::MAX);
+    }
+    let f = w.players[0];
+    control::update_evade_values(w, f);
+    assert_eq!(w.fighter(f).evade.evade_count, 0.0);
+    w.fighter_mut(f).stats.damage = 44.0;
+    mvs_sim::world::reset::reset(w);
+    assert_eq!(w.fighter(f).stats.damage, 150.0);
+    assert_eq!(w.fighter(f).body.size_scale, 1.25);
+    let saved = w.clone();
+    let run = |w: &mut mvs_sim::World| {
+        for i in 0..90 {
+            w.step(&[InputState { jump: i % 20 == 5, x: 1.0, ..Default::default() }; 2]);
+        }
+        hash_of(w)
+    };
+    let after = run(w);
+    w.clone_from(&saved);
+    assert_eq!(run(w), after);
+}
+
+#[test]
+fn room_physics_extra_jumps_and_wall_penalties() {
+    use mvs_sim::fighter::moves;
+
+    for (jumps, fatigue, capped) in [(0, 1, false), (4, 2, true)] {
+        let setup = MatchSetup {
+            players: vec![player("shaggy"), player("batman")],
+            physics: mvs_mutators::Physics { air_jumps: jumps, wall_fatigue: fatigue, ..Default::default() },
+            ..Default::default()
+        };
+        let Some(mut h) = harness::fresh(&setup, 17) else { return };
+        let f = h.fighter(0);
+        let w = &mut h.w;
+        assert_eq!(moves::max_jumps(w, f), 1.0 + Real::from(jumps));
+        moves::wall_slide_on(w, f);
+        for _ in 0..330 {
+            moves::tick_wall_timers(w, f);
+        }
+        assert_eq!(w.fighter(f).wall.wall_capped, capped);
+    }
+}
+
+#[test]
+fn room_physics_keep_ammo_and_cooldowns_independent() {
+    use mvs_sim::fighter::control::{AbilityOver, AbilityRow, override_ability, use_ability};
+
+    for (instant, unlimited) in [(true, false), (false, true), (true, true)] {
+        let setup = MatchSetup {
+            players: vec![player("batman"), player("shaggy")],
+            physics: mvs_mutators::Physics {
+                instant_cooldowns: instant,
+                unlimited_ammo: unlimited,
+                cooldown_speed: 200,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let Some(mut h) = harness::fresh(&setup, 17) else { return };
+        let f = h.fighter(0);
+        let row = AbilityRow {
+            max_count: 3.0,
+            start_count: 3.0,
+            count_spent_per_trigger: 1.0,
+            cooldown: 5.0,
+            refresh_cooldown_on_respawn: true,
+            ..Default::default()
+        };
+        override_ability(&mut h.w, f, 0, AbilityOver { row, ..Default::default() });
+        use_ability(&mut h.w, f, 0);
+        let s = &h.w.fighter(f).abilities.abilities[0];
+        assert_eq!(s.ammo, if unlimited { 3.0 } else { 2.0 });
+        assert_eq!(s.cooldown, !instant);
+        if !instant {
+            let before = s.cd_frames;
+            mvs_sim::fighter::control::tick_abilities(&mut h.w, f);
+            assert_eq!(h.w.fighter(f).abilities.abilities[0].cd_frames, before - 2.0);
+        }
+    }
+}
+
+/// In a duel, every reroll needs its own loaded attacks and companions, including
+/// characters that were absent at match start. Exercise them without a new load.
+#[test]
+fn room_random_fighter_duel_plays_the_entire_cast() {
+    use mvs_sim::world::{flow, reset};
+    let mut setup = MatchSetup { players: vec![player("shaggy"), player("finn")], ..MatchSetup::default() };
+    assert_eq!(mvs_sim_trace::keys_of(&setup), ["shaggy", "finn"]);
+    setup.physics.random_fighter = true;
+    let cast = mvs_sim_trace::keys_of(&setup);
+    assert_eq!(cast.len(), 23);
+    let Some(mut h) = harness::fresh(&setup, 17) else { return };
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..256 {
+        let old = h.fighter(0);
+        let before = h.w.fighter(old).base_ch;
+        flow::respawn(&mut h.w, old);
+        let f = h.fighter(0);
+        let key = h.w.fighter(f).base_ch;
+        assert_ne!(before, key);
+        let name = h.w.names.str(key).to_owned();
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        assert!(reset::respawn_roster().any(|k| k == name));
+        for tick in 0..150 {
+            h.step(&[
+                InputState { attack: tick == 45, special: tick == 95, ..Default::default() },
+                InputState::default(),
+            ]);
+        }
+        assert_eq!(h.fighter(0), f, "{name}");
+        if seen.len() == cast.len() {
+            break;
+        }
+    }
+    assert_eq!(seen.len(), cast.len(), "draws: {seen:?}");
+}
+
 /// A 1v1 with `rule` on all match (none for ""), its fighters landed.
 fn landed(rule: &str) -> Option<Harness> {
     let s = MatchSetup {

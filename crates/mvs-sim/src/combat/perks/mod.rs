@@ -354,7 +354,10 @@ pub fn give_perk_stack(w: &mut World, f: FighterId, cls: Name, stacks: i32) -> O
 
 /// `w.perks[id] ?? []`.
 fn perks_of(w: &World, id: i32) -> Vec<Name> {
-    let names = usize::try_from(id).ok().and_then(|i| w.fixed.perks.get(i)).cloned().unwrap_or_default();
+    let Some(cast) = usize::try_from(id).ok().and_then(|i| crate::world::reset::cast_slot(w, i)) else {
+        return Vec::new();
+    };
+    let names = w.fixed.perks.get(cast).cloned().unwrap_or_default();
     // Short-form signature choices are just names. Only the matching
     // owner's checked perk table can turn a qualified choice into a grant.
     #[cfg(feature = "custom-fighters")]
@@ -365,7 +368,7 @@ fn perks_of(w: &World, id: i32) -> Vec<Name> {
             let Some((key, _)) = perk.split_once('#').filter(|(k, _)| mvs_data::is_package_key(k)) else {
                 return true;
             };
-            let owner = usize::try_from(id).ok().and_then(|i| w.setup.players.get(i));
+            let owner = w.setup.players.get(cast);
             owner.and_then(|p| p.character.as_deref()) == Some(key)
                 && w.data.chars.get(key).and_then(|d| d.perks.as_ref()).is_some_and(|t| t.perks.contains_key(perk))
         });

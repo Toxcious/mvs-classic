@@ -408,6 +408,12 @@ pub fn setup_of(v: &serde_json::Value) -> Result<MatchSetup, String> {
             }
             "friendlyFire" => s.friendly_fire = v.as_bool().ok_or("friendlyFire")?,
             "dodge" => s.dodge = dodge_of(v)?,
+            "physics" => {
+                s.physics = serde_json::from_value(v.clone()).map_err(|e| format!("physics: {e}"))?;
+                if !s.physics.valid() {
+                    return Err("physics outside the custom game's limits".into());
+                }
+            }
             k => return Err(format!("the set-up's {k} (no rule to read it)")),
         }
     }
@@ -494,7 +500,7 @@ fn player_of(v: &serde_json::Value) -> Result<MatchPlayer, String> {
 }
 
 /// The keys of the characters a set-up plays (the default character's where a player names none), then a mode's
-/// cast (the World's `used`).
+/// cast and any fighters that may enter on a random respawn.
 pub fn keys_of(s: &MatchSetup) -> Vec<String> {
     let mut keys: Vec<String> = Vec::new();
     let cast = s.mode.as_ref().map_or(&[][..], MatchMode::cast);
@@ -506,6 +512,14 @@ pub fn keys_of(s: &MatchSetup) -> Vec<String> {
     {
         if !keys.contains(&k) {
             keys.push(k);
+        }
+    }
+    // Prepare the same native cast for live games, spectators and replays before the first tick.
+    if s.physics.random_fighter {
+        for key in mvs_sim::world::reset::respawn_roster() {
+            if !keys.iter().any(|k| k == key) {
+                keys.push(key.to_owned());
+            }
         }
     }
     keys

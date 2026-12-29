@@ -102,6 +102,18 @@ above the ordinary ring-out limit.
   that same match ID and no `rematch` opens selection for all. A timeout ends the match before play.
   Later rematches keep the same shared content.
 
+## Ready votes in custom games
+
+In protocol 48 each `lobby.state` carries a gameplay `data.revision`. Echo this number as
+`revision` on `lobby.setReady`. The host accepts a positive vote only for the current revision.
+A stale request gets a fresh state, and a guest can withdraw a vote at any revision.
+
+The host accepts `physics` as one validated `mvs_mutators::Physics` object on `lobby.setOption`.
+The lobby state and match setup omit this field when all its values are standard.
+Include the seated account IDs in match order as `slots` when sending player overrides.
+The host checks the order before applying the edit. The lobby remaps existing overrides by
+account when seats move, and drops those belonging to players who leave the playing seats.
+
 ## Custom stage and rule agreement
 
 Protocol 47 preserves two action directions, releases and re-presses in one 22-byte sample.

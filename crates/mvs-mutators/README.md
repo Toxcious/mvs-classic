@@ -6,7 +6,11 @@ beta's mutators, or `Chaos_<Name>` for one of the port's own. The sim runs them 
 lobby rules and the host carry a pool of them, the HUD and the menus name and colour them. `ChaosRate` is how many
 Chaos-tier mutators a round of the wheel holds.
 
-Everything is in `src/lib.rs`.
+The mutator list is in `src/lib.rs`. `src/physics.rs` holds the optional room rules. A host edits one
+fighter setting with `Physics::scoped` and `with_scope`. Each field inherits from Everyone, then its
+team, then its player. The match reads `resolved` with zero-based team and player numbers. The table
+in `physics!` also defines the packed overrides on the wire. Keep its order and bump the protocol
+when changing that format.
 
 ## Add a mutator
 

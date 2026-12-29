@@ -1560,6 +1560,24 @@ pub fn advance_default(w: &mut World, f: FighterId, stopped: bool, phase: i32, d
     advance_current(w, f, skip, phase, dilation);
 }
 
+/// Attack speed advances the same montage clock as Lab Tools, leaving dodges and reactions alone.
+pub(super) fn attack_dt(w: &World, f: FighterId, dt: Real, grouped: bool) -> Real {
+    if w.sandbox.is_some() {
+        return crate::sandbox::combat::attack_dt(w, f, dt, grouped);
+    }
+    if grouped
+        || w.fighter(f)
+            .montages
+            .montage
+            .as_ref()
+            .is_some_and(|m| matches!(m.proxy, PROXY_ATTACK | mvs_anim::montage::PROXY_BRANCH_ATTACK))
+    {
+        crate::world::physics::scale(dt, crate::world::physics::settings(w, f).attack_speed)
+    } else {
+        dt
+    }
+}
+
 /// `advanceCurrent`.
 pub fn advance_current(w: &mut World, f: FighterId, skip: bool, phase: i32, dilation: Real) {
     let Some(key) = w.fighter(f).montages.montage.as_ref().map(|s| s.montage) else { return };
@@ -1578,7 +1596,7 @@ pub fn advance_current(w: &mut World, f: FighterId, skip: bool, phase: i32, dila
     w.fighter_mut(f).root.extracting = if extract { Some(uid) } else { None };
     running(w, f, uid, |w| {
         let dt = consts::DT * dilation;
-        let dt = if w.sandbox.is_some() { crate::sandbox::combat::attack_dt(w, f, dt, false) } else { dt };
+        let dt = attack_dt(w, f, dt, false);
         let dilated = dilation != 1.0;
         let mut owed: Option<Advanced> = None;
         let alive = if phase == 1 {
@@ -1598,7 +1616,9 @@ pub fn advance_current(w: &mut World, f: FighterId, skip: bool, phase: i32, dila
             let ms = &w.fighter(f).montages;
             // High attack speeds can traverse a looping chain of immediate branches in a single tick.
             // Leave the new instance at its start and resume on the next tick.
-            if w.sandbox.is_some() && ms.running.len() >= 8 {
+            if ms.running.len() >= 8
+                && (w.sandbox.is_some() || crate::world::physics::settings(w, f).attack_speed != 100)
+            {
                 return;
             }
             if ms.montage.is_some() && ms.played_in_advance && !ms.montage_abort {

@@ -28,7 +28,9 @@
 //! the text, with its centre and a TextBlock's text; `joinCode` (args [code]) is the join box's GO with that code;
 //! `lobby` logs the custom game's lobby as its Start button sees it (leader, teams, ready list, blockers);
 //! `lobbyOption` (args [key, value]: "teams" with a count, "rotation", "koZoom" or "friendlyFire" (bool), "duration" with
-//! the match's seconds) sets one option of the lobby, an online leader's included;
+//! the match's seconds or "physics" with a `mvs_mutators::Physics` object) sets one option of the lobby,
+//! an online leader's included;
+//! `lobbySettings` (args ["host"] or ["guest"]) previews Room Settings in an offline lobby;
 //! `lobbyTeams` (args [teams, bots, ring-outs]) sets an offline lobby's team count (0: Free For All), adds that
 //! many bots and, with a third argument, sets the ring-outs to win; `rotationStop`
 //! (args [names]) shows an offline lobby in Winner Stays On's stop against the first name, the rest in the line;

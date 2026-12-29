@@ -713,6 +713,16 @@ impl MatchAudio {
         let mut out: Vec<&str> = Vec::new();
         let players =
             world.setup.players.iter().map(|p| p.character.as_deref().unwrap_or(&world.data.default_character));
+        if world.setup.physics.random_fighter {
+            // Preserve slot order for selected skins, even for mirror matches.
+            out.extend(players);
+            for k in mvs_sim::world::reset::respawn_roster() {
+                if !out.contains(&k) {
+                    out.push(k);
+                }
+            }
+            return out;
+        }
         // (a Waves run: the player's, then its enemies' cast)
         let cast = world.setup.mode.iter().flat_map(mvs_sim::setup::MatchMode::cast).map(String::as_str);
         for k in players.chain(cast) {
@@ -729,24 +739,34 @@ impl MatchAudio {
         let chars = Self::characters(world);
         let mut sets: Vec<Lists> = Vec::new();
         let mut done = HashSet::new();
-        for k in &chars {
+        // Keep the starting fighters decoded. Sounds for later lives decode on first use.
+        let mut add = |i: usize, mut lists: Lists| {
+            if world.setup.physics.random_fighter && i >= world.setup.players.len() {
+                lists.lazy.append(&mut lists.keep);
+            }
+            sets.push(lists);
+        };
+        for (i, k) in chars.iter().enumerate() {
             if done.insert(*k)
                 && let Some(cd) = world.data.chars.get(*k)
             {
                 #[cfg(feature = "custom-fighters")]
                 if package::full(cd) {
-                    sets.push(package::scope(cd, &self.known));
+                    add(i, package::scope(cd, &self.known));
                     continue;
                 }
-                sets.push(scopes::char_events(
-                    k,
-                    &world.data.default_character,
-                    &cd.fighter,
-                    cd.skin_audio.as_ref(),
-                    &self.known,
-                    posted::POSTED,
-                    mvs_render::fx::chars::render_sounds(k),
-                ));
+                add(
+                    i,
+                    scopes::char_events(
+                        k,
+                        &world.data.default_character,
+                        &cd.fighter,
+                        cd.skin_audio.as_ref(),
+                        &self.known,
+                        posted::POSTED,
+                        mvs_render::fx::chars::render_sounds(k),
+                    ),
+                );
             }
         }
         for (i, k) in chars.iter().enumerate() {
@@ -759,7 +779,7 @@ impl MatchAudio {
                 world.setup.players.get(i).and_then(|p| p.skin.as_deref())
             };
             let Some(s) = applied_skin_audio(Some(world), cd, cd, skin) else { continue };
-            sets.push(scopes::skin_events(t, s, &self.known));
+            add(i, scopes::skin_events(t, s, &self.known));
         }
         sets.push(Lists { keep: self.lent_events(world, &chars), lazy: Vec::new() });
         // Deviation: the match scope reads no perk tables; these are the events not already in it.
@@ -768,7 +788,19 @@ impl MatchAudio {
         sets.push(Lists { keep: perk, lazy: Vec::new() });
         let podium = !self.lab;
         let mut keep: Vec<String> = sets.iter().flat_map(|s| s.keep.iter().cloned()).collect();
-        let lazy = sets.iter().flat_map(|s| s.lazy.iter().cloned()).collect();
+        let mut lazy: Vec<_> = sets.iter().flat_map(|s| s.lazy.iter().cloned()).collect();
+        if world.setup.physics.random_fighter {
+            // As in the Lab, a newly spawned fighter can post voices outside the fighter tables.
+            for &(event, areas) in posted::POSTED {
+                if event.starts_with("vo_") && areas.contains(&"sim") && self.known.has(event) {
+                    lazy.push(event.to_owned());
+                }
+            }
+            let kept: HashSet<_> = keep.iter().collect();
+            lazy.retain(|e| !kept.contains(e));
+            lazy.sort_unstable();
+            lazy.dedup();
+        }
         if podium {
             keep.extend(scopes::match_ui(&self.known));
             keep.extend(self.announcer_lines());
@@ -1170,7 +1202,11 @@ impl MatchAudio {
         if let Some(swap) = self.costume_audio.event(fighter, ev, world.flow.tick, self.skin_load_frames) {
             return swap.to_owned();
         }
-        let swap = usize::try_from(fighter).ok().and_then(|i| self.swaps.get(i)).and_then(Option::as_ref);
+        let swap = usize::try_from(fighter)
+            .ok()
+            .and_then(|slot| mvs_sim::world::reset::cast_slot(world, slot))
+            .and_then(|i| self.swaps.get(i))
+            .and_then(Option::as_ref);
         let loaded = |low: &str| {
             f64::from(world.flow.tick) >= self.skin_load_frames && self.skin_loaded.contains(low) && self.known.has(low)
         };

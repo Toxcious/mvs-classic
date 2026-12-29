@@ -628,7 +628,7 @@ fn no_room_refuses_a_lobby_start() {
     r.send(&a, &json!({ "t": "lobby.enter", "compat": "c1" }));
     r.send(&a, &json!({ "t": "lobby.setTeamStyle", "style": 0 }));
     r.send(&a, &json!({ "t": "lobby.addBot", "team": 1 }));
-    r.send(&a, &json!({ "t": "lobby.setReady", "on": true }));
+    r.send(&a, &common::ready(&a.log));
     r.seen.full.store(true, Ordering::Relaxed);
     a.clear();
     r.send(&a, &json!({ "t": "lobby.startMatch" }));
@@ -662,7 +662,7 @@ fn a_lobby_bot_takes_the_expert_difficulty() {
     r.send(&a, &update(1));
     assert_eq!(bot(&a)["difficulty"], 2);
     r.send(&a, &update(6));
-    r.send(&a, &json!({ "t": "lobby.setReady", "on": true }));
+    r.send(&a, &common::ready(&a.log));
     r.send(&a, &json!({ "t": "lobby.startMatch" }));
     r.send(&a, &json!({ "t": "pm.lock", "character": "", "skin": "" }));
     // (the bot locks its pick when the pick's time is up)

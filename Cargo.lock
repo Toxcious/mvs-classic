@@ -1225,6 +1225,9 @@ dependencies = [
 [[package]]
 name = "mvs-mutators"
 version = "0.0.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "mvs-net"

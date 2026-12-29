@@ -410,6 +410,27 @@ fn pickpocket_needs_an_active_dodge_and_can_steal_again_after_two_seconds() {
 }
 
 #[test]
+fn room_physics_scale_hit_damage_and_the_new_launch_once() {
+    fn play(percent: u16) -> Option<(Real, Real)> {
+        let setup = MatchSetup {
+            players: vec![player("superman"), player("shaggy")],
+            physics: mvs_mutators::Physics { damage: percent, knockback: percent, ..Default::default() },
+            ..Default::default()
+        };
+        let mut h = harness::fresh(&setup, 11)?;
+        idle(&mut h, 120);
+        let (a, b) = (h.fighter(0), h.fighter(1));
+        wheel_punch(&mut h.w, a, b);
+        let hit = h.w.fighter(b).hit.launch.as_ref().expect("a launch");
+        Some((damage(&h.w, b), hit.vx.abs()))
+    }
+    let (Some((base, speed)), Some((scaled, launch))) = (play(100), play(200)) else { return };
+    assert!(base > 0.0 && speed > 0.0);
+    assert_eq!(scaled, base * 2.0);
+    assert_eq!(launch, speed * 2.0);
+}
+
+#[test]
 fn seventh_heaven_counts_both_fighters_direct_hits_and_triples_only_the_seventh_launch() {
     let Some(mut h) = landed() else { return };
     let (a, b) = (h.fighter(0), h.fighter(1));

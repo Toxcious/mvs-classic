@@ -1110,7 +1110,7 @@ fn a_match_refereed_on_the_relay_over_the_wire() {
         assert_eq!(c.msg("peerClosed").await, json!({ "t": "peerClosed", "id": host }));
         // the match to its go
         host_say(&a, 7, "lobby.setTeamStyle", json!({ "style": 0 }));
-        host_say(&b, 7, "lobby.setReady", json!({ "on": true }));
+        host_say(&b, 7, "lobby.setReady", json!({ "on": true, "revision": 0 }));
         sleep(100).await;
         host_say(&a, 7, "lobby.startMatch", json!({}));
         for x in [&a, &b] {

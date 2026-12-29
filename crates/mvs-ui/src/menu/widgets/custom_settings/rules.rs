@@ -3,9 +3,7 @@
 use mvs_protocol::agreement::{MAX_RULES, RuleRef};
 use mvs_protocol::lobby_rules::{LobbyRules, LobbyStyle};
 
-use super::{Cx, DropMenu, Event, Handler, LONG_LIST, WidgetId, drop_menu_like, interactor, json, text};
-use crate::menu::widgets::controls::drop_menu::own_item;
-
+use super::{Cx, Event, text};
 #[derive(Clone, Debug)]
 pub struct RuleChoice {
     pub reference: RuleRef,
@@ -72,58 +70,22 @@ impl RuleLibrary {
 
 #[derive(Debug, Default)]
 pub(in crate::menu::widgets) struct RuleMenu {
-    pub menu: Option<WidgetId>,
     pub selected: Vec<RuleRef>,
+    active: Vec<Option<bool>>,
     pub changed: Event<Vec<RuleRef>>,
 }
 
 impl RuleMenu {
-    pub fn build(&mut self, cx: &mut Cx<'_>, like: WidgetId, parent: WidgetId, ctx: &str) {
-        let choices = &cx.view.rule_library.choices;
-        if self.changed.handlers().is_empty() || (choices.is_empty() && self.selected.is_empty()) {
-            return;
-        }
-        // A colon cannot occur in a package ID. A rule named "clear" remains selectable.
-        let mut items = vec![own_item(text::RULE_CLEAR, ":clear")];
-        for r in choices {
-            let label = text::rule_choice(&r.name, r.mode, r.zone.as_deref());
-            items.push(own_item(&label, &r.reference.id));
-        }
-        let n = items.len();
-        let Some(w) = drop_menu_like(cx, like, "Option_CustomRules", text::RULE_PICK, items) else { return };
-        super::CustomGameSettings::add_header(cx, parent, text::RULE_SECTION, true, &mut None);
-        if n > LONG_LIST {
-            cx.view.tree_mut().set_prop(w, "EnableScrollBar", true.into());
-            cx.view.tree_mut().set_prop(w, "ShowScrollBarAfterCount", json!(LONG_LIST));
-        }
-        crate::menu::view::MenuView::add_child(cx, parent, w, None);
-        let owner = cx.w;
-        cx.visit::<DropMenu, _>(w, |m, cx| {
-            m.initialize(cx);
-            m.on_click.add(Handler { owner, id: super::H_RULE });
-            DropMenu::update_context(cx, ctx, Some(0));
-        });
-        self.menu = Some(w);
+    pub fn sync(&mut self, lobby: &crate::menu::lobby::Lobby) {
+        self.selected = lobby.selected_rules().to_vec();
+        self.active = self.selected.iter().map(|r| lobby.net().map_or(Some(true), |n| n.rule_active(&r.id))).collect();
     }
-
-    pub fn refresh(&self, cx: &mut Cx<'_>, leader: bool) {
-        let Some(w) = self.menu else { return };
-        let choices = &cx.view.rule_library;
-        let ids: Vec<_> = self.selected.iter().filter_map(|r| choices.find(r).map(|_| r.id.clone())).collect();
-        let label = match self.selected.as_slice() {
-            [] => text::OFF.to_string(),
-            _ if ids.len() != self.selected.len() => text::RULE_UNAVAILABLE.to_string(),
-            [only] => choices.find(only).map_or_else(|| only.id.clone(), |r| r.name.clone()),
-            many => text::rule_count(many.len()),
-        };
-        let main = cx.view.tree().find_in(w, "mainInteractor");
-        interactor::set_interactable(cx, main, leader);
-        cx.visit::<DropMenu, _>(w, |m, cx| {
-            m.set_checked(cx, ids, &label);
-            if !leader {
-                m.close(cx);
-            }
-        });
+    pub fn status(&self, id: &str) -> &'static str {
+        match self.selected.iter().position(|r| r.id == id).and_then(|i| self.active.get(i).copied()).flatten() {
+            Some(true) => text::ON,
+            Some(false) => text::room::SKIPPED,
+            None => text::room::CHECKING,
+        }
     }
 
     pub fn pick(&mut self, cx: &mut Cx<'_>, index: usize) -> Option<Vec<RuleRef>> {
@@ -134,8 +96,9 @@ impl RuleMenu {
             );
             return None;
         };
+        self.active.clear();
         self.selected.clone_from(&next);
-        self.refresh(cx, true);
+
         Some(next)
     }
 }

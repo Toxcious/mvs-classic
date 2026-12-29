@@ -101,6 +101,7 @@ impl Header {
     pub(super) fn slots_valid(&self) -> bool {
         let capacity = mvs_sim::setup::MAX_PLAYERS;
         (1..=capacity).contains(&self.inputs)
+            && self.setup.physics.valid()
             && self.inputs == self.setup.players.len()
             && self.me <= self.inputs
             && self.humans.len() <= self.inputs
@@ -477,6 +478,7 @@ pub fn wire_of(s: &MatchSetup) -> Option<MatchSetupWire> {
         friendly_fire: s.friendly_fire,
         ko_zoom: s.ko_zoom == mvs_sim::setup::KoZoomRule::FinalKo,
         dodge: mvs_ui::menu::lobby::wire_dodge(s.dodge),
+        physics: s.physics,
         spectators: Vec::new(),
     })
 }
@@ -791,12 +793,21 @@ mod tests {
             friendly_fire: true,
             ko_zoom: mvs_sim::setup::KoZoomRule::FinalKo,
             dodge: mvs_sim::setup::DodgeRules { count: 6, recharge: 0, on_hits: true, steady: true },
+            physics: {
+                let p = mvs_mutators::Physics { knockback: 150, instant_cooldowns: true, ..Default::default() };
+                p.with_scope(6, 1, mvs_mutators::Physics { weight: 75, ..p })
+            },
         };
         let setup = wire_of(&s).expect("a replay holds it");
-        let h = Header { setup, spare_opponents: true, ..header() };
+        let h = Header { setup, inputs: 2, humans: vec![0], spare_opponents: true, ..header() };
         let text = serde_json::to_string(&h).unwrap();
         let back: Header = serde_json::from_str(&text).unwrap();
         assert_eq!(setup_of(&back), Ok(s.clone()));
+        assert!(back.slots_valid());
+        let mut corrupt = back;
+        corrupt.setup.physics.respawn_delay = 255;
+        assert!(!corrupt.slots_valid());
+        assert!(setup_of(&corrupt).is_err());
         // (the solo modes are not recorded: a Waves run, a Gauntlet run, an arcade round)
         let mut run = s.clone();
         run.mode = Some(MatchMode::Waves { variant: WavesVariant::Endless, cast: vec!["jake".into()] });

@@ -88,7 +88,7 @@ pub fn bounce_move(
         p.vx = ovx;
         p.vy = ovy;
     }
-    let mut remaining: Real = if w.sandbox.is_some() { crate::sandbox::shots::dt(w) } else { 1.0 / 60.0 };
+    let mut remaining = crate::world::physics::projectile_dt(w, pr(w, id).owner);
     let mut impacts = 0;
     let mut it = 0;
     while remaining >= 1e-6 && it < 4 && !pr(w, id).stopped {

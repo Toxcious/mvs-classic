@@ -471,6 +471,7 @@ impl LocalLobby {
             wheel,
             parry,
             dodge,
+            physics,
             teams,
             friendly_fire,
             ko_zoom,
@@ -509,6 +510,7 @@ impl LocalLobby {
             wheel: wheel.as_ref().map(sim_wheel),
             parry: *parry,
             dodge: sim_dodge(*dodge),
+            physics: *physics,
             teams: teams.map(|t| u8::try_from(t).expect("a lobby's team count")),
             friendly_fire: *friendly_fire,
             ko_zoom: if *ko_zoom { mvs_sim::setup::KoZoomRule::FinalKo } else { mvs_sim::setup::KoZoomRule::Off },
@@ -803,9 +805,12 @@ mod tests {
         let custom = DodgeOptions { on: true, count: 6, recharge: 2, on_hits: true, steady: true };
         l.set_option(OptionKey::Parry, OptionValue::Bool(true));
         l.set_option(OptionKey::Dodge, OptionValue::Dodge(custom));
+        let physics = mvs_mutators::Physics { gravity: 50, jump: 125, ..Default::default() };
+        l.set_option(OptionKey::Physics, OptionValue::Physics(physics));
         let m = l.match_setup(&src(&drawable, &h, &p), &mut zero());
         assert!(m.setup.parry);
         assert_eq!(m.setup.dodge, sim_dodge(custom));
+        assert_eq!(m.setup.physics, physics);
         assert_ne!(m.setup.dodge, mvs_sim::setup::DodgeRules::default());
         // the switch back on Beta plays the beta's, whatever its rows hold
         l.set_option(OptionKey::Dodge, OptionValue::Dodge(DodgeOptions { on: false, ..custom }));

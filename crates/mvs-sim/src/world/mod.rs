@@ -21,8 +21,10 @@ pub use ko_zoom::{KoZoom, ZoomState};
 pub mod mutators;
 pub mod own_rules;
 pub mod pawns;
+pub(crate) mod physics;
 pub mod profiles;
 pub mod reset;
+mod rewards;
 pub mod rotation;
 pub mod spawn_spot;
 pub mod spawned_platform;
@@ -86,6 +88,10 @@ pub struct StageCenter {
 /// mutators, the stage's centre. Their element types come with the ports that read them.
 #[derive(Clone, Debug, Default)]
 pub struct Fixed {
+    /// Per-player room settings, resolved once and shared across rollback snapshots.
+    room: Vec<mvs_mutators::Physics>,
+    /// Native roster in draw order, empty unless the room rerolls on each life.
+    respawn_cast: Vec<(Name, Hooks)>,
     /// Per-slot author changes, shared by every rollback snapshot of this match.
     #[cfg(feature = "custom-fighters")]
     pub(crate) variants: Vec<Option<crate::package::variant::Binding>>,
@@ -479,6 +485,16 @@ impl World {
             keys.push((names.intern(key), hooks));
         }
         let mut fixed = Fixed { samplers: IndexMap::with_capacity(data.chars.len()), ..Fixed::default() };
+        fixed.room = physics::bind(setup);
+        if setup.physics.random_fighter {
+            let asset = "MatchSetup.physics.random_fighter";
+            for key in reset::respawn_roster() {
+                if !data.chars.contains_key(key) {
+                    return Err(BindError { family: "character data", name: key.to_owned(), asset: asset.into() });
+                }
+                fixed.respawn_cast.push((names.intern(key), Hooks::bind(registry, key, asset)?));
+            }
+        }
         for (k, cd) in &data.chars {
             bind::boxes(&mut fixed, &mut names, k, cd)?;
         }
@@ -572,6 +588,7 @@ impl World {
         // While closed the fighters take no input (`tick::begin_frame`, `pawns::pawn_input`).
         w.scratch.closed = flow::intro_tick(w);
         w.flow.tick += 1;
+        rewards::tick(w);
         wheel_risk::moves::poses(w);
         w.time_seconds += crate::consts::DELTA_SECONDS;
         depth3d::tick(w); // the port's own 3D feel test, when on

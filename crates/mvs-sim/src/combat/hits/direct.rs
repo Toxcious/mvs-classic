@@ -136,8 +136,8 @@ pub fn refused_damage_and_launch(
         weight: fighter::weight(w, vic),
     };
     let (mut k, _) = knock_pair(&hp, w.fighter(vic).stats.damage, t.hit_pause);
-    if w.sandbox.is_some() {
-        let factor = crate::sandbox::combat::launch(w, Some(att), vic, &mut k);
+    let factor = crate::world::physics::launch(w, Some(att), vic, &mut k);
+    if factor != 1.0 {
         k.speed *= factor;
     }
     let V2 { x: dx, y: dy } = taken_dir(&t, d0);
@@ -528,7 +528,7 @@ pub fn apply_hit_behind_entry(
         let t = fh::kb_stun_times(k.dist, hp.hit_stun_mult);
         set_kb_stun(&mut k, t);
     }
-    let factor = if w.sandbox.is_some() { crate::sandbox::combat::launch(w, Some(att), vic, &mut k) } else { 1.0 };
+    let factor = crate::world::physics::launch(w, Some(att), vic, &mut k);
     let fr = combo_decay_frames(&pre, k.hitstun);
     let (nx, ny) = fh::knockback_dir(dx, dy);
     let mut vx = nx * k.speed;

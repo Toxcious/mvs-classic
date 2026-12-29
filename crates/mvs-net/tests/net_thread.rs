@@ -193,7 +193,8 @@ fn to_the_go(dir: &Dir, on: On) -> ([P; 2], [u8; 2]) {
     ps[1].msg("lobby.state", |m| m["ev"] == "started");
     ps[0].say("lobby.setTeamStyle", json!({ "style": 0 }));
     ps[0].say("lobby.setMaps", json!({ "maps": ["map_a"] }));
-    ps[1].say("lobby.setReady", json!({ "on": true }));
+    let maps = ps[1].msg("lobby.state", |m| m["ev"] == "enabledMaps");
+    ps[1].say("lobby.setReady", json!({ "on": true, "revision": maps["data"]["revision"] }));
     std::thread::sleep(Duration::from_millis(300));
     ps[0].say("lobby.startMatch", json!({}));
     for (i, p) in ps.iter().enumerate() {

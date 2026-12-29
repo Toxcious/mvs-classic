@@ -309,8 +309,11 @@ struct Look {
 }
 
 fn look(fx: &mut Fx, w: &World, owner: FighterId, from: FighterId) -> Option<Look> {
-    let pick =
-        usize::try_from(w.fighter(from).id).ok().and_then(|i| w.setup.players.get(i)).and_then(|p| p.skin.as_deref());
+    let pick = usize::try_from(w.fighter(from).id)
+        .ok()
+        .and_then(|slot| mvs_sim::world::reset::cast_slot(w, slot))
+        .and_then(|i| w.setup.players.get(i))
+        .and_then(|p| p.skin.as_deref());
     let fd = &w.char_data(from).fighter;
     let skin = skin_of(fd, fx.draws(w.names.str(w.fighter(from).ch))?, pick).ok()?;
     // (the instigator's pick of the owner's applied skin's material sets; the views'

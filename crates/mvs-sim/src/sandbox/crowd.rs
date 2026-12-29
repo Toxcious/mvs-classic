@@ -141,10 +141,7 @@ pub fn describe(w: &World, f: FighterId) -> Option<Spawn> {
 /// The prepared roster. A data-only minion has no fighter controller. Package fighters need
 /// their own player slot for script binding and may still enter through the Lab lineup.
 pub fn roster(w: &World) -> Vec<String> {
-    w.registry
-        .chars
-        .names()
-        .filter(|&key| key != crate::chars::velma::police::POLICE_DATA && !mvs_data::is_package_key(key))
+    crate::world::reset::respawn_roster()
         .filter(|&key| {
             w.data.chars.contains_key(key) && w.names.get(key).is_some_and(|k| w.fixed.samplers.contains_key(&k))
         })

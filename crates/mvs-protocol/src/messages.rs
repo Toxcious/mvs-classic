@@ -27,6 +27,7 @@ pub enum OptionWire {
     Number(u32),
     Wheel(crate::lobby_rules::WheelOptions),
     Dodge(crate::lobby_rules::DodgeOptions),
+    Physics(mvs_mutators::Physics),
 }
 
 /// What a game sends the host core.
@@ -110,7 +111,7 @@ pub enum ClientMessage {
     #[serde(rename = "lobby.joinPlayers")]
     LobbyJoinPlayers,
     #[serde(rename = "lobby.setReady")]
-    LobbySetReady { on: bool },
+    LobbySetReady { on: bool, revision: u64 },
     /// (the port's own) The Winner Stays On rule: the sender steps out of the line (`on`, it only watches) or back in.
     #[serde(rename = "lobby.sitOut")]
     LobbySitOut { on: bool },
@@ -145,7 +146,13 @@ pub enum ClientMessage {
     LobbySetName { name: String },
     /// One of the lobby's own settings (`lobby_rules::OptionKey`, by its key): the leader's.
     #[serde(rename = "lobby.setOption")]
-    LobbySetOption { key: String, value: OptionWire },
+    LobbySetOption {
+        key: String,
+        value: OptionWire,
+        /// Match order for edits containing individual overrides. Reject a stale edit after a seat change.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        slots: Vec<String>,
+    },
     #[serde(rename = "lobby.addBot")]
     LobbyAddBot { team: u32, character: String, skin: String, difficulty: i32 },
     #[serde(rename = "lobby.updateSettingsForBot")]
@@ -750,10 +757,30 @@ mod tests {
     }
 
     #[test]
+    fn a_full_room_physics_edit_fits_the_normal_host_message_limit() {
+        use mvs_mutators::Physics;
+        let mut p = Physics::default();
+        for scope in 1..=12 {
+            let team = 0;
+            let v = if scope <= 4 { 150 } else { 200 };
+            p = p.with_scope(scope, team, Physics { gravity: v, size: v, speed: v, ..p.scoped(scope, team) });
+            assert!(p.has_scope(scope));
+        }
+        let edit = ClientMessage::LobbySetOption {
+            key: "physics".into(),
+            value: OptionWire::Physics(p),
+            slots: (0..8).map(|i| format!("{i:064}")).collect(),
+        };
+        let text = edit.text();
+        assert!(text.len() <= 4096, "{} bytes", text.len());
+        assert_eq!(serde_json::from_str::<ClientMessage>(&text).unwrap(), edit);
+    }
+
+    #[test]
     fn names_and_bodies() {
         assert_eq!(ClientMessage::LobbyLeave.text(), r#"{"t":"lobby.leave"}"#);
         assert_eq!(
-            ClientMessage::LobbySetOption { key: "mutator".into(), value: OptionWire::Number(3) }.text(),
+            ClientMessage::LobbySetOption { key: "mutator".into(), value: OptionWire::Number(3), slots: vec![] }.text(),
             r#"{"t":"lobby.setOption","key":"mutator","value":3}"#
         );
         assert_eq!(

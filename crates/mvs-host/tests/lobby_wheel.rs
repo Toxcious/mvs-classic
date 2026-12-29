@@ -80,7 +80,7 @@ fn the_option_reaches_the_state_and_the_set_up() {
     // a 1v1 against a bot, started and through its pre-match screen: the set-up the players get holds the rule
     say(&mut core, json!({ "t": "lobby.setTeamStyle", "style": 0 }));
     say(&mut core, json!({ "t": "lobby.addBot", "team": 1, "character": "shaggy", "skin": "", "difficulty": 4 }));
-    say(&mut core, json!({ "t": "lobby.setReady", "on": true }));
+    say(&mut core, common::ready(&log));
     log.lock().expect("log").got.clear();
     say(&mut core, json!({ "t": "lobby.startMatch" }));
     say(&mut core, json!({ "t": "pm.lock", "character": "shaggy", "skin": "" }));

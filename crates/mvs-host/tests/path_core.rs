@@ -349,7 +349,7 @@ fn a_custom_lobby_with_direct_on_says_so() {
     r.send(&a, &json!({ "t": "lobby.setTeamStyle", "style": 0 }));
     r.send(&b, &json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }));
     for p in [&a, &b] {
-        r.send(p, &json!({ "t": "lobby.setReady", "on": true }));
+        r.send(p, &common::ready(&p.log));
     }
     r.send(&a, &json!({ "t": "lobby.startMatch" }));
     assert_eq!(a.of("pm.begin").len(), 1, "{:?}", a.types());
@@ -462,7 +462,7 @@ fn watched_lobby(r: &mut Run, spectators: &[&Player]) -> (Player, Player) {
         spectate(r, &a, s);
     }
     for p in [&b].into_iter().chain(spectators.iter().copied()) {
-        r.send(p, &json!({ "t": "lobby.setReady", "on": true }));
+        r.send(p, &common::ready(&p.log));
     }
     r.send(&a, &json!({ "t": "lobby.startMatch" }));
     assert_eq!(a.of("pm.begin").len(), 1, "{:?}", a.types());

@@ -15,7 +15,7 @@ pub fn combo_decay_pre(
     damage: Real,
     from_hitbox: bool,
 ) -> ComboDecayPreOut {
-    let damage = if w.sandbox.is_some() { crate::sandbox::combat::damage(w, att, vic, damage) } else { damage };
+    let damage = crate::world::physics::damage(w, att, vic, damage);
     let penalty = w.flow.same_attack_penalty;
     let m = fh::hit_stun_decay(w, vic, att, h, from_hitbox && penalty);
     // DestroyDodgePopTextMulticast @3208, behind ApplyDamage @2591: sent from here, the one place both

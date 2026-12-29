@@ -56,6 +56,14 @@ trackers.
    learns of a human's leaving from the referee (`gone`, `away`, `back`) and ends the match.
 5. What the owner must do (a session ended, a match over) comes back as `HostEvent`s from `take_events`.
 
+## Ready votes
+
+Changing gameplay settings, mod switches, active rules or the available stage pool clears guest
+votes and advances the [gameplay revision](../mvs-protocol/README.md#ready-votes-in-custom-games).
+During a Winner Stays On break, this keeps the next pair but cancels the automatic start.
+Room privacy, highlights, final KO zoom and weather preserve votes. A new stage check generation
+can keep the same gameplay revision, for example when a spectator joins.
+
 ## Checking a custom rotation
 
 Only the leader can propose stages and rules between sets. The host stamps the

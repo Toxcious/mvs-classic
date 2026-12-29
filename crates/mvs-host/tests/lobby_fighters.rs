@@ -111,8 +111,11 @@ impl Lobby {
     /// The leader's start, every other player ready.
     fn start(&mut self) {
         self.say(0, json!({ "t": "lobby.setMaps", "maps": ["map_a", "map_b"] }));
+        // A refused join has a connection but never received room settings.
         for p in 1..self.p.len() {
-            self.say(p, json!({ "t": "lobby.setReady", "on": true }));
+            if !self.p[p].of("lobby.state").is_empty() {
+                self.say(p, common::ready(&self.p[p].log));
+            }
         }
         self.say(0, json!({ "t": "lobby.startMatch", "maps": ["map_a", "map_b"] }));
     }
@@ -184,10 +187,11 @@ fn current_stage_and_rule_checks_are_independent_of_ready() {
     let mut good =
         json!({"t":"lobby.check","generation":first["generation"],"stages":["available"],"rules":["available"]});
     l.say(1, good.clone());
-    l.say(1, json!({"t":"lobby.setReady","on":true}));
+    l.say(1, common::ready(&l.p[1].log));
     l.say(0, json!({"t":"lobby.startMatch"}));
     assert!(l.p[1].of("pm.begin").is_empty(), "the auto-ready leader still must check");
     l.say(0, json!({"t":"lobby.setMatchDuration","sec":120}));
+    l.say(1, common::ready(&l.p[1].log));
     let next = l.p[0].last("lobby.agreement");
     assert_ne!(first["generation"], next["generation"]);
     l.say(1, good.clone());
@@ -242,7 +246,9 @@ fn removing_an_unshared_mode_rechecks_stages_and_pins_only_the_remaining_rules()
     l.say(0, reply(&first, "unsupported", json!(["available", "available", "available"]), true));
     l.say(other, reply(&first, "available", json!(["missing", "missing", "missing"]), false));
     let different = json!({"different":"c".repeat(64)});
+    l.say(1, common::ready(&l.p[1].log));
     l.say(1, reply(&first, "available", json!(["available", "available", different]), false));
+    assert_eq!(l.p[1].last("lobby.state")["data"]["ready"], json!(["p0"]));
     let second = l.p[0].last("lobby.agreement");
     assert_ne!(second["generation"], first["generation"]);
     assert_eq!(second["proposal"]["rules"], json!([meteor, mode]));
@@ -256,7 +262,7 @@ fn removing_an_unshared_mode_rechecks_stages_and_pins_only_the_remaining_rules()
     assert_eq!(active["selectedRules"], proposal["rules"]);
     assert_eq!(active["proposal"]["rules"], json!([meteor]));
     assert_eq!(active["proposal"]["stages"], proposal["stages"]);
-    l.say(1, json!({"t":"lobby.setReady","on":true}));
+    l.say(1, common::ready(&l.p[1].log));
     let yes = reply(&active, "available", json!(["available"]), false);
     l.say(0, stale);
     l.say(1, yes.clone());
@@ -303,7 +309,7 @@ fn only_an_agreed_scoring_mode_can_report_more_points_than_the_ring_out_limit() 
                 "rules":["available"],"mode":mode});
             l.say(p, reply);
         }
-        l.say(1, json!({"t":"lobby.setReady","on":true}));
+        l.say(1, common::ready(&l.p[1].log));
         l.say(0, json!({"t":"lobby.startMatch"}));
         for p in [0, 1] {
             l.lock(p, "shaggy");
@@ -339,7 +345,7 @@ fn a_set_draws_from_completed_checks_without_rewriting_the_selected_stages() {
     let maps = json!(["map_stage_landing", "map_a"]);
     let start = json!({"t":"lobby.startMatch","maps":maps});
     l.say(0, reply(json!(["available", "available"]), "available"));
-    l.say(1, json!({"t":"lobby.setReady","on":true}));
+    l.say(1, common::ready(&l.p[1].log));
     for blocked in [
         reply(json!(["checking", "available"]), "available"),
         reply(json!(["missing", "unsupported"]), "available"),
@@ -350,6 +356,8 @@ fn a_set_draws_from_completed_checks_without_rewriting_the_selected_stages() {
         assert!(l.p[0].of("pm.begin").is_empty());
     }
     l.say(1, reply(json!([{"different":"d".repeat(64)}, "available"]), "available"));
+    assert_eq!(l.p[1].last("lobby.state")["data"]["ready"], json!(["p0"]));
+    l.say(1, common::ready(&l.p[1].log));
     l.say(0, start);
     for game in 1..=2 {
         assert_eq!(l.p[0].of("pm.begin").len(), game);
@@ -383,7 +391,7 @@ fn watchers_need_only_the_draw_and_mixed_rematches_count_the_actual_stage() {
     for p in [0, 1, 3] {
         l.say(p, reply(json!(["available", "available"])));
     }
-    l.say(1, json!({"t":"lobby.setReady","on":true}));
+    l.say(1, common::ready(&l.p[1].log));
     l.say(0, json!({"t":"lobby.startMatch","maps":["map_a"]}));
     assert!(l.p[1].of("pm.begin").is_empty(), "a stale subset cannot narrow a checked rotation");
     l.say(0, json!({"t":"lobby.startMatch"}));
@@ -455,7 +463,7 @@ fn a_spectator_leader_hears_about_rejected_edits_and_a_revoked_check_stops_watch
     l.say(0, reply("missing"));
     for who in [1, 2, 3] {
         l.say(who, reply("available"));
-        l.say(who, json!({"t":"lobby.setReady","on":true}));
+        l.say(who, common::ready(&l.p[who].log));
     }
     l.say(0, json!({"t":"lobby.startMatch"}));
     assert!(l.p[0].of("pm.begin").is_empty());
@@ -518,7 +526,7 @@ fn a_plain_selection_clears_the_package_check_and_unblocks_a_standard_start() {
     l.say(0, json!({"t":"lobby.setMaps","maps":["map_a"]}));
     let cleared = l.p[1].last("lobby.agreement");
     assert_eq!(cleared["proposal"], json!({"stages":[],"rules":[]}));
-    l.say(1, json!({"t":"lobby.setReady","on":true}));
+    l.say(1, common::ready(&l.p[1].log));
     l.say(0, json!({"t":"lobby.startMatch"}));
     for who in [0, 1] {
         l.lock(who, "shaggy");
@@ -610,7 +618,9 @@ fn the_leader_can_pause_a_selected_stage_beyond_the_display_limit() {
     l.say(0, json!({"t":"lobby.propose","stages":stages,"rules":[]}));
     l.say(0, pause("map_a"));
     assert_eq!(l.p[0].of("lobby.startFailed").len(), 2, "a selected stock map is not a mod");
+    l.say(1, common::ready(&l.p[1].log));
     l.say(0, pause("map_stage_landing"));
+    assert_eq!(l.p[1].last("lobby.state")["data"]["ready"], json!(["p0"]));
     let disabled = json!([{"kind":"stage","id":"map_stage_landing"}]);
     assert_eq!(l.p[1].last("lobby.state")["data"]["disabledMods"], disabled);
     assert_eq!(l.p[1].last("lobby.agreement")["proposal"]["stages"], stages);
@@ -668,7 +678,7 @@ fn only_the_current_leader_can_change_a_lobby_fighter_switch() {
     assert_eq!(l.p[1].last("lobby.state")["data"]["disabledMods"], json!([{"kind":"fighter","id":FOX}]));
     l.say(1, toggle(true));
     assert!(l.p[0].last("lobby.state")["data"].get("disabledMods").is_none());
-    l.say(0, json!({"t":"lobby.setReady","on":true}));
+    l.say(0, common::ready(&l.p[0].log));
     l.say(1, json!({"t":"lobby.startMatch"}));
     assert_eq!(ids(&l.p[0].last("pm.begin")["fighters"]), [FOX]);
     l.both_pick(FOX);
@@ -942,7 +952,7 @@ fn a_spectator_leaving_picks_or_perks_waits_in_the_lobby_until_the_rematch() {
         l.say(0, json!({"t":"lobby.promoteNewLeader","id":"p2"}));
         l.say(leader, json!({"t":"lobby.setMaps","maps":["map_a"]}));
         for p in [0, 1] {
-            l.say(p, json!({"t":"lobby.setReady","on":true}));
+            l.say(p, common::ready(&l.p[p].log));
         }
         l.say(leader, json!({"t":"lobby.startMatch"}));
         if during_perks {

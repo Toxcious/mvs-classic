@@ -64,6 +64,52 @@ fn set(core: &mut Core, p: &Peer, key: &str, value: Value) {
 }
 
 #[test]
+fn gameplay_changes_require_a_new_ready_vote_but_invalid_edits_and_repeats_do_not() {
+    use mvs_mutators::Physics;
+    let mut core = core();
+    let (a, b) = (peer(&mut core, 0), peer(&mut core, 1));
+    say(&mut core, &a, json!({ "t": "lobby.enter", "compat": "c1" }), 0.0);
+    say(&mut core, &b, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }), 0.0);
+    let ready = common::ready(&b.log);
+    say(&mut core, &b, ready.clone(), 0.0);
+    let p = Physics { gravity: 50, size: 125, ..Physics::default() };
+    set(&mut core, &b, "physics", json!(p));
+    set(&mut core, &a, "physics", json!(Physics { size: 0, ..p }));
+    set(&mut core, &a, "invitedOnly", json!(true));
+    assert!(a.options().get("physics").is_none());
+    assert_eq!(a.state()["ready"], json!(["p0", "p1"]));
+    set(&mut core, &a, "physics", json!(p));
+    assert_eq!(b.options()["physics"], json!(p));
+    assert_eq!(b.state()["ready"], json!(["p0"]));
+    say(&mut core, &a, json!({"t":"lobby.startMatch"}), 0.0);
+    assert!(!b.log.lock().unwrap().got.iter().any(|m| m["t"] == "pm.begin"));
+    // Neither a late Ready nor a missing revision can approve the replacement.
+    say(&mut core, &b, ready.clone(), 0.0);
+    say(&mut core, &b, json!({"t":"lobby.setReady", "on":true}), 0.0);
+    assert_eq!(b.state()["ready"], json!(["p0"]));
+    say(&mut core, &b, common::ready(&b.log), 0.0);
+    set(&mut core, &a, "physics", json!(p));
+    set(&mut core, &a, "koCam", json!(false));
+    set(&mut core, &a, "koZoom", json!(true));
+    assert_eq!(a.state()["ready"], json!(["p0", "p1"]));
+    say(&mut core, &b, json!({"t":"lobby.setReady","on":false,"revision":ready["revision"]}), 0.0);
+    assert_eq!(b.state()["ready"], json!(["p0"]));
+    say(&mut core, &b, common::ready(&b.log), 0.0);
+    set(&mut core, &a, "physics", json!(Physics::default()));
+    assert!(b.options().get("physics").is_none());
+    assert_eq!(b.state()["ready"], json!(["p0"]));
+
+    // An edit sent before a team swap cannot be applied to another player.
+    let scoped = p.with_scope(6, 1, Physics { jump: 125, ..p });
+    let mut edit = json!({"t":"lobby.setOption","key":"physics","value":scoped,"slots":["p1","p0"]});
+    say(&mut core, &a, edit.clone(), 0.0);
+    assert!(a.options().get("physics").is_none());
+    edit["slots"] = json!(["p0", "p1"]);
+    say(&mut core, &a, edit, 0.0);
+    assert_eq!(b.options()["physics"], json!(scoped));
+}
+
+#[test]
 fn the_host_keeps_a_clock_for_score_only_free_for_all() {
     let mut core = core();
     let (a, b) = (peer(&mut core, 0), peer(&mut core, 1));

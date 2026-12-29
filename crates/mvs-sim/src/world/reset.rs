@@ -1,6 +1,11 @@
 //! The World's set-up and its reset: the constructor's body past the binds, `reset`,
 //! `newPawn`, `destroyAllSpawned` and the passive buffs.
 
+mod random;
+
+pub use random::cast_slot;
+pub(crate) use random::{loadout, reroll};
+
 use crate::Real;
 use crate::actors::ActorRef;
 use crate::chars::CharState;
@@ -17,6 +22,15 @@ use crate::world::starts::{self, StartKind};
 use crate::world::{SpawnPoint, StageCenter, World, blast, items, mutators, pawns, spawning, stage};
 use mvs_collision::Ground;
 use mvs_data::value::Value;
+
+/// Native playable fighters in deterministic registration order, shared by
+/// the loader and the respawn draw. Summoned pawns have no player controller.
+pub fn respawn_roster() -> impl Iterator<Item = &'static str> {
+    crate::registry::registry()
+        .chars
+        .names()
+        .filter(|&key| key != crate::chars::velma::police::POLICE_DATA && !mvs_data::is_package_key(key))
+}
 
 /// The constructor past the binds (`World::new` made the fighters and the samplers): the stage's geometry and
 /// spawns, the fighters' set-up (taunts, team, starting damage, input preferences), the arcade rows, the mutators,
@@ -100,10 +114,11 @@ pub fn construct(w: &mut World) {
     let teams: Vec<i32> = (0..w.players.len()).map(|i| i32::from(S::player_team(&setup, i))).collect();
     for (i, f) in w.players.clone().into_iter().enumerate() {
         let p = &setup.players[i];
+        let damage = p.starting_damage.unwrap_or_else(|| Real::from(super::physics::settings(w, f).starting_damage));
         let fr = w.fighter_mut(f);
         fr.platforms.stage_platforms = (0..n_plat).collect();
         fr.team.team = teams[i]; // AssignPlayerAndTeamIndex_Immediate: PlayerIndex % (2, 2, 4 by team style)
-        fr.stats.starting_damage = p.starting_damage.unwrap_or(0.0);
+        fr.stats.starting_damage = damage;
         fr.team.bot_controlled = p.bot;
         fr.controls.bot_controlled = p.bot;
         fr.controls.prefs = S::resolve_input_prefs(p);
@@ -141,6 +156,11 @@ pub fn construct(w: &mut World) {
 
 /// The characters the match uses: the default one, the players', a mode's cast.
 fn used_keys(w: &World) -> Vec<String> {
+    // Random respawns can call for every fighter and their summons. Size
+    // the pose buffers once against the whole bound set.
+    if w.setup.physics.random_fighter {
+        return w.data.chars.keys().cloned().collect();
+    }
     let mut used = vec![crate::world::DEFAULT_CHARACTER.to_owned()];
     let cast = w.setup.mode.as_ref().map_or_else(Vec::new, |m| m.cast().to_vec());
     for k in w
@@ -430,6 +450,10 @@ pub fn new_pawn(w: &mut World, f: FighterId, x: Real, y: Real, facing: Real) {
         // (the port's own Parry: a new pawn is in none, and no freeze's pop waits on it)
         fr.evade.parry = crate::combat::parry::Parry::default();
     }
+    // Grow on KO reads the score when spawn sets the new pawn's size, before the regular stats reset.
+    if super::physics::settings(w, f).grow_on_ko {
+        w.fighter_mut(f).stats.ring_outs = 0;
+    }
     match_side::spawn(w, f, x, y, facing);
     moves::move_commands_reset(w, f); // a new pawn's Comp_Actor_MoveCommandManager
     {
@@ -594,13 +618,14 @@ pub fn reset(w: &mut World) {
     flow::start_stocks(w);
     flow::start_pools(w);
     w.flow.match_started = false;
+    w.flow.arena = Default::default();
     w.flow.match_over = false;
     w.flow.timers.clear();
     w.flow.step_ring_outs = 0; // (the anchors' timers went with the others)
     w.flow.blast_shrink_tick = -1;
     w.flow.blast_shrink_time = None;
     w.flow.blast_shrink_by = None;
-    if w.flow.blast_shrink != 0.0 {
+    if w.flow.blast_shrink != 0.0 || w.setup.physics.blast_zone != 100 || w.setup.physics.shrinking_arena {
         blast::set_blast_shrink(w, 0.0);
     }
     super::stage_logic::reset_anchors(w);

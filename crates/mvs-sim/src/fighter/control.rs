@@ -422,9 +422,13 @@ pub fn slot_state_mut(me: &mut Fighter, slot: MontageSlot) -> Option<&mut Montag
     }
 }
 
-/// `f.airSpecialMax`: the air specials a fighter has before it lands (a buff's override, else AIR_SPECIAL_MAX).
+/// Air specials before landing. Air Show and other temporary overrides keep priority over the room limit.
 pub fn air_special_max(w: &World, f: FighterId) -> Real {
-    w.fighter(f).air.air_special_max_set.unwrap_or(AIR_SPECIAL_MAX)
+    w.fighter(f).air.air_special_max_set.unwrap_or_else(|| match crate::world::physics::settings(w, f).air_specials {
+        2 => AIR_SPECIAL_MAX,
+        6 => Real::MAX,
+        n => Real::from(n),
+    })
 }
 
 // ---- the call surface's argument and return types

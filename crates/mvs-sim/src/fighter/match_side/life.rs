@@ -391,14 +391,26 @@ pub fn reset_match_state(w: &mut World, f: FighterId) {
     fm.react.fall_lean = 0.0;
 }
 
+/// The room's protection includes the initial delay before attacks can cancel it.
+pub(crate) fn protection_frames(w: &World) -> Real {
+    match w.setup.physics.respawn_protection {
+        0 => math::round((C::SPAWN_INVULN_DELAY + C::SPAWN_INVULN) * 60.0),
+        n => Real::from(n - 1) * 60.0,
+    }
+}
+
 /// SetInvulnerableCount(0), then SpawnInvulnerability: AddInvulnerability and the 0.03 s Delay, and
 /// SpawnInvulnerabilityVisuals: PS_Invulnerability on the active mesh (CancelInvuln's DestroySpawnVFX ends it) and
 /// sfx_shared_combat_invulnerability_alt on the fighter's Ak component. A respawn's, and a Waves enemy's at its spawn
 /// (`modes::waves`).
 pub fn spawn_invulnerability(w: &mut World, f: FighterId) {
     control::clear_invuln(w, f);
+    let frames = protection_frames(w);
+    if frames == 0.0 {
+        return;
+    }
     control::enable_invulnerability_raw(w, f);
-    w.fighter_mut(f).invuln.invuln = math::round((C::SPAWN_INVULN_DELAY + C::SPAWN_INVULN) * 60.0);
+    w.fighter_mut(f).invuln.invuln = frames;
     let fighter = fid(w, f);
     push(w, f, Event::SpawnFx { fighter, on: true });
     let ev = SFX_INVULNERABILITY;

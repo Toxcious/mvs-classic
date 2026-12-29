@@ -104,7 +104,7 @@ fn lobby(rematch: bool, old_b: bool) -> Lobby {
     l.say(2, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }));
     l.say(0, json!({ "t": "lobby.setMaps", "maps": ENABLED }));
     for p in [1, 2] {
-        l.say(p, json!({ "t": "lobby.setReady", "on": true }));
+        l.say(p, common::ready(&[&l.a, &l.b, &l.s][p].log));
     }
     l.say(0, json!({ "t": "lobby.startMatch", "maps": HOLD }));
     assert_eq!(l.a.of("pm.begin").len(), 1, "{:?}", l.a.of("lobby.startFailed"));
@@ -191,7 +191,7 @@ fn a_decline_ends_the_vote_and_frees_the_lobby() {
         l.say(p, json!({ "t": "lobby.enter", "compat": "c1" }));
     }
     for p in [1, 2] {
-        l.say(p, json!({ "t": "lobby.setReady", "on": true }));
+        l.say(p, common::ready(&[&l.a, &l.b, &l.s][p].log));
     }
     l.say(0, json!({ "t": "lobby.startMatch", "maps": HOLD }));
     assert_eq!(l.a.of("pm.begin").len(), 2, "{:?}", l.a.of("lobby.startFailed"));
@@ -282,7 +282,7 @@ fn a_member_who_came_in_during_the_vote_keeps_its_screen() {
     l.play_pre_match();
     l.end_match();
     l.say(1, json!({ "t": "match.vote", "yes": false }));
-    tell(&mut l, &c, json!({ "t": "lobby.setReady", "on": true }));
+    tell(&mut l, &c, common::ready(&c.log));
     let ready = c.of("lobby.state").last().unwrap()["data"]["ready"].clone();
     assert!(ready.as_array().unwrap().contains(&json!("p3")), "its READY counts: {ready}");
 }
@@ -318,7 +318,7 @@ fn a_spectator_who_comes_up_in_the_pre_match_watches_the_match() {
     l.say(0, json!({ "t": "lobby.enter", "compat": "c1" }));
     l.say(1, json!({ "t": "lobby.join", "lobby": "L1", "compat": "c1" }));
     l.say(0, json!({ "t": "lobby.setMaps", "maps": ENABLED }));
-    l.say(1, json!({ "t": "lobby.setReady", "on": true }));
+    l.say(1, common::ready(&l.b.log));
     l.say(0, json!({ "t": "lobby.startMatch", "maps": HOLD }));
     assert_eq!(l.a.of("pm.begin").len(), 1, "{:?}", l.a.of("lobby.startFailed"));
     // in the pick: a spectator comes in, a newcomer moves to the spectators, a player cannot

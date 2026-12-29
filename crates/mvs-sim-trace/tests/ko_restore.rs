@@ -1,4 +1,4 @@
-//! Projectiles that bind a fighter's OnExitedArena must end before the next move selection.
+//! Knockout and respawn behavior, including the fate of attached actors.
 
 use mvs_sim::Event;
 use mvs_sim::chars::arya::knife::{attached_to, listed_knife};
@@ -21,7 +21,8 @@ fn ring_out(h: &mut Harness, f: FighterId) {
     let y = actor_y(&h.w, f);
     let far = h.w.stage.blast_outer.right + 500.0;
     recall_move(&mut h.w, f, far, y);
-    h.step(&[NO_INPUT; 4]);
+    let count = h.w.players.len();
+    h.step(&[NO_INPUT; 4][..count]);
     assert!(h.w.fighter(f).life.dead > 0.0);
 }
 
@@ -64,6 +65,181 @@ fn arya_cannot_dash_to_a_fighter_who_just_rang_out() {
         assert_eq!(h.w.names.str(next), "Arya_Attack_Special_Forward_Montage2", "target team {team}");
         assert!(listed_knife(&h.w, arya).is_none());
     }
+}
+
+/// An instant respawn is owed on the next step. A zero countdown would leave the pawn outside the arena.
+#[test]
+fn room_respawn_delay_and_protection() {
+    for (delay, protection, dead, protected) in [(0, 0, 120_u16, 92_u16), (1, 1, 1, 0), (2, 4, 60, 180)] {
+        let setup = MatchSetup {
+            team_style: TeamStyle::TwoVsTwo,
+            players: ["shaggy", "batman", "superman", "arya"]
+                .map(|ch| MatchPlayer { character: Some(ch.to_owned()), ..MatchPlayer::default() })
+                .to_vec(),
+            rules: Some(Rules { knockouts_to_win: 4.0, duration: 420.0, stocks: false }),
+            physics: mvs_mutators::Physics {
+                respawn_delay: delay,
+                respawn_protection: protection,
+                ..Default::default()
+            },
+            ..MatchSetup::default()
+        };
+        let Some(mut h) = harness::fresh(&setup, 1) else { return };
+        for _ in 0..150 {
+            h.step(&[NO_INPUT; 4]);
+        }
+        if delay == 0 {
+            let mut missing = setup.clone();
+            missing.physics.random_fighter = true;
+            let err = mvs_sim::World::new(h.w.data.clone(), 1, &missing).expect_err("missing fighters must fail bind");
+            assert_eq!(err.asset, "MatchSetup.physics.random_fighter");
+        }
+        // A setup without the intro never ran IntroCameraAll.
+        for f in h.w.players.clone() {
+            h.w.fighter_mut(f).vis.on_camera = true;
+        }
+        let f = h.fighter(0);
+        ring_out(&mut h, f);
+        assert_eq!(h.w.fighter(f).life.dead, mvs_sim::Real::from(dead));
+        for _ in 0..dead {
+            h.step(&[NO_INPUT; 4]);
+        }
+        assert_eq!(h.w.fighter(f).life.dead, 0.0);
+        assert_eq!(h.w.fighter(f).invuln.invuln, mvs_sim::Real::from(protected));
+        for _ in 0..2 {
+            h.step(&[NO_INPUT; 4]);
+        }
+        assert_eq!(h.w.fighter(f).invuln.has_spawn_invuln, protected > 0);
+        for _ in 2..protected {
+            h.step(&[NO_INPUT; 4]);
+        }
+        assert_eq!(h.w.fighter(f).invuln.invuln_count, 0);
+        assert!(!h.w.fighter(f).invuln.has_spawn_invuln);
+        if delay == 1 {
+            for _ in 2..35 {
+                h.step(&[NO_INPUT; 4]);
+            }
+            assert!(h.w.fighter(f).vis.on_camera);
+        }
+    }
+}
+
+/// A fresh pawn keeps the player's score, team, health rules and stock count.
+/// Replaying the same knockouts picks the same cast and reuses the same slots.
+#[test]
+fn room_random_fighter_repeated_respawns_rewind() {
+    use mvs_sim::state::hash_of;
+    use mvs_sim::world::{flow, reset};
+
+    let setup = MatchSetup {
+        team_style: TeamStyle::TwoVsTwo,
+        players: ["shaggy", "batman", "superman", "arya"]
+            .map(|ch| MatchPlayer { character: Some(ch.to_owned()), ..MatchPlayer::default() })
+            .to_vec(),
+        rules: Some(Rules { knockouts_to_win: 10.0, duration: 420.0, stocks: true }),
+        physics: mvs_mutators::Physics {
+            random_fighter: true,
+            respawn_delay: 1,
+            starting_damage: 25,
+            ..Default::default()
+        },
+        ..MatchSetup::default()
+    };
+    let roster: Vec<_> = reset::respawn_roster().collect();
+    assert_eq!(roster.len(), 23);
+    assert!(!roster.contains(&mvs_sim::chars::velma::police::POLICE_DATA));
+    let Some(mut h) = harness::fresh(&setup, 13) else { return };
+    for key in &roster {
+        assert!(h.w.data.chars.contains_key(*key), "missing respawn fighter {key}");
+    }
+    for _ in 0..150 {
+        h.step(&[NO_INPUT; 4]);
+    }
+    // Keep an attached dagger live across the first throw out. Its callback must
+    // finish on its owner, never on a new pawn with a different character.
+    let arya = h.fighter(3);
+    for (f, x) in [(arya, -300.0), (h.fighter(0), 200.0), (h.fighter(2), -1000.0), (h.fighter(1), 1000.0)] {
+        let b = &mut h.w.fighter_mut(f).body;
+        b.x = x;
+        b.prev_x = x;
+    }
+    h.step(&[NO_INPUT, NO_INPUT, NO_INPUT, SIDE]);
+    for _ in 0..60 {
+        h.step(&[NO_INPUT; 4]);
+    }
+    let dagger = listed_knife(&h.w, arya).expect("live dagger");
+    let initial = h.fighter(0);
+    h.w.fighter_mut(initial).stats.ring_outs = 2;
+    let snapshot = h.w.clone();
+    let run = |h: &mut Harness| {
+        ring_out(h, arya);
+        h.step(&[NO_INPUT; 4]);
+        assert_ne!(h.fighter(3), arya);
+        assert!(h.w.actors.projectiles.get(dagger).is_none_or(|p| p.dead));
+        for lost in 1..=6 {
+            let old = h.fighter(0);
+            let team = h.w.fighter(old).team.team;
+            ring_out(h, old);
+            h.step(&[NO_INPUT; 4]);
+            let current = h.fighter(0);
+            let pawn = h.w.fighter(current);
+            assert_ne!(pawn.ch, h.w.fighter(old).ch);
+            assert_eq!(pawn.id, 0);
+            assert_eq!(pawn.team.team, team);
+            assert_eq!(pawn.stats.kos, lost);
+            assert_eq!(pawn.stats.ring_outs, 2);
+            assert_eq!(pawn.stats.damage, 25.0);
+            assert_eq!(h.w.flow.stocks.as_ref().unwrap()[0], 10 - lost);
+            assert_eq!(flow::player_attacker(&h.w, Some(old)), Some(current));
+            let key = h.w.names.str(pawn.ch);
+            assert!(roster.contains(&key));
+            let original = setup.players.iter().position(|p| p.character.as_deref() == Some(key));
+            assert_eq!(reset::cast_slot(&h.w, 0), original);
+            assert!(!h.w.all_ids().contains(&old));
+            let mut used = Vec::new();
+            for (_, character) in h.w.fighters.iter().filter(|(_, c)| c.id == 0) {
+                assert!(!used.contains(&character.base_ch));
+                used.push(character.base_ch);
+            }
+            for _ in 0..90 {
+                h.step(&[NO_INPUT; 4]);
+            }
+        }
+        hash_of(&h.w)
+    };
+    let expected = run(&mut h);
+    h.w.clone_from(&snapshot);
+    assert_eq!(run(&mut h), expected);
+}
+
+#[test]
+fn room_random_fighter_keeps_a_delayed_hits_player_rules_and_credit() {
+    let p = mvs_mutators::Physics { random_fighter: true, respawn_delay: 1, ..Default::default() };
+    // A mirror 1v1 must also draw outside the starting pair. There is no
+    // original loadout for the new character, so use its default taunts.
+    let setup = MatchSetup {
+        team_style: TeamStyle::OneVsOne,
+        players: vec![MatchPlayer { character: Some("shaggy".to_owned()), ..MatchPlayer::default() }; 2],
+        rules: Some(Rules { knockouts_to_win: 4.0, duration: 420.0, stocks: false }),
+        physics: p.with_scope(5, 0, mvs_mutators::Physics { damage: 150, ..p }),
+        ..MatchSetup::default()
+    };
+    let Some(mut h) = harness::fresh(&setup, 17) else { return };
+    for _ in 0..150 {
+        h.step(&[NO_INPUT; 2]);
+    }
+    let (old, victim) = (h.fighter(0), h.fighter(1));
+    ring_out(&mut h, old);
+    h.step(&[NO_INPUT; 2]);
+    let current = h.fighter(0);
+    assert_ne!(old, current);
+    assert_ne!(h.w.names.str(h.w.fighter(current).ch), "shaggy");
+    assert_eq!(mvs_sim::world::reset::cast_slot(&h.w, 0), None);
+    assert!(h.w.fighter(current).anim.taunt_slots.is_some());
+    let dealt = mvs_sim::combat::hit::apply_direct_damage(&mut h.w, victim, 10.0, Some(old));
+    assert_eq!(dealt, 15.0);
+    assert_eq!(h.w.fighter(current).stats.damage_dealt, dealt);
+    assert_eq!(h.w.fighter(old).stats.damage_dealt, 0.0);
 }
 
 /// TetherProjectile @1097 binds Rick's exit. A late end lets the pull delay Reindog's next attack.

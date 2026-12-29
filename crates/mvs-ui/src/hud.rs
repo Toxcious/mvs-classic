@@ -1301,6 +1301,51 @@ impl Hud {
         self.pops.add(q, now, &mut self.order);
     }
 
+    /// Random respawns keep the score and player id. Read the actual character every tick so
+    /// correcting a prediction also restores the portrait, ability slots and character meters.
+    pub fn follow_cast(&mut self, bundle: &Bundle, w: &World) {
+        let mut changed = false;
+        for (i, (&f, p)) in w.players.iter().zip(&mut self.setup.players).enumerate() {
+            let fighter = w.fighter(f);
+            let key = w.names.str(fighter.ch);
+            if p.character.as_deref() == Some(key) {
+                continue;
+            }
+            changed = true;
+            p.character = Some(key.to_owned());
+            let cast = mvs_sim::world::reset::cast_slot(w, i);
+            let skin = cast.and_then(|i| w.setup.players.get(i)).and_then(|slot| slot.skin.as_deref());
+            let b = &mut self.players[i];
+            b.portrait = portrait_for(bundle, key, skin);
+            let abilities = abilities_of(w, f, &self.res);
+            self.scoreboard.set_character(i, b, &abilities, &self.ui);
+            let mut bottom = bottom_for(
+                &self.bottom,
+                self.bottom_custom.as_ref(),
+                key,
+                b,
+                &abilities,
+                &self.ui,
+                self.ctx5,
+                &self.names,
+                &self.res,
+            );
+            if self.drivers[i] != i {
+                bottom.rebind(&self.players[self.drivers[i]], &self.ui, self.ctx5, &self.names);
+            }
+            self.huds[i] = bottom;
+            self.tops[i] = AttachedTop::new(&self.top, &self.players[i], i);
+            self.sent[i] = Sent { dead: fighter.life.dead == 0.0, grey: -1, ..Sent::fresh() };
+            self.inputs.hide_for(fighter_key(i));
+            self.ui_ops.shift_remove(&fighter.id);
+            self.ability_ops.shift_remove(&fighter.id);
+        }
+        if changed {
+            self.inputs.clear_character_labels();
+            self.chars = CharHud::for_match(bundle, &self.setup, &self.players, &self.texts);
+        }
+    }
+
     /// After each World step: the step's events and the fighters' state at the HUD's game time and the real time.
     pub fn observe(&mut self, w: &World, events: &[Event], hud_time: f64, real: f64) {
         self.rule_markers.observe(w, &self.team_colors);

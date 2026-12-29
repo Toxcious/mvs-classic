@@ -197,6 +197,8 @@ fn turn_actors(w: &World, actors: &mut [ActorPose]) {
 /// The match's own parts drawn by the UI crate (the shared ones are the shell's).
 struct MatchUi {
     hud: Hud,
+    /// Keep the loaded widget classes for changes of fighter after a ringout.
+    cast_bundle: Option<Box<mvs_ui::bundle::Bundle>>,
     hud_fonts: Fonts,
     /// The scenery's world-space widgets (the Court's scoreboard), painted with the HUD's fonts.
     widgets: WorldWidgets,
@@ -682,7 +684,10 @@ fn end_of_game(w: &World, me: usize, usernames: &[String], peers: &[String], mod
                     let key = w.names.str(w.fighter(f).ch);
                     key.to_owned()
                 }),
-                skin: p.and_then(|p| p.skin.clone()).unwrap_or_default(),
+                skin: mvs_sim::world::reset::cast_slot(w, i)
+                    .and_then(|slot| w.setup.players.get(slot))
+                    .and_then(|p| p.skin.clone())
+                    .unwrap_or_default(),
                 banner: p.and_then(|p| p.banner.clone()),
                 id: peers.get(i).cloned().unwrap_or_default(),
                 bot: p.is_some_and(|p| p.bot),
@@ -1725,7 +1730,8 @@ impl MatchLoop {
             );
         }
         let widgets = WorldWidgets::new(&hud_bundle);
-        Ok(Box::new(MatchUi { hud, hud_fonts, widgets }))
+        let cast_bundle = world.setup.physics.random_fighter.then(|| Box::new(hud_bundle));
+        Ok(Box::new(MatchUi { hud, hud_fonts, widgets, cast_bundle }))
     }
 
     /// The clock is held at one step a frame (`--shot`, `--replay`, each without `--real-pace`).
@@ -1984,6 +1990,9 @@ impl MatchLoop {
                 mvs_sim::modes::gauntlet::status(&self.world).map(|s| crate::gauntlet::hud_of(&s, &self.world)),
             );
             u.hud.set_wheel(crate::wheel::hud(&self.world));
+            if let Some(b) = &u.cast_bundle {
+                u.hud.follow_cast(b, &self.world);
+            }
             u.hud.observe(&self.world, &self.world.events, self.hud_time, self.real);
             for p in pops {
                 u.hud.scenery_pop(p, self.hud_time + STEP);
@@ -2039,6 +2048,9 @@ impl MatchLoop {
                 mvs_sim::modes::gauntlet::status(&self.world).map(|s| crate::gauntlet::hud_of(&s, &self.world)),
             );
             u.hud.set_wheel(crate::wheel::hud(&self.world));
+            if let Some(b) = &u.cast_bundle {
+                u.hud.follow_cast(b, &self.world);
+            }
             u.hud.observe(&self.world, &self.world.events, self.hud_time, self.real);
             // (its posts are of ticks long past: not heard)
             let _ = u.hud.take_sounds();
@@ -3088,6 +3100,65 @@ mod tests {
         assert!(results.local_play);
         assert_eq!(results.player(0).username, "SAM");
         assert!(results.player(1).username.ends_with('3'), "P3 kept their original number");
+    }
+
+    /// A random respawn and its rollback both reuse the player id. Each frame must draw the
+    /// active character in slot zero with its original team colour.
+    #[test]
+    fn random_respawn_replaces_the_view_and_keeps_the_hud_slot() {
+        let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
+            eprintln!("no dev store: skipped");
+            return;
+        };
+        let mut setup = default_setup();
+        setup.physics.random_fighter = true;
+        setup.players[1].character = Some("finn".into());
+        let Some(mut h) = mvs_sim_trace::harness::fresh(&setup, 3) else { return };
+        let mut poser = ViewPoser::new(&store, &h.w).unwrap();
+        let bundle = mvs_ui::Bundle::load(&store, "hud").unwrap();
+        let text = mvs_ui::text::GameText::load(&store).unwrap();
+        let inputs = HudInputs { lab: false, arcade: None, ui: Default::default() };
+        let mut hud = Hud::new(&bundle, &text, &h.w, &hud_setup(&inputs, &h.w, 0, false, &[])).unwrap();
+        let color = hud.player_color(0).unwrap();
+        let (mut fighters, mut actors) = (Vec::new(), Vec::new());
+        poser.place(&h.w);
+        poser.present(&h.w, 1.0, &mut fighters, &mut actors);
+        let mut fx = Fx::new(&store, 3).unwrap();
+        fx.step(&h.w, &fighters, &actors).unwrap();
+        let original = fighters[0].meshes[0].mesh.clone();
+        let before = h.w.clone();
+        let warm = poser.warm_meshes(&h.w);
+        let hud_chars = crate::waves::hud_chars(&before);
+        let mut remaining: std::collections::BTreeSet<_> = mvs_sim::world::reset::respawn_roster().collect();
+        assert_eq!(remaining.len(), 23);
+        let mut check = |world: &World, expected: &str| {
+            poser.place(world);
+            poser.present(world, 1.0, &mut fighters, &mut actors);
+            assert_eq!(fighters[0].fighter, 0);
+            assert_eq!(&*fighters[0].meshes[0].mesh, expected);
+            fx.step(world, &fighters, &actors).unwrap();
+            hud.follow_cast(&bundle, world);
+            hud.observe(world, &world.events, STEP, STEP);
+            assert_eq!(hud.player_color(0), Some(color));
+        };
+        for _ in 0..256 {
+            let old = h.w.players[0];
+            mvs_sim::world::flow::respawn(&mut h.w, old);
+            let f = h.w.players[0];
+            let key = h.w.names.str(h.w.fighter(f).ch);
+            assert!(hud_chars.contains(&key), "{key}");
+            let cd = h.w.char_data(f);
+            let draws = mvs_view::skins::FighterDraws::shared_for(&store, cd).unwrap();
+            let skin = mvs_view::skins::skin_of(&cd.fighter, &draws, None).unwrap();
+            assert!(warm.iter().any(|m| m.mesh.as_deref() == Some(skin.mesh.as_str())), "{key}");
+            check(&h.w, &skin.mesh);
+            remaining.remove(key);
+            if remaining.is_empty() {
+                break;
+            }
+        }
+        assert!(remaining.is_empty(), "never presented {remaining:?}");
+        check(&before, &original);
     }
 
     /// A mode's World (Waves: the player and the enemies spawn later) has no fighter at the start, and its player is

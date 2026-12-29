@@ -62,6 +62,9 @@ pub(super) fn place(w: &mut World, logic: &Logic, run: &mut StageLogic) {
     k.center[2] = (k.z[0] + k.z[1]) * 0.5;
     w.stage.blast = bounds;
     w.stage.blast_outer = blast::outer_of(bounds);
+    if w.setup.physics.shrinking_arena || w.setup.physics.blast_zone != 100 {
+        blast::apply_room_bounds(w, 0.0);
+    }
 }
 
 /// Pick the nearest supported x and raise the candidate above any overlapping slabs. The

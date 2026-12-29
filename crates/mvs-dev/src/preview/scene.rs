@@ -13,6 +13,8 @@ cargo dev preview --after <name>
   characters    Lab character selector
   stages        stage selection with weather
   lobby         offline custom lobby
+  room-host, room-guest
+                Room Settings preview with custom gravity and jump height
   lobbies       browser with simulated listings
   results       synthetic team results (--players 2..8, default 4)
                 Use --frame N for the screens above (60 frames per second).
@@ -108,6 +110,14 @@ pub(super) fn parse(args: &[String]) -> Res<Scene> {
                     ("Stage select".into(), open.to_string(), "90")
                 }
                 "lobby" => ("Custom lobby".into(), modal("WBP_CustomGame", "customGame"), "90"),
+                "room-host" | "room-guest" => {
+                    let who = if scene == "room-host" { "host" } else { "guest" };
+                    let lobby = modal("WBP_CustomGame", "customGame");
+                    let physics = json!({"gravity": 50, "jump": 125});
+                    let edit = json!({"f":40,"ev":"do","what":"lobbyOption","args":["physics",physics]});
+                    let open = json!({"f":60,"ev":"do","what":"lobbySettings","args":[who]});
+                    (format!("Room Settings ({who})"), format!("{lobby}\n{edit}\n{open}"), "150")
+                }
                 "lobbies" => ("Sample lobbies".into(), modal("CustomGameBrowser", "customGames"), "90"),
                 "results" => {
                     let n = flags

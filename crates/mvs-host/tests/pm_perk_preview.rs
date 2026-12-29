@@ -75,7 +75,7 @@ fn a_perk_preview_reaches_the_team_mate_alone() {
     let maps = json!(["map_m011_small"]);
     say(&mut core, a, json!({ "t": "lobby.setMaps", "maps": maps }));
     for p in [a, b, c, d] {
-        say(&mut core, p, json!({ "t": "lobby.setReady", "on": true }));
+        say(&mut core, p, common::ready(&p.log));
     }
     say(&mut core, a, json!({ "t": "lobby.startMatch", "maps": maps }));
     assert_eq!(a.of("pm.begin").len(), 1, "{:?}", a.of("lobby.startFailed"));
@@ -131,7 +131,7 @@ fn a_perk_preview_flood_is_dropped_past_its_budget() {
     let maps = json!(["map_m011_small"]);
     say(&mut core, a, json!({ "t": "lobby.setMaps", "maps": maps }));
     for p in [a, b, c, d] {
-        say(&mut core, p, json!({ "t": "lobby.setReady", "on": true }));
+        say(&mut core, p, common::ready(&p.log));
     }
     say(&mut core, a, json!({ "t": "lobby.startMatch", "maps": maps }));
     for p in [a, b, c, d] {
@@ -165,7 +165,7 @@ fn a_late_player_plays_with_the_perks_last_shown() {
     let maps = json!(["map_m011_small"]);
     say(&mut core, a, json!({ "t": "lobby.setMaps", "maps": maps }));
     for p in [a, b, c] {
-        say(&mut core, p, json!({ "t": "lobby.setReady", "on": true }));
+        say(&mut core, p, common::ready(&p.log));
     }
     say(&mut core, a, json!({ "t": "lobby.startMatch", "maps": maps }));
     for p in [a, b, c] {

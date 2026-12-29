@@ -181,6 +181,9 @@ pub struct MatchSetupWire {
     /// (the port's own) The dodge meter's rules (absent: the beta's).
     #[serde(default, skip_serializing_if = "crate::lobby_rules::DodgeOptions::is_default")]
     pub dodge: crate::lobby_rules::DodgeOptions,
+    /// Custom games only. Ordinary matches and legacy replays omit it.
+    #[serde(default, skip_serializing_if = "mvs_mutators::Physics::is_default")]
+    pub physics: mvs_mutators::Physics,
     /// The match's spectators, in watcher-index order (none: absent). A spectator has no slot of the match.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spectators: Vec<SpectatorWire>,

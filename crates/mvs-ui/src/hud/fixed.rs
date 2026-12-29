@@ -1119,6 +1119,17 @@ impl Scoreboard {
         s.meter.set_player(t, &names.local_play_username(b.index));
     }
 
+    /// Rebind just the kit. The slot keeps its score, stocks, team and live animations.
+    pub(super) fn set_character(&mut self, player: usize, b: &BrokerPlayer, abilities: &[HudAbility], ui: &Prefs) {
+        let Some(s) = self.slots.get_mut(player).and_then(Option::as_mut) else { return };
+        let t = &mut self.t;
+        let portrait = t.find_in(s.portrait.w, "Portrait");
+        let p = t.widget_mut(portrait);
+        p.tex.clone_from(&b.portrait);
+        p.vis = vis_if(p.tex.is_some(), Vis::SelfHitTestInvisible, Vis::Hidden);
+        self.set_abilities(player, b, abilities, ui);
+    }
+
     /// The broker's percentage, grey percentage and evade calls for a player's slot.
     pub fn set_percentage(&mut self, player: usize, p: i32, now: f64, real: f64) {
         if let Some(s) = self.slots.get_mut(player).and_then(Option::as_mut) {

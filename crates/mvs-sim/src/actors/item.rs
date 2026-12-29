@@ -954,6 +954,8 @@ impl Item {
     /// the item, and the box's stage solid), for the class's own OnComponentHit (`ItemKind.componentHit`).
     /// `q`: the World's ItemThrowHit queue (`Scratch::throw_hits`). `accel`: the move's homing acceleration, a buff's
     /// or the class's own, as the world works it out ([`item_home_accel`]).
+    /// `flight_dt`: the room's projectile time step, only while flying. Loose bodies and lifetimes
+    /// stay on the ordinary clock.
     /// Unverified: a body contact is one per box per physics step while it touches (PhysX's found and persisting touch
     /// pairs taken as UE 4.26's contact notify sends them, not read in the exe).
     #[allow(clippy::too_many_arguments, reason = "the step's parameters and the homing the world works out")]
@@ -966,12 +968,13 @@ impl Item {
         contacts: &mut Vec<ItemContact>,
         accel: Option<V2>,
         q: &mut Vec<ThrowHitCall>,
+        flight_dt: Real,
     ) -> ItemStep {
         // Item_ProximityMine_C's step override: InStep around the parent's, then an attached mine's velocity zeroed.
         if let ItemExt::ProximityMine(m) = &mut self.ext {
             m.in_step = true;
         }
-        let out = self.step_parent(me, a, ground, platforms, contacts, accel, q);
+        let out = self.step_parent(me, a, ground, platforms, contacts, accel, q, flight_dt);
         if let ItemExt::ProximityMine(m) = &mut self.ext {
             m.in_step = false;
             if m.attached {
@@ -993,6 +996,7 @@ impl Item {
         contacts: &mut Vec<ItemContact>,
         accel: Option<V2>,
         q: &mut Vec<ThrowHitCall>,
+        flight_dt: Real,
     ) -> ItemStep {
         let mut out = ItemStep::default();
         contacts.clear();
@@ -1031,7 +1035,7 @@ impl Item {
             if matches!(&self.ext, ItemExt::ProximityMine(m) if m.can_activate) {
                 self.thrown = false;
             }
-            let blocked = self.fly(&ground, platforms, contacts, accel);
+            let blocked = self.fly(&ground, platforms, contacts, accel, flight_dt);
             self.thrown = was_thrown;
             if blocked {
                 out.blocked = true;
@@ -1098,11 +1102,17 @@ impl Item {
     /// type Platform are ignored while IsThrown (ubergraph 10146) and block again from ItemThrowHitMulticast (7620);
     /// a move that starts inside one is a blocking hit at once. A class whose ProjectileMovement bounces
     /// (bShouldBounce) has its own flight (`actors::item_bounce`).
-    fn fly(&mut self, b: &ItemBox, platforms: &[ItemBox], contacts: &mut Vec<ItemContact>, accel: Option<V2>) -> bool {
+    fn fly(
+        &mut self,
+        b: &ItemBox,
+        platforms: &[ItemBox],
+        contacts: &mut Vec<ItemContact>,
+        accel: Option<V2>,
+        dt: Real,
+    ) -> bool {
         if super::item_bounce::bounce_of(self).is_some() {
-            return super::item_bounce::fly(self, b, platforms, contacts, accel);
+            return super::item_bounce::fly(self, b, platforms, contacts, accel, dt);
         }
-        let dt = 1.0 / 60.0;
         let mut nvx = self.vx;
         let mut nvy = self.vy - GRAVITY_Z * self.grav_scale * dt;
         // bIsHomingProjectile: ComputeAcceleration adds ComputeHomingAcceleration to the gravity. A buff's write of

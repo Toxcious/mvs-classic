@@ -474,8 +474,7 @@ pub fn advance_grouped(w: &mut World, f: FighterId, held: bool, dilation: Real) 
         running(w, f, uid, |w| {
             let was = state_ref(w, f, uid).is_some_and(|s| s.terminated);
             let dt = consts::DT * dilation;
-            let dt =
-                if w.sandbox.is_some() && inst != 0 { crate::sandbox::combat::attack_dt(w, f, dt, true) } else { dt };
+            let dt = if inst != 0 { super::montages::attack_dt(w, f, dt, true) } else { dt };
             let alive = with_player(w, f, uid, sink, base, |h| h.advance(dt, skip, dilated)).unwrap_or(false);
             if state_ref(w, f, uid).is_some_and(|s| s.blending_out()) {
                 super::montage_blending_out(w, f, uid);

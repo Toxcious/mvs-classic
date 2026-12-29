@@ -684,6 +684,12 @@ impl InputLabels {
         self.labels.insert(key, l);
     }
 
+    /// The character modules recreate their labels when the cast changes. Keep item prompts and
+    /// individual pawn callouts, whose owners are independent of those modules.
+    pub(super) fn clear_character_labels(&mut self) {
+        self.labels.retain(|&key, _| key >= fighter_key(mvs_sim::setup::MAX_PLAYERS - 1));
+    }
+
     /// The label under `key` gone at once (SetVisibility(Hidden), then Exit or DestroyWidget: never seen again).
     pub fn hide_for(&mut self, key: i64) {
         self.labels.shift_remove(&key);

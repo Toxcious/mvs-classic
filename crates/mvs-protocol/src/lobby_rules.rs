@@ -159,10 +159,12 @@ pub enum OptionKey {
     FriendlyFire,
     /// (the port's own) Slow and zoom in on a hit that looks set to win a custom match.
     KoZoom,
+    /// Custom match settings, including team and player overrides.
+    Physics,
 }
 
 impl OptionKey {
-    pub const ALL: [OptionKey; 13] = [
+    pub const ALL: [OptionKey; 14] = [
         OptionKey::Public,
         OptionKey::Stocks,
         OptionKey::InvitedOnly,
@@ -176,6 +178,7 @@ impl OptionKey {
         OptionKey::Rotation,
         OptionKey::FriendlyFire,
         OptionKey::KoZoom,
+        OptionKey::Physics,
     ];
 
     /// The key's name in a `lobbySetOption` message: the one place it is spelled, for the client that sends it
@@ -195,6 +198,7 @@ impl OptionKey {
             OptionKey::Rotation => "rotation",
             OptionKey::FriendlyFire => "friendlyFire",
             OptionKey::KoZoom => "koZoom",
+            OptionKey::Physics => "physics",
         }
     }
 
@@ -229,6 +233,7 @@ mod option_key_tests {
                 OptionKey::Rotation => 10,
                 OptionKey::FriendlyFire => 11,
                 OptionKey::KoZoom => 12,
+                OptionKey::Physics => 13,
             };
             assert_eq!(place, i, "ALL lists the keys in the enum's order");
         }
@@ -245,6 +250,7 @@ pub enum OptionValue {
     Wheel(WheelOptions),
     Dodge(DodgeOptions),
     Count(u8),
+    Physics(mvs_mutators::Physics),
 }
 
 /// The Chaos Wheel's window lengths the lobby offers, seconds.
@@ -441,6 +447,8 @@ pub struct LobbyOptions {
     pub parry: bool,
     #[serde(default, skip_serializing_if = "DodgeOptions::is_default")]
     pub dodge: DodgeOptions,
+    #[serde(default, skip_serializing_if = "mvs_mutators::Physics::is_default")]
+    pub physics: mvs_mutators::Physics,
     /// (the port's own) A Versus lobby's team count, one of `TEAM_COUNTS` (left off the wire at 2). The lobby has as
     /// many team lists (`LobbyRules::teams`), whatever its style.
     #[serde(default = "two_teams", skip_serializing_if = "is_two_teams")]
@@ -475,6 +483,7 @@ impl Default for LobbyOptions {
             play_of_match: false,
             parry: false,
             dodge: DodgeOptions::default(),
+            physics: mvs_mutators::Physics::default(),
             teams: 2,
             rotation: false,
             friendly_fire: false,
@@ -489,6 +498,21 @@ fn is_false(b: &bool) -> bool {
 }
 
 impl LobbyOptions {
+    /// Compare only rules that affect play. Editing access or highlights, or preparing
+    /// the settings of an inactive rule, leaves the guests' ready choices alone.
+    pub fn gameplay(self) -> Self {
+        Self {
+            public: false,
+            invited_only: false,
+            ko_cam: false,
+            ko_zoom: false,
+            play_of_match: false,
+            dodge: self.dodge.in_play(),
+            wheel: if self.wheel.on { self.wheel } else { WheelOptions::default() },
+            ..self
+        }
+    }
+
     /// The match's highlights as these options ask for them (None: neither).
     pub fn highlights(&self) -> Option<crate::online::Highlights> {
         (self.ko_cam || self.play_of_match)
@@ -508,6 +532,7 @@ impl LobbyOptions {
             OptionKey::PlayOfMatch => OptionValue::Bool(self.play_of_match),
             OptionKey::Parry => OptionValue::Bool(self.parry),
             OptionKey::Dodge => OptionValue::Dodge(self.dodge),
+            OptionKey::Physics => OptionValue::Physics(self.physics),
             OptionKey::Teams => OptionValue::Count(self.teams),
             OptionKey::Rotation => OptionValue::Bool(self.rotation),
             OptionKey::FriendlyFire => OptionValue::Bool(self.friendly_fire),
@@ -533,6 +558,7 @@ impl LobbyOptions {
             (OptionKey::Mutators, OptionValue::Set(m)) if MutatorSet::of(m.0).is_some() => self.mutators = m,
             (OptionKey::Wheel, OptionValue::Wheel(o)) if o.valid() => self.wheel = o,
             (OptionKey::Dodge, OptionValue::Dodge(o)) if o.valid() => self.dodge = o,
+            (OptionKey::Physics, OptionValue::Physics(p)) if p.valid() => self.physics = p,
             _ => return false,
         }
         true
@@ -693,6 +719,7 @@ pub struct LobbySetup {
     pub ko_zoom: bool,
     /// The dodge rules (MatchSetupWire dodge).
     pub dodge: DodgeOptions,
+    pub physics: mvs_mutators::Physics,
 }
 
 /// What a map has to hold for the match a lobby starts now (`LobbyRules::match_shape`).
@@ -716,6 +743,8 @@ pub struct StartedMatch {
 /// The lobby's state and its rules (LobbyRules).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LobbyRules {
+    /// Identifies the gameplay settings that a guest saw before choosing Ready.
+    pub revision: u64,
     pub team_style: LobbyStyle,
     pub match_duration: u32,
     pub num_ringouts_for_win: u32,
@@ -773,6 +802,7 @@ impl Default for LobbyRules {
             name: String::new(),
             teams: vec![Vec::new(), Vec::new()],
             spectators: Vec::new(),
+            revision: 0,
             ready: Vec::new(),
             options: LobbyOptions::default(),
             stop: None,
@@ -785,6 +815,8 @@ impl Default for LobbyRules {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LobbyData {
+    #[serde(default)]
+    pub revision: u64,
     /// The host has a stage or rule proposal. A new screen waits for its agreement
     /// before sending saved weather, even when every selected stage is standard.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -844,6 +876,7 @@ impl LobbyRules {
             name: self.name.clone(),
             teams: self.teams.clone(),
             spectators: self.spectators.clone(),
+            revision: self.revision,
             ready: self.ready.clone(),
             options: self.options,
             stop: self.stop.clone(),
@@ -864,6 +897,7 @@ impl LobbyRules {
         self.teams.clone_from(&d.teams);
         self.teams.resize(usize::from(d.options.teams).clamp(2, MAX_TEAMS), Vec::new());
         self.spectators = d.spectators.clone();
+        self.revision = d.revision;
         self.ready = d.ready.clone();
         self.options = d.options;
         self.match_duration = self.playable_duration();
@@ -998,11 +1032,13 @@ impl LobbyRules {
         if style == self.team_style || self.options.rotation {
             return;
         }
+        let prior = self.prior_players();
         self.team_style = style;
         self.match_duration = self.playable_duration();
         if style == LobbyStyle::Versus {
             self.rebalance();
         }
+        self.keep_player_rules(&prior);
     }
 
     /// A team over its size hands players to the other teams while one has room (the smallest first), its last bots
@@ -1039,6 +1075,7 @@ impl LobbyRules {
         if !TEAM_COUNTS.contains(&n) || self.options.rotation {
             return false;
         }
+        let prior = self.prior_players();
         let n = usize::from(n);
         self.options.teams = u8::try_from(n).expect("a listed count");
         if n >= self.team_count() {
@@ -1047,6 +1084,7 @@ impl LobbyRules {
             if self.team_style == LobbyStyle::Versus {
                 self.rebalance();
             }
+            self.keep_player_rules(&prior);
             return true;
         }
         let gone: Vec<LobbyPlayer> = self.teams.split_off(n).into_iter().flatten().collect();
@@ -1062,6 +1100,7 @@ impl LobbyRules {
                 self.teams[t].push(p);
             }
         }
+        self.keep_player_rules(&prior);
         true
     }
 
@@ -1075,6 +1114,7 @@ impl LobbyRules {
         {
             return;
         }
+        let prior = self.prior_players();
         self.bots += 1;
         self.teams[team].push(LobbyPlayer {
             account_id: format!("bot-{}", self.bots),
@@ -1086,6 +1126,7 @@ impl LobbyRules {
             icon: String::new(),
             sits_out: false,
         });
+        self.keep_player_rules(&prior);
     }
 
     /// A human joins: false when the lobby is full. `icon`: their profile icon's asset name ('' none). A member
@@ -1099,10 +1140,12 @@ impl LobbyRules {
             return self.add_spectator(account_id, username, icon);
         }
         let Some(team) = self.get_available_team_index() else { return false };
+        let prior = self.prior_players();
         self.teams[team].push(human_row(account_id, username, icon));
         if self.leader_id.is_empty() {
             self.leader_id = account_id.to_string();
         }
+        self.keep_player_rules(&prior);
         true
     }
 
@@ -1135,8 +1178,10 @@ impl LobbyRules {
         else {
             return false;
         };
+        let prior = self.prior_players();
         let p = self.teams[t].remove(at);
         self.spectators.push(p);
+        self.keep_player_rules(&prior);
         true
     }
 
@@ -1152,8 +1197,10 @@ impl LobbyRules {
         if self.team_style == LobbyStyle::Versus && self.teams[team].len() >= self.cap() {
             return false;
         }
+        let prior = self.prior_players();
         let p = self.spectators.remove(at);
         self.teams[team].push(p);
+        self.keep_player_rules(&prior);
         true
     }
 
@@ -1171,6 +1218,7 @@ impl LobbyRules {
     /// Kick and leave, a player or a spectator. When the leader goes the first human player left leads, else the
     /// first spectator.
     pub fn remove_player(&mut self, account_id: &str) -> Option<LobbyPlayer> {
+        let prior = self.prior_players();
         let mut gone = None;
         for team in &mut self.teams {
             if let Some(at) = team.iter().position(|p| p.account_id == account_id) {
@@ -1185,6 +1233,7 @@ impl LobbyRules {
             let next = self.players().into_iter().find(|p| !p.is_bot).or_else(|| self.spectators.first());
             self.leader_id = next.map(|p| p.account_id.clone()).unwrap_or_default();
         }
+        self.keep_player_rules(&prior);
         gone
     }
 
@@ -1200,10 +1249,12 @@ impl LobbyRules {
             .enumerate()
             .find_map(|(t, x)| x.iter().position(|p| p.account_id == account_id).map(|at| (t, at)));
         let Some((from, at)) = from.filter(|&(t, _)| t != team) else { return };
+        let prior = self.prior_players();
         if self.team_style == LobbyStyle::FreeForAll || self.teams[team].len() < self.cap() {
             let p = self.teams[from].remove(at);
             self.teams[team].push(p);
         }
+        self.keep_player_rules(&prior);
     }
 
     pub fn update_settings_for_bot(&mut self, account_id: &str, character: &str, difficulty: i32, skin: &str) {
@@ -1228,6 +1279,14 @@ impl LobbyRules {
         if on {
             self.ready.push(account_id.to_string());
         }
+    }
+
+    /// After a host rule edit the leader's lobby screen still counts as ready.
+    pub fn reset_guest_ready(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        // Keep Winner Stays On and its pair, but require a manual start with fresh votes.
+        self.stop = None;
+        self.ready.retain(|id| id == &self.leader_id);
     }
 
     /// SetMaps. These rules hold no map data: a team style change leaves the maps as they are here, and the leader's
@@ -1274,6 +1333,10 @@ impl LobbyRules {
     pub fn set_option(&mut self, key: OptionKey, value: OptionValue) -> bool {
         match (key, value) {
             (OptionKey::Teams, OptionValue::Count(n)) => self.set_team_count(n),
+            (OptionKey::Physics, OptionValue::Physics(p)) if p.has_player_overrides() => {
+                let slots = u8::try_from(self.player_count()).expect("at most eight players");
+                !(5 + slots..=12).any(|scope| p.has_scope(scope)) && self.options.set(key, value)
+            }
             (OptionKey::Stocks, OptionValue::Bool(_)) => {
                 let set = self.options.set(key, value);
                 self.match_duration = self.playable_duration();
@@ -1340,6 +1403,7 @@ impl LobbyRules {
         if !self.options.rotation {
             return moved;
         }
+        let prior = self.prior_players();
         for t in 0..self.team_count().min(2) {
             if !self.teams[t].is_empty() {
                 continue;
@@ -1349,6 +1413,7 @@ impl LobbyRules {
             self.teams[t].push(p);
             moved = true;
         }
+        self.keep_player_rules(&prior);
         moved
     }
 
@@ -1366,6 +1431,7 @@ impl LobbyRules {
         if !self.options.rotation {
             return;
         }
+        let prior = self.prior_players();
         for id in losers {
             let seat = self.teams.iter().take(2).position(|t| t.iter().any(|p| &p.account_id == id));
             let next = self.spectators.iter().position(|p| !p.sits_out);
@@ -1374,6 +1440,7 @@ impl LobbyRules {
             let loser = std::mem::replace(&mut self.teams[t], vec![p]);
             self.spectators.extend(loser);
         }
+        self.keep_player_rules(&prior);
         self.fill_seats();
     }
 
@@ -1395,9 +1462,11 @@ impl LobbyRules {
             return false;
         };
         let at = self.teams[t].iter().position(|p| p.account_id == account_id).expect("found above");
+        let prior = self.prior_players();
         let mut p = self.teams[t].remove(at);
         p.sits_out = true;
         self.spectators.push(p);
+        self.keep_player_rules(&prior);
         true
     }
 
@@ -1490,6 +1559,71 @@ impl LobbyRules {
         self.enabled_maps.iter().filter(|m| plays(m, shape)).cloned().collect()
     }
 
+    /// In either direction, translate a lobby column to a match team or the reverse.
+    pub fn match_team(&self, team: u8) -> u8 {
+        if team < 2
+            && self.team_style == LobbyStyle::Versus
+            && self.team_count() == 2
+            && self.teams[1].len() > self.teams[0].len()
+        {
+            1 - team
+        } else {
+            team
+        }
+    }
+
+    /// Seated players in setup order paired with their match team.
+    pub fn match_order(&self) -> Vec<(&LobbyPlayer, u32)> {
+        let ffa = self.team_style == LobbyStyle::FreeForAll;
+        let mut order: Vec<(&LobbyPlayer, u32)> = Vec::new();
+        let sizes = [self.teams[0].len(), self.teams[1].len()];
+        let many = !ffa && self.team_count() > 2;
+        if ffa {
+            order.extend(self.players().into_iter().zip(0..));
+        } else if many {
+            let most = self.teams.iter().map(Vec::len).max().unwrap_or(0);
+            for k in 0..most {
+                for (team, t) in self.teams.iter().zip(0u32..) {
+                    if let Some(p) = team.get(k) {
+                        order.push((p, t));
+                    }
+                }
+            }
+        } else {
+            let first = usize::from(self.match_team(0));
+            for k in 0..sizes[0].max(sizes[1]) {
+                for (t, team) in [(first, 0), (1 - first, 1)] {
+                    if let Some(p) = self.teams[t].get(k) {
+                        order.push((p, team));
+                    }
+                }
+            }
+        }
+        order
+    }
+
+    /// The slot order observed when the leader edited a player override.
+    pub fn match_ids(&self) -> Vec<String> {
+        self.match_order().into_iter().map(|(p, _)| p.account_id.clone()).collect()
+    }
+
+    fn prior_players(&self) -> Vec<String> {
+        if self.options.physics.has_player_overrides() { self.match_ids() } else { Vec::new() }
+    }
+
+    /// Keep a player's own settings through team swaps and seat changes. A spectator or a
+    /// new player taking a vacated slot starts with only the room and team settings.
+    fn keep_player_rules(&mut self, prior: &[String]) {
+        if prior.is_empty() {
+            return;
+        }
+        let mut old_slots = [None; MAX_LOBBY_PLAYERS];
+        for (old, (p, _)) in old_slots.iter_mut().zip(self.match_order()) {
+            *old = prior.iter().position(|id| id == &p.account_id);
+        }
+        self.options.physics.reorder_players(old_slots);
+    }
+
     /// The active match config of the started match, with the account of each player index. The team index of a
     /// player is PlayerIndex % team count (AssignPlayerAndTeamIndex), so the two teams' players alternate, the larger
     /// team's first (a tie: the lobby's first team); Free For All keeps the lobby order. (the port's own) Each
@@ -1509,30 +1643,12 @@ impl LobbyRules {
     pub fn match_setup(&self) -> StartedMatch {
         let ffa = self.team_style == LobbyStyle::FreeForAll;
         let stocks = self.options.stocks;
-        let mut order: Vec<(&LobbyPlayer, u32)> = Vec::new();
-        let sizes = [self.teams[0].len(), self.teams[1].len()];
+        let order = self.match_order();
         let team_style = self.match_shape().team_style;
         let many = !ffa && self.team_count() > 2;
-        if ffa {
-            order.extend(self.players().into_iter().zip(0..));
-        } else if many {
-            let most = self.teams.iter().map(Vec::len).max().unwrap_or(0);
-            for k in 0..most {
-                for (team, t) in self.teams.iter().zip(0u32..) {
-                    if let Some(p) = team.get(k) {
-                        order.push((p, t));
-                    }
-                }
-            }
-        } else {
-            let first = usize::from(sizes[1] > sizes[0]);
-            for k in 0..sizes[0].max(sizes[1]) {
-                for (t, team) in [(first, 0), (1 - first, 1)] {
-                    if let Some(p) = self.teams[t].get(k) {
-                        order.push((p, team));
-                    }
-                }
-            }
+        let mut physics = self.options.physics;
+        if self.match_team(0) == 1 {
+            physics.swap_teams();
         }
         let character = |p: &LobbyPlayer| if p.character.is_empty() { None } else { Some(p.character.clone()) };
         StartedMatch {
@@ -1561,6 +1677,7 @@ impl LobbyRules {
                 friendly_fire: self.options.friendly_fire,
                 ko_zoom: self.options.ko_zoom,
                 dodge: self.options.dodge.in_play(),
+                physics,
             },
             usernames: order.iter().map(|(p, _)| p.username.clone()).collect(),
             ids: order.iter().map(|(p, _)| p.account_id.clone()).collect(),
@@ -1919,6 +2036,53 @@ mod tests {
         r.set_team_style(LobbyStyle::FreeForAll);
         assert_eq!(r.match_shape().team_style, FREE_FOR_ALL);
         assert_eq!(r.match_setup().setup.team_style, FREE_FOR_ALL);
+    }
+
+    #[test]
+    fn custom_physics_round_trips_and_rejects_an_invalid_replacement() {
+        use crate::{messages::OptionWire, setup::MatchSetupWire};
+        use mvs_mutators::Physics;
+        let mut r = lobby();
+        let wire = |physics| serde_json::to_value(MatchSetupWire { physics, ..Default::default() }).unwrap();
+        assert!(wire(r.match_setup().setup.physics).get("physics").is_none());
+        let p = Physics { gravity: 50, jump: 125, instant_cooldowns: true, respawn_delay: 2, ..Physics::default() };
+        let p = p.with_scope(5, 0, Physics { size: 150, ..p });
+        // The first field of a packed scope is gravity. Code 15 would exceed 200%.
+        let invalid = serde_json::json!({"overrides":[[0,[15,0,0,0,0,0,0,0,0,0,0]]]});
+        assert!(serde_json::from_value::<Physics>(invalid).is_err());
+        let request = OptionWire::Physics(p);
+        let value = serde_json::to_value(request).unwrap();
+        assert_eq!(serde_json::from_value::<OptionWire>(value.clone()).unwrap(), request);
+        assert!(r.set_option(OptionKey::Physics, OptionValue::Physics(p)));
+        let bad = Physics { size: 0, ..p };
+        assert!(!r.set_option(OptionKey::Physics, OptionValue::Physics(bad)));
+        assert_eq!(r.options.get(OptionKey::Physics), OptionValue::Physics(p));
+        assert_eq!(wire(r.match_setup().setup.physics)["physics"], value);
+    }
+
+    #[test]
+    fn player_overrides_follow_the_seated_player_and_team_overrides_follow_the_column() {
+        use mvs_mutators::Physics;
+        let mut r = versus(1, 1);
+        let p = Physics::default();
+        let p = p.with_scope(1, 0, Physics { gravity: 50, ..p });
+        let p = p.with_scope(5, 0, Physics { size: 150, ..p.scoped(5, 0) });
+        assert!(r.set_option(OptionKey::Physics, OptionValue::Physics(p)));
+        r.add_bot(1, "finn", "", 3);
+        let m = r.match_setup();
+        assert_eq!(m.ids[1], "local");
+        assert_eq!(m.setup.physics.resolved(1, 1).gravity, 50);
+        assert_eq!(m.setup.physics.resolved(1, 1).size, 150);
+        assert_eq!(m.setup.physics.resolved(0, 0).gravity, 100);
+        assert_eq!(m.setup.physics.resolved(0, 0).size, 100);
+        r.set_team_style(LobbyStyle::FreeForAll);
+        assert_eq!(r.match_ids()[0], "local");
+        assert_eq!(r.options.physics.resolved(255, 0).size, 150);
+        r.join_team("local", 1);
+        assert_eq!(r.match_ids()[2], "local");
+        assert_eq!(r.options.physics.resolved(255, 2).size, 150);
+        assert!(r.join_spectators("local"));
+        assert!(!r.options.physics.has_player_overrides());
     }
 
     #[test]

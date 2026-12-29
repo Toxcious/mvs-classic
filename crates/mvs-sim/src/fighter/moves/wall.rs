@@ -148,8 +148,12 @@ pub fn wall_slide_on(w: &mut World, f: FighterId) {
     w.fighter_mut(f).wall.wall_sliding = true;
     crate::fighter::signal_actors(w, f, OwnerSignal::WallSliding, true); // OnIsWallSliding @135937
     move_fx(w, f, crate::events::MoveFxKind::WallOn); // OnRep IsWallSliding -> SFX_Wall_Enter
+    let rate = fatigue_rate(w, f);
+    if rate == 0 {
+        return;
+    }
     let fi = w.fighter_mut(f);
-    fi.wall.wall_touches += 1;
+    fi.wall.wall_touches += rate;
     if crate::real(fi.wall.wall_touches) > WALL_STALL_TOUCH_CAP {
         set_wall_capped(w, f);
     }
@@ -229,6 +233,15 @@ pub fn wall_slide_off(w: &mut World, f: FighterId) {
     move_fx(w, f, crate::events::MoveFxKind::WallOff); // SFX_Wall_Exit
 }
 
+/// The same room setting applies to repeated touches, time spent sliding and the capped meter drain.
+fn fatigue_rate(w: &World, f: FighterId) -> i32 {
+    match crate::world::physics::settings(w, f).wall_fatigue {
+        1 => 0,
+        2 => 2,
+        _ => 1,
+    }
+}
+
 /// `tickWallTimers`: WallStallTimer (10 s) and WallFatigueTimer (0.5 s looping) for the
 /// previous frame's FTimerManager::Tick; a timer set or unpaused in the pawn tick is pending that frame.
 pub fn tick_wall_timers(w: &mut World, f: FighterId) {
@@ -240,15 +253,17 @@ pub fn tick_wall_timers(w: &mut World, f: FighterId) {
         fi.wall.wall_timer_pending = false;
         return;
     }
+    let rate = fatigue_rate(w, f);
+    let fi = w.fighter_mut(f);
     if fi.wall.wall_stall >= 0 {
-        fi.wall.wall_stall += 1;
+        fi.wall.wall_stall += rate;
         if crate::consts::clock(crate::real(fi.wall.wall_stall)) > f64::from(WALL_STALL_TIME) {
             set_wall_capped(w, f);
         }
     }
     let fi = w.fighter_mut(f);
     if fi.wall.wall_fatigue >= 0 {
-        fi.wall.wall_fatigue += 1;
+        fi.wall.wall_fatigue += rate;
         if crate::consts::clock(crate::real(fi.wall.wall_fatigue)) > fi.wall.wall_fatigue_at {
             fi.wall.wall_fatigue_at += f64::from(WALL_FATIGUE_TIME);
             crate::fighter::control::update_evade_values(w, f);

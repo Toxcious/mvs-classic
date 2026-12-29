@@ -15,6 +15,9 @@ use crate::link::ConnKey;
 pub(crate) struct Checks {
     pub proposal: Proposal,
     generation: u64,
+    // A package check can reduce the rules or map pool after someone has voted.
+    revision: u64,
+    playable: Option<Vec<String>>,
     sent: Option<Agreement>,
     seats: Option<(LobbyData, Vec<ConnKey>)>,
     replies: IndexMap<ConnKey, Reply>,
@@ -23,6 +26,23 @@ pub(crate) struct Checks {
 }
 
 impl Lobby {
+    /// Applying identical stages or just changing the weather preserves ready votes.
+    pub(crate) fn replace_rotation(
+        &mut self,
+        maps: &[String],
+        weather: &[mvs_protocol::weather::Weather],
+        proposal: Proposal,
+    ) {
+        let before = self.rules.enabled_maps.clone();
+        self.rules.set_maps_with(maps, weather);
+        let old = &self.checks.proposal;
+        let revisions_changed = old.stages.iter().map(|s| &s.revision).ne(proposal.stages.iter().map(|s| &s.revision));
+        if before != self.rules.enabled_maps || old.rules != proposal.rules || revisions_changed {
+            self.rules.reset_guest_ready();
+        }
+        self.checks.proposal = proposal;
+    }
+
     pub(crate) fn busy(&self) -> bool {
         self.pm.is_some() || self.match_id.is_some() || self.set.is_some()
     }
@@ -33,6 +53,9 @@ impl Lobby {
         let mut data = self.rules.data();
         data.disabled_mods.clone_from(&self.disabled_mods);
         data.ready.clear();
+        // Changes to the vote revision alone must not trigger another check.
+        data.revision = 0;
+        data.options = data.options.gameplay();
         data.map_weathers.clear();
         data.name.clear();
         data.stop = None;
@@ -94,6 +117,13 @@ impl Lobby {
             (true, enabled.cloned().collect())
         };
         let c = &mut self.checks;
+        if c.revision == self.rules.revision && c.sent.as_ref().is_some_and(|a| a.proposal.rules != rules) {
+            self.rules.reset_guest_ready();
+        }
+        if c.revision != self.rules.revision {
+            c.playable = None;
+            c.revision = self.rules.revision;
+        }
         if reset {
             c.generation += 1;
             c.replies.clear();
@@ -127,9 +157,29 @@ impl Lobby {
         {
             return None;
         }
-        let mut shared = sent.proposal.shared_stages(self.seated_replies())?;
-        shared.retain(|s| !self.mod_disabled(ModKind::Stage, &s.map));
-        (!shared.is_empty()).then(|| shared.into_iter().map(|s| s.map.clone()).collect())
+        self.playable_maps().filter(|pool| !pool.is_empty())
+    }
+
+    fn playable_maps(&self) -> Option<Vec<String>> {
+        let sent = self.checks.sent.as_ref()?;
+        let shared = sent.proposal.shared_stages(self.seated_replies())?;
+        Some(shared.into_iter().filter(|s| !self.mod_disabled(ModKind::Stage, &s.map)).map(|s| s.map.clone()).collect())
+    }
+
+    /// Keep the last complete pool through pending checks. Spectators cannot change it.
+    fn update_pool(&mut self) -> bool {
+        if self.checks.pinned || self.busy() {
+            return false;
+        }
+        let Some(pool) = self.playable_maps() else { return false };
+        let old = self.checks.playable.as_ref().unwrap_or(&self.rules.enabled_maps);
+        let changed = old != &pool;
+        self.checks.playable = Some(pool);
+        if changed {
+            self.rules.reset_guest_ready();
+            self.checks.revision = self.rules.revision;
+        }
+        changed
     }
 
     /// Only the humans playing the drawn map can confirm that a mode replaces ring-out scoring.
@@ -155,7 +205,9 @@ impl Core {
     /// Publish once to the whole room on change, or repeat the pinned check to a late joiner.
     pub(crate) fn publish_checks(&mut self, entering: Option<ConnKey>) {
         let Some(l) = self.lobby.as_mut() else { return };
+        let previous = l.rules.revision;
         if let Some(next) = l.refresh_checks() {
+            let changed = previous != l.rules.revision;
             // Weather-only updates retain the old answers. A returning screen
             // still needs those replies even when it receives this newer proposal.
             if l.checks.replies.is_empty() {
@@ -165,6 +217,9 @@ impl Core {
             let text = ServerMessage::LobbyAgreement(next).text();
             for k in to {
                 self.send_text(k, &text);
+            }
+            if changed {
+                self.publish_revision();
             }
         } else if let Some(k) = entering
             && let Some(sent) = &l.checks.sent
@@ -187,6 +242,11 @@ impl Core {
                 self.send(k, &message);
             }
         }
+    }
+
+    fn publish_revision(&mut self) {
+        self.rotation_upkeep();
+        self.send_lobby_state("ready", None, None);
     }
 
     pub(crate) fn draw_content(&self, map: &str) -> Option<MatchContent> {
@@ -232,8 +292,7 @@ impl Core {
         let l = self.lobby.as_mut().expect("leader of a lobby");
         let maps: Vec<_> = proposal.stages.iter().map(|s| s.map.clone()).collect();
         let weather: Vec<_> = proposal.stages.iter().map(|s| s.weather).collect();
-        l.rules.set_maps_with(&maps, &weather);
-        l.checks.proposal = proposal;
+        l.replace_rotation(&maps, &weather, proposal);
         self.lobby_state("enabledMaps", None, None);
     }
 
@@ -271,6 +330,9 @@ impl Core {
         }
         if check_rules {
             self.publish_checks(None);
+        }
+        if self.lobby.as_mut().is_some_and(Lobby::update_pool) {
+            self.publish_revision();
         }
         if let Some(pm) = self.c(k).watch_pm
             && self.lobby.as_ref().is_some_and(|l| !l.can_watch(k, &self.pm(pm).map))

@@ -110,6 +110,13 @@ pub fn is_crowd(world: &World) -> bool {
 /// spawn later, their damage readouts on `ENEMY_SLOT`).
 pub fn hud_chars(world: &World) -> Vec<&str> {
     let mut chars: Vec<&str> = world.players.iter().map(|&f| world.names.str(world.fighter(f).ch)).collect();
+    if world.setup.physics.random_fighter {
+        for k in mvs_sim::world::reset::respawn_roster() {
+            if !chars.contains(&k) {
+                chars.push(k);
+            }
+        }
+    }
     if is_crowd(world) {
         // (a mode World has no fighters at its start: the player's character is set-up player 0's)
         let player = world.setup.players.first().and_then(|p| p.character.as_deref());

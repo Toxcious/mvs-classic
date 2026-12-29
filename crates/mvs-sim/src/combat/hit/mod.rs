@@ -6,6 +6,9 @@
 pub mod hurt;
 pub mod knockback;
 pub mod launch;
+mod room;
+
+pub(crate) use room::room_stun;
 
 pub use hurt::{box_hurt_hit, hurt_hit, hurt_rank, hurt_touched};
 pub use knockback::{
@@ -281,7 +284,8 @@ fn additive_kb_mode(w: &World, v: Option<DataEnum>) -> i32 {
 /// reaches the actors bound to it, after Comp_Actor_Damage's handler (FighterSignal::TakeAnyDamage; an ApplyDamage
 /// of 0 broadcasts nothing).
 pub fn record_damage(w: &mut World, f: FighterId, damage: Real, dealer: Option<FighterId>) {
-    if let Some(d) = dealer
+    let credit = dealer.map(|d| crate::world::physics::current_owner(w, d));
+    if let Some(d) = credit
         && damage > 0.0
         && !w.fighter(d).life.is_minion
         && !w.fighter(f).life.not_player_character
@@ -291,7 +295,7 @@ pub fn record_damage(w: &mut World, f: FighterId, damage: Real, dealer: Option<F
     if damage != 0.0 {
         signal_bound(w, f, FighterSignal::TakeAnyDamage, false, damage, Name::NONE, dealer);
     }
-    crate::world::own_rules::damage_dealt(w, f, damage, dealer); // the port's own Vampire
+    crate::world::own_rules::damage_dealt(w, f, damage, credit); // the port's own Vampire
 }
 
 /// A direct GameplayStatics ApplyDamage(f, amount, ..., causer) on a fighter, outside DamageAndLaunch (no hit, no
@@ -303,8 +307,7 @@ pub fn record_damage(w: &mut World, f: FighterId, damage: Real, dealer: Option<F
 // Unverified: APawn::TakeDamage's ShouldTakeDamage 142c7df20 (its tests are not decoded) is left out, as in every
 // other ApplyDamage of the port: a fighter is taken to accept the damage.
 pub fn apply_direct_damage(w: &mut World, f: FighterId, amount: Real, dealer: Option<FighterId>) -> Real {
-    let amount =
-        if w.sandbox.is_some() && amount > 0.0 { crate::sandbox::combat::damage(w, dealer, f, amount) } else { amount };
+    let amount = if amount > 0.0 { crate::world::physics::damage(w, dealer, f, amount) } else { amount };
     if amount == 0.0 {
         return 0.0;
     }
@@ -524,7 +527,8 @@ pub fn hit_stun_decay(w: &mut World, f: FighterId, att: Option<FighterId>, h: &D
             arr.remove(vals.len());
         }
     }
-    let stacks = arr.iter().filter(|n| **n == h.decay_name).count().min(vals.len());
+    let count = arr.iter().filter(|n| **n == h.decay_name).count();
+    let stacks = room::stacks(count, crate::world::physics::settings(w, att).attack_decay);
     let mut total = 0.0;
     for v in &vals[..stacks] {
         total += v;
@@ -613,10 +617,11 @@ pub fn remove_hitstun_from_knock_back(w: &mut World, f: FighterId) {
 ///
 /// No launch, pause, montage stop or KnockedBack broadcast: the caller makes its own.
 pub fn add_hit_stun_from_knockback(w: &mut World, f: FighterId, kb: Real, vx: Real, vy: Real, mult: Real, decay: Real) {
+    let stun = crate::world::physics::settings(w, f).hitstun;
     let x = w.fighter_mut(f);
     x.react.hit_stun_kb_vx = vx;
     x.react.hit_stun_kb_vy = vy;
-    let sec = knockback_to_hitstun(kb, mult) * decay;
+    let sec = crate::world::physics::scale(knockback_to_hitstun(kb, mult) * decay, stun);
     let frames = crate::real(timer_count(sec));
     let fresh = x.hit.hitstun <= 0.0;
     if fresh && frames <= 0.0 {
@@ -650,7 +655,9 @@ pub fn add_hit_stun_from_knockback(w: &mut World, f: FighterId, kb: Real, vx: Re
     let x = w.fighter_mut(f);
     x.hit.last_hitstun_time = x.clock.time;
     let t = kb_stun_times(kb, mult);
-    set_true_hitstun(w, f, t.kb_stun_frames, t.kb_stun_sec, 0.0);
+    let sec = crate::world::physics::scale(t.kb_stun_sec, stun);
+    let frames = if stun == 100 { t.kb_stun_frames } else { crate::real(timer_count(sec)) };
+    set_true_hitstun(w, f, frames, sec, 0.0);
     w.fighter_mut(f).attackers.hitstun_count += 1;
     set_terminal(w, f, false, ue::size2d([vx, vy]), true);
 }
@@ -937,6 +944,8 @@ pub fn dealt_hit_pause(
     queue_until_pose: bool,
     hitpause_sec: Real,
 ) {
+    let (hitpause_frames, hitpause_sec, raw_hit_pause) =
+        room::dealer_pause(w, f, hitpause_frames, hitpause_sec, raw_hit_pause);
     // GetHitPauseTime < HitPauseTime in seconds, as the victim side (take_hit_pause).
     if !(hit_pause_remaining(w, f) < raw_hit_pause) {
         return;
@@ -1075,6 +1084,7 @@ pub fn hit_pause_time_changed(w: &mut World, f: FighterId, sec: Real) {
 /// owner's Comp_HitPause SetHitPauseTime(LocalScalingHitPause) when its GetHitPauseTime is under the hit's unscaled
 /// HitPauseTime (pfgDoDamage 17586-18248).
 pub fn owner_hit_pause(w: &mut World, f: FighterId, frames: Real, sec: Real, raw: Real) {
+    let (frames, sec, raw) = room::dealer_pause(w, f, frames, sec, raw);
     if !(hit_pause_remaining(w, f) < raw) {
         return; // seconds
     }

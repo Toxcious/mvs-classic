@@ -4,6 +4,7 @@
 
 pub mod gamepad;
 pub mod local;
+pub mod room;
 pub mod sandbox;
 
 /// The custom lobby's start blocker of a match whose enabled maps hold none of it (a big match's, or teams on 1 vs 1
@@ -84,8 +85,6 @@ pub const LAB_TOOLS_QUEUE: &str = "Lab Tools\nOff in the queue";
 pub const LAB_TOOLS_2D: &str = "Lab Tools\n2D only";
 /// A local controller can take an empty Lab slot.
 pub const LAB_ADD_PLAYER: &str = "ADD PLAYER";
-pub const EXPERIMENTAL_BUTTON: &str = "EXPERIMENTAL";
-pub const EXPERIMENTAL_TITLE: &str = "Experimental";
 pub const STOCK_MODE: &str = "Stock Mode";
 pub const KO_CAM: &str = "KO Cam";
 pub const KO_ZOOM: &str = "KO Zoom";

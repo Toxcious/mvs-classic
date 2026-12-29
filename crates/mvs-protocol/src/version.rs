@@ -49,7 +49,9 @@
 /// 46: custom lobbies share fighters and selected stages across seated players. lobby.state signals a busy
 /// room to waiting spectators. A watcher joining at match start needs only the fighters actually picked.
 /// 47: the same 22 input bytes preserve both action directions and paired releases and re-presses.
-pub const PROTOCOL: u32 = 47;
+/// 48: a custom lobby and its match carry the host's custom rules and scoped fighter settings.
+/// Ready votes echo the current gameplay revision from lobby.state.
+pub const PROTOCOL: u32 = 48;
 
 /// The version of what a server needs to know to referee another server's match (`crate::match_server`): a match's
 /// packets, the referee's rules and the match requests. Bumped by hand by a change to any of them, apart from

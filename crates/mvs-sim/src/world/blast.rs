@@ -53,15 +53,18 @@ pub struct Shrunk {
 /// again at its own rate.
 pub fn shrink_tick(w: &mut World) {
     let fl = &w.flow;
-    if fl.blast_shrink_tick < 0 {
-        return;
+    if fl.blast_shrink_tick >= 0 {
+        let n = math::round(fl.blast_shrink_time.unwrap_or(0.0) * 60.0);
+        let k = crate::real(fl.tick - fl.blast_shrink_tick);
+        if k <= n {
+            set_blast_shrink(w, if n > 0.0 { math::min(k / n, 1.0) } else { 1.0 });
+            return;
+        }
     }
-    let n = math::round(fl.blast_shrink_time.unwrap_or(0.0) * 60.0);
-    let k = crate::real(fl.tick - fl.blast_shrink_tick);
-    if k > n {
-        return;
+    if w.setup.physics.shrinking_arena && fl.match_started && !fl.match_over && fl.tick - fl.match_start_tick <= 7200 {
+        let alpha = fl.blast_shrink;
+        set_blast_shrink(w, alpha);
     }
-    set_blast_shrink(w, if n > 0.0 { math::min(k / n, 1.0) } else { 1.0 });
 }
 
 /// BPI_ShrinkBlastBox(time) on every blast box and the CameraCenter's AdjustCameraForShrinkingBlastBox(time), by
@@ -140,6 +143,16 @@ pub fn set_blast_shrink(w: &mut World, a: Real) {
         k.y = [k.center[1] - ey, k.center[1] + ey];
         k.z = [k.center[2] - ez, k.center[2] + ez];
     }
+    apply_room_bounds(w, a);
+}
+
+/// Compose the room bounds with the stage's current box, including moving stage anchors.
+pub(super) fn apply_room_bounds(w: &mut World, a: Real) {
+    let st = &mut w.stage;
+    let elapsed =
+        if w.setup.physics.shrinking_arena && w.flow.match_started { w.flow.tick - w.flow.match_start_tick } else { 0 };
+    flow::arena::resize(st, w.setup.physics.blast_zone, elapsed);
+    let k = &st.ko_box;
     let b = BlastBounds { left: -k.y[1], right: -k.y[0], bottom: k.z[0], top: k.z[1] };
     st.blast = b;
     let jump_top = st.shrunk.map_or(0.0, |s| s.jump_out_buffer_top);
@@ -420,6 +433,7 @@ fn ring_out(w: &mut World, f: FighterId) {
     }
     if rules.is_some() {
         flow::score_ring_out(w, f);
+        flow::arena::explode(w, f);
     }
     // KillPlayerFighter @70: KillBaseFighter @159028 -> the defeat tail @18358.
     buffs::defeat_buffs(w, f); // the defeat tail's first step (BaseFighter 18380-19022)
@@ -430,12 +444,24 @@ fn ring_out(w: &mut World, f: FighterId) {
     // ... and to the buffs that bound it in their BeginPlay (BuffSignal BfDefeated), behind the item manager's:
     // the ones the defeat tail destroyed above are gone.
     buffs::buff_signal(w, f, BuffSignal::BfDefeated, BuffSignalArg::default());
+    // The room's instant setting still owes the next tick a respawn. Zero means alive.
+    let delay = match w.setup.physics.respawn_delay {
+        0 => math::round(C::RESPAWN_DELAY * 60.0),
+        1 => 1.0,
+        n => Real::from(n - 1) * 60.0,
+    };
+    let new_life = w.setup.physics.respawn_delay != 0 || w.setup.physics.random_fighter;
     let fr = w.fighter_mut(f);
-    fr.life.dead = math::round(C::RESPAWN_DELAY * 60.0);
+    fr.life.dead = delay;
     if rules.is_none() {
         fr.stats.kos += 1;
     }
     ko_hitstun(fr);
+    // End the old smoke trail before an early respawn or pawn replacement. Its timer
+    // must not stop an attack started on the next life.
+    if new_life {
+        fr.life.ko_hitstun = math::min(fr.life.ko_hitstun, delay);
+    }
     let id = fr.id;
     w.events.push(Event::Ko { fighter: id });
     flow::remove_camera_focus(w, f);

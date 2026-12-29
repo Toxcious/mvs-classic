@@ -387,25 +387,30 @@ pub fn items_pass(w: &mut World) {
         }
         let ground = w.stage.ground;
         let accel = crate::actors::item::item_home_accel(w, id);
+        let room = super::physics::owned(w, item(w, id).owner);
         let it = w.actors.items.get_mut(id).expect("a live item id");
         let d = it.def(&data);
         let list = if platforms_off(it) { &nav } else { &boxes };
         let gravity = it.grav_scale;
-        if let Some(s) = &w.sandbox {
+
+        if w.sandbox.is_some() || room.gravity != 100 {
+            let scale =
+                w.sandbox.as_ref().map_or_else(|| super::physics::scale(1.0, room.gravity), |s| s.environment.gravity);
             // The flight reads ProjectileGravityScale. A loose item's body instead uses
             // world gravity directly, so supply just the extra impulse before its step.
             if it.flying {
-                it.grav_scale *= s.environment.gravity;
+                it.grav_scale *= scale;
             } else if it.mobility.is_none() && !(it.late && it.age == 0) {
-                it.vy += (1.0 - s.environment.gravity) * crate::consts::GRAVITY_Z * crate::consts::DT;
+                it.vy += (1.0 - scale) * crate::consts::GRAVITY_Z * crate::consts::DT;
             }
+        }
+        if w.sandbox.is_some() {
             it.vx = crate::sandbox::shots::speed(it.vx);
             it.vy = crate::sandbox::shots::speed(it.vy);
         }
-        let st = it.step(id, d, &ground, list, &mut contacts, accel, &mut w.scratch.throw_hits);
-        if w.sandbox.is_some() {
-            it.grav_scale = gravity;
-        }
+        let flight_dt = super::physics::scale(1.0, room.projectile_speed) / 60.0;
+        let st = it.step(id, d, &ground, list, &mut contacts, accel, &mut w.scratch.throw_hits, flight_dt);
+        it.grav_scale = gravity;
         if pinned {
             crate::chars::creature::fastball::pin(w, id);
         }

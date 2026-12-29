@@ -514,6 +514,9 @@ fn lobby_with_fighters(ps: &mut [P], net: &MemoryNet, epoch: Instant, fighters: 
     });
     ps[0].say("lobby.setTeamStyle", json!({ "style": 0 }), epoch);
     ps[0].say("lobby.setMaps", json!({ "maps": ["map_a"] }), epoch);
+    until(ps, net, epoch, 5000.0, "the current stage selection", |ps| {
+        ps[1].has("lobby.state", |m| m["ev"] == "enabledMaps")
+    });
     code
 }
 
@@ -535,9 +538,9 @@ fn spectate(ps: &mut [P], w: usize, code: &str, net: &MemoryNet, epoch: Instant)
 
 /// The lobby's match started: each page's pm.begin.
 fn start(ps: &mut [P], net: &MemoryNet, epoch: Instant) {
-    for p in ps.iter_mut().skip(1) {
-        p.say("lobby.setReady", json!({ "on": true }), epoch);
-    }
+    // Only the second player votes. Any further links watch and may still be joining.
+    let (_, maps) = ps[1].msgs().into_iter().rev().find(|(_, m)| m["t"] == "lobby.state").unwrap();
+    ps[1].say("lobby.setReady", json!({ "on": true, "revision": maps["data"]["revision"] }), epoch);
     pump(ps, net, epoch, 100.0);
     ps[0].say("lobby.startMatch", json!({}), epoch);
     until(ps, net, epoch, 5000.0, "pm.begin", |ps| ps.iter().all(|p| p.has("pm.begin", |_| true)));

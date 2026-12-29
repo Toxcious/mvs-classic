@@ -14,7 +14,7 @@ use crate::actors::item::ItemDef;
 use crate::actors::item::ItemExt;
 use crate::actors::item::num;
 use crate::actors::projectile_move::limit_velocity;
-use crate::consts::{DT, GRAVITY_Z};
+use crate::consts::GRAVITY_Z;
 use crate::fighter::moves::V2;
 use crate::math::max;
 use crate::math::ue;
@@ -99,9 +99,10 @@ pub fn fly(
     platforms: &[ItemBox],
     contacts: &mut Vec<super::item::ItemContact>,
     accel: Option<V2>,
+    dt: Real,
 ) -> bool {
     let _ = (contacts, accel);
-    let mut remaining = DT;
+    let mut remaining = dt;
     let mut impacts = 0;
     let mut n_it = 0;
     while remaining >= 1e-6 && n_it < 4 {

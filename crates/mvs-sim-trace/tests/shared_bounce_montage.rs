@@ -87,7 +87,7 @@ fn a_dropped_bomb_flies_as_its_trace() {
         let d = it.def(&data);
         let mut contacts = Vec::new();
         let mut q = Vec::new();
-        let st = it.step(id, d, &ground, &boxes, &mut contacts, None, &mut q);
+        let st = it.step(id, d, &ground, &boxes, &mut contacts, None, &mut q, mvs_sim::consts::DT);
         assert!(!st.blocked, "frame {f}: a bomb with no hit box is never blocked");
         let next = h.recorded(f + 1);
         let n = bomb(&next, seq).expect("the bomb in the trace");

@@ -757,6 +757,10 @@ mod tests {
             teams: None,
             friendly_fire: true,
             ko_zoom: true,
+            physics: {
+                let p = mvs_mutators::Physics { size: 125, unlimited_dodges: true, ..Default::default() };
+                p.with_scope(5, 0, mvs_mutators::Physics { knockback: 75, ..p })
+            },
             dodge: mvs_protocol::lobby_rules::DodgeOptions {
                 on: true,
                 count: 24,
@@ -770,8 +774,11 @@ mod tests {
         assert!(setup.players.len() == 2 && setup.parry && setup.ko_zoom == mvs_sim::setup::KoZoomRule::FinalKo);
         let d = setup.dodge;
         assert!(d.count == 24 && d.recharge == 4 && d.on_hits && !d.steady, "the dodge rules read: {d:?}");
-        let none = MatchSetupWire { spectators: Vec::new(), ..wire };
+        assert_eq!(setup.physics, wire.physics);
+        let mut none = MatchSetupWire { spectators: Vec::new(), ..wire };
         assert_eq!(setup, setup_of_wire(&none).expect("the set-up reads"), "spectators change nothing in the match");
+        none.physics.gravity = 0;
+        assert!(setup_of_wire(&none).is_err());
     }
 
     /// The pin: the file's relayId, else the id kept for its relay, else none.

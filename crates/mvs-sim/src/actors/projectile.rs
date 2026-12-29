@@ -2526,7 +2526,7 @@ pub fn step(
             grow_radius(p);
         }
     }
-    let dt = if w.sandbox.is_some() {
+    if w.sandbox.is_some() {
         let p = pm(w, id);
         // Keep the sampled contact sweep finite even after an extreme launch.
         if ![p.x, p.y, p.vx, p.vy].into_iter().all(Real::is_finite) {
@@ -2536,10 +2536,8 @@ pub fn step(
         }
         p.vx = crate::sandbox::shots::speed(p.vx);
         p.vy = crate::sandbox::shots::speed(p.vy);
-        crate::sandbox::shots::dt(w)
-    } else {
-        1.0 / 60.0
-    };
+    }
+    let dt = crate::world::physics::projectile_dt(w, pm_ref(w, id).owner);
     // ComputeMoveDelta: v dt + (v' - v) dt / 2 with v' = ComputeVelocity(v, dt). A stopped component
     // (StopSimulating) does not tick. A root that is not Movable: the component's TickComponent returns before
     // ComputeVelocity and the move, so no sweep, no hit, no bounce and no turn; the actor's own tick and timers below
@@ -2805,7 +2803,10 @@ pub fn expiry(w: &mut World, id: ProjectileId) -> Option<StepEnd> {
 /// to MaxSpeed.
 pub fn compute_velocity(w: &World, p: &Projectile, vx: Real, vy: Real, dt: Real) -> (Real, Real) {
     let g = -GRAVITY_Z * p.grav_scale;
-    let g = w.sandbox.as_ref().map_or(g, |s| g * s.environment.gravity);
+    let g = w.sandbox.as_ref().map_or_else(
+        || crate::world::physics::scale(g, crate::world::physics::owned(w, p.owner).gravity),
+        |s| g * s.environment.gravity,
+    );
     let mut nvx = vx;
     let mut nvy = vy + g * dt;
     let h = match &p.buff_home {

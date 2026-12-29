@@ -46,6 +46,15 @@ impl Lobby {
         self.clock.advance(&mut self.core, ms);
     }
 
+    /// A different stage pool or active rule cancels the automatic start. The
+    /// next pair stays seated and must approve the newly checked selection.
+    fn approve_change(&mut self, guest: usize) {
+        assert!(self.on() && self.data().get("stop").is_none());
+        assert_eq!(self.data()["ready"], json!(["p0"]));
+        self.say(guest, common::ready(&self.p[guest].log));
+        self.say(0, json!({"t":"lobby.startMatch"}));
+    }
+
     /// The lobby as p0 last saw it.
     fn data(&self) -> Value {
         self.p[0].of("lobby.state").last().expect("a lobby state")["data"].clone()
@@ -170,7 +179,7 @@ fn before_start(n: usize) -> Lobby {
     l.say(0, json!({ "t": "lobby.setMaps", "maps": MAPS }));
     l.say(0, json!({ "t": "lobby.setOption", "key": "rotation", "value": true }));
     assert!(l.on() == (n >= 3), "on with a line of one at least");
-    l.say(1, json!({ "t": "lobby.setReady", "on": true }));
+    l.say(1, common::ready(&l.p[1].log));
     l
 }
 
@@ -184,7 +193,7 @@ fn winner_stays_waits_for_the_new_pairs_checks() {
     for p in [0, 1, 2] {
         l.say(p, check(&first, "available"));
     }
-    l.say(0, json!({"t":"lobby.startMatch"}));
+    l.approve_change(1);
     l.play(0, None);
     let next = l.p[2].of("lobby.agreement").pop().unwrap();
     assert_ne!(first["generation"], next["generation"]);
@@ -202,6 +211,7 @@ fn winner_stays_waits_for_the_new_pairs_checks() {
     l.say(0, check(&shared, "available"));
     assert_eq!(l.begins(2), 0);
     l.say(2, check(&shared, "available"));
+    l.approve_change(2);
     assert_eq!(l.begins(2), 1);
 
     // Replacing every package with a plain map during a stop still checks the new pair.
@@ -213,6 +223,7 @@ fn winner_stays_waits_for_the_new_pairs_checks() {
     l.wait(STOP_MS);
     assert_eq!(l.begins(1), 1);
     l.say(1, check(&plain, "available"));
+    l.approve_change(1);
     assert_eq!(l.begins(1), 2);
     l.pick();
     assert_eq!(l.p[1].of("match.start").pop().unwrap()["map"], "map_a");
@@ -232,6 +243,7 @@ fn winner_stays_draws_from_the_full_rotation_again_for_each_pair() {
     l.say(0, check(&first, ["available", "available"]));
     l.say(1, check(&first, ["available", "missing"]));
     l.say(2, check(&first, ["disabled", "available"]));
+    l.say(1, common::ready(&l.p[1].log));
     l.say(0, json!({"t":"lobby.startMatch","maps":["map_stage_landing","map_stage_bridge"]}));
     assert_eq!(l.begins(0), 1);
     assert!(l.p[2].of("pm.begin").is_empty(), "the bench cannot watch this draw");
@@ -246,6 +258,7 @@ fn winner_stays_draws_from_the_full_rotation_again_for_each_pair() {
     l.wait(STOP_MS);
     assert_eq!(l.begins(2), 0, "wait for the entire rotation to finish checking");
     l.say(2, check(&next, ["disabled", "available"]));
+    l.approve_change(2);
     assert_eq!(l.begins(2), 1);
     l.pick();
     let start = l.p[2].of("match.start").pop().unwrap();
@@ -268,7 +281,7 @@ fn winner_stays_restores_a_skipped_rule_for_the_next_pair() {
     for p in [0, 1] {
         l.say(p, check(&reduced, json!([])));
     }
-    l.say(0, json!({"t":"lobby.startMatch"}));
+    l.approve_change(1);
     l.play(0, None);
     assert_eq!(l.p[0].of("match.start")[0]["content"]["rules"], json!([]));
 
@@ -279,6 +292,7 @@ fn winner_stays_restores_a_skipped_rule_for_the_next_pair() {
     l.wait(STOP_MS);
     assert_eq!(l.begins(2), 0);
     l.say(2, check(&next, json!(["available"])));
+    l.approve_change(2);
     assert_eq!(l.begins(2), 1);
     l.pick();
     assert_eq!(l.p[2].of("match.start")[0]["content"]["rules"], rules);
@@ -314,10 +328,11 @@ fn only_the_leader_can_pause_a_stage_and_rule_between_games() {
     assert_eq!(disabled["proposal"]["stages"], stages);
     l.say(0, check(&disabled, "available", json!([])));
     l.say(1, check(&no_rule, "available", json!([])));
+    l.say(1, common::ready(&l.p[1].log));
     l.say(0, json!({"t":"lobby.startMatch"}));
     assert_eq!(l.begins(1), 0, "a stage toggle invalidates the old answer");
     l.say(1, check(&disabled, "available", json!([])));
-    l.say(0, json!({"t":"lobby.startMatch"}));
+    l.approve_change(1);
     assert_eq!(l.begins(1), 1);
     l.say(0, stage(true));
     l.say(0, rule(true));
@@ -339,6 +354,7 @@ fn only_the_leader_can_pause_a_stage_and_rule_between_games() {
     assert_eq!(restored["proposal"], first["proposal"]);
     l.say(0, check(&restored, "available", json!(["available"])));
     l.say(2, check(&restored, "unsupported", json!(["available"])));
+    l.approve_change(2);
     assert_eq!(l.begins(2), 1);
     l.pick();
     assert_eq!(l.p[2].of("match.start")[0]["content"], json!({"stage":stages[0],"rules":rules}));
@@ -437,7 +453,7 @@ fn the_leader_ends_the_rotation_in_the_stop() {
     l.wait(STOP_MS * 2.0);
     assert_eq!(l.begins(0), 1, "no next game");
     // a plain lobby: the leader's start, the others ready
-    l.say(2, json!({ "t": "lobby.setReady", "on": true }));
+    l.say(2, common::ready(&l.p[2].log));
     l.say(0, json!({ "t": "lobby.startMatch", "maps": MAPS }));
     assert_eq!(l.begins(0), 2, "{:?}", l.p[0].of("lobby.startFailed"));
 }
@@ -625,6 +641,21 @@ fn the_lobby_emptied_in_the_stop() {
 }
 
 #[test]
+fn changing_gameplay_during_the_stop_needs_a_fresh_vote() {
+    let mut l = rotation(3);
+    l.pick();
+    l.end(0, None);
+    l.say(0, json!({ "t": "lobby.setOption", "key": "parry", "value": true }));
+    assert!(l.on() && l.data().get("stop").is_none());
+    l.wait(STOP_MS * 2.0);
+    l.say(0, json!({ "t": "lobby.startMatch", "maps": MAPS }));
+    assert_eq!(l.begins(2), 0);
+    l.say(2, common::ready(&l.p[2].log));
+    l.say(0, json!({ "t": "lobby.startMatch", "maps": MAPS }));
+    assert_eq!(l.begins(2), 1);
+}
+
+#[test]
 fn the_rule_off_and_on_again_in_the_stop() {
     let mut l = rotation(3);
     l.pick();
@@ -634,7 +665,7 @@ fn the_rule_off_and_on_again_in_the_stop() {
     assert!(l.on() && l.data().get("stop").is_none(), "on again: no stop, the leader starts");
     l.wait(STOP_MS * 2.0);
     assert_eq!(l.begins(0), 1, "the old stop's timer is gone");
-    l.say(2, json!({ "t": "lobby.setReady", "on": true }));
+    l.say(2, common::ready(&l.p[2].log));
     l.say(0, json!({ "t": "lobby.startMatch", "maps": MAPS }));
     assert_eq!(l.begins(2), 1, "{:?}", l.p[0].of("lobby.startFailed"));
 }

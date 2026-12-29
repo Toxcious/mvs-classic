@@ -17,7 +17,7 @@ pub mod traces;
 
 pub use anim::{Anim, Branching, MontageState, Montages, Pose, RootMotion, StateMachines, Visibility};
 pub use body::{Body, Capsule, PlatformRef, Platforms, StagePlatform};
-pub use control::{Abilities, ChargeAttack, Controls, DodgeState, Evade};
+pub use control::{Abilities, ChargeAttack, Controls, DodgeState, Evade, air_special_max};
 pub use match_side::{Clock, Items, Life, Requests, Stats, Team, TutorialFlags, Vo};
 pub use moves::{AirControl, Crouch, FastFall, Jump, MoveCommands, Wall};
 
@@ -527,11 +527,6 @@ pub fn owner_hit_enemy(w: &mut World, att: FighterId, vic: FighterId) {
     }
 }
 
-/// `airSpecialMax`: BaseFighter AirSpecialMax as a graph wrote it, else the class default.
-pub fn air_special_max(w: &World, f: FighterId) -> Real {
-    w.fighter(f).air.air_special_max_set.unwrap_or(C::AIR_SPECIAL_MAX)
-}
-
 /// `capHalf`: the root capsule's half height at the actor's scale (float).
 pub fn cap_half(w: &World, f: FighterId) -> Real {
     let fm = w.fighter(f);
@@ -620,8 +615,9 @@ pub fn max_walk(w: &World, f: FighterId) -> Real {
     if fm.moves.speed_override.is_none() {
         v *= crate::package::script::speed(w, f);
     }
-    if w.sandbox.is_some() {
-        v *= crate::sandbox::settings(w, f).speed;
+    let movement = crate::world::physics::movement(w, f);
+    if movement != 1.0 {
+        v *= movement;
     }
     let mut gliding = false;
     if crate::chars::iron_giant::giant_of(w, f).is_some() {
@@ -830,7 +826,11 @@ pub fn invulnerable(w: &World, f: FighterId) -> bool {
 /// `weight`: Comp_Actor_Damage Weight (what a graph wrote, the pawn's, BaseFighter's).
 pub fn weight(w: &World, f: FighterId) -> Real {
     let v = base_weight(w, f);
-    if w.sandbox.is_some() { v * crate::sandbox::settings(w, f).weight } else { v }
+    if w.sandbox.is_some() {
+        v * crate::sandbox::settings(w, f).weight
+    } else {
+        crate::world::physics::scale(v, crate::world::physics::settings(w, f).weight)
+    }
 }
 
 fn base_weight(w: &World, f: FighterId) -> Real {

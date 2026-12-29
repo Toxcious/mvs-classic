@@ -96,14 +96,25 @@ fn cdo(w: &World, f: FighterId, k: &str) -> Option<Real> {
 
 /// `maxJumps`.
 pub fn max_jumps(w: &World, f: FighterId) -> Real {
-    fold(w, f, |s| s.max_jumps).unwrap_or_else(|| crate::math::narrow(crate::fighter::body::def(w, f).max_jumps))
+    let room = crate::world::physics::settings(w, f);
+    if room.unlimited_jumps {
+        return Real::MAX;
+    }
+    let base = crate::math::narrow(crate::fighter::body::def(w, f).max_jumps);
+    let current = fold(w, f, |s| s.max_jumps).unwrap_or(base);
+    // The pawn counts the initial jump too. Keep extra jumps earned from perks.
+    if room.air_jumps == 6 { current } else { 1.0 + Real::from(room.air_jumps) + (current - base) }
 }
 
 /// Keep temporary form changes out of the stored buff folds.
 fn form_jump(w: &World, f: FighterId, value: Real) -> Real {
     #[cfg(feature = "custom-fighters")]
     let value = crate::package::script::jump(w, f, value);
-    if w.sandbox.is_some() { value * crate::sandbox::settings(w, f).jump } else { value }
+    if w.sandbox.is_some() {
+        value * crate::sandbox::settings(w, f).jump
+    } else {
+        crate::world::physics::scale(value, crate::world::physics::settings(w, f).jump)
+    }
 }
 
 /// `jumpHeight`.
@@ -173,7 +184,9 @@ pub fn jump_stop_mult(w: &World, f: FighterId) -> Real {
 
 /// `fastFallSpeed`.
 pub fn fast_fall_speed(w: &World, f: FighterId) -> Real {
-    fold(w, f, |s| s.ff_speed).unwrap_or_else(|| crate::math::narrow(crate::fighter::body::def(w, f).fast_fall_speed))
+    let speed = fold(w, f, |s| s.ff_speed)
+        .unwrap_or_else(|| crate::math::narrow(crate::fighter::body::def(w, f).fast_fall_speed));
+    crate::world::physics::scale(speed, crate::world::physics::settings(w, f).fast_fall)
 }
 
 /// `evadePlayRate`: GetEvadeAnimMontagePlayRate (BaseFighter @0) = AnimMontagePlayRate (1 on every pawn) x

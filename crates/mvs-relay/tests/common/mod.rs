@@ -315,7 +315,7 @@ impl World {
             }
         }
         for p in &ps[1..] {
-            self.say(p, host, "lobby.setReady", json!({ "on": true }));
+            self.say(p, host, "lobby.setReady", json!({ "on": true, "revision": u64::from(ps.len() != 2) }));
         }
         self.later(100.0);
         self.say(ps[0], host, "lobby.startMatch", json!({}));

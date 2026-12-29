@@ -277,6 +277,8 @@ fn slow_vfx(c: BuffClass) -> Option<(&'static str, f64)> {
 /// A fighter's effects.
 #[derive(Debug, Default)]
 struct PawnFx {
+    /// A reroll keeps the pawn's player id, even when neither fighter was selected in the lobby.
+    character: Option<mvs_sim::names::Name>,
     body: Option<Body>,
     mesh: String,
     skin: String,
@@ -880,7 +882,8 @@ impl Fx {
         let d = &w.char_data(fid).fighter;
         // (a crowd run's pawns: the player's skin is set-up player 0's by its bound slot, as the view picks it)
         let player = if mvs_sim::modes::crowd::on(w) { mvs_sim::world::pawns::slot_of(w, fid) } else { id };
-        let pick = usize::try_from(player).ok().and_then(|i| w.setup.players.get(i)).and_then(|p| p.skin.as_deref());
+        let cast = usize::try_from(player).ok().and_then(|slot| mvs_sim::world::reset::cast_slot(w, slot));
+        let pick = cast.and_then(|i| w.setup.players.get(i)).and_then(|p| p.skin.as_deref());
         let look = self.draws(w.names.str(f.ch)).and_then(|dr| skin_of(d, dr, pick).ok());
         // (skin_intro.rs mutedByIntro: what of the sim's default intro a skin's own intro does not present)
         let intro = look.as_ref().and_then(|s| IntroMute::of(d, s));
@@ -903,12 +906,37 @@ impl Fx {
         // DamageManager BeginPlay: HitSmokeTrail = SpawnEmitterAttached(PS_CharacterSmokeTrail, the root,
         // SnapToTarget, scale 1), deactivated at once.
         let smoke = self.player.attach_component("PS_CharacterSmokeTrail", [0.0; 3], [0.0; 3], 1.0, &[]);
-        self.pawns
-            .insert(id, PawnFx { skin, slug, parts, smoke, intro, colour, heal: (-1.0, None, 0), ..PawnFx::default() });
+        self.pawns.insert(
+            id,
+            PawnFx {
+                character: Some(f.ch),
+                skin,
+                slug,
+                parts,
+                smoke,
+                intro,
+                colour,
+                heal: (-1.0, None, 0),
+                ..PawnFx::default()
+            },
+        );
     }
 
     /// A mode pawn that appeared gets its entry (the players' are made at the start).
     fn add_pawns(&mut self, w: &World) {
+        if w.setup.physics.random_fighter {
+            for &fid in &w.players {
+                let fighter = w.fighter(fid);
+                let id = fighter.id;
+                if self.pawns.get(&id).is_some_and(|p| p.character == Some(fighter.ch)) {
+                    continue;
+                }
+                if let Some(old) = self.pawns.shift_remove(&id) {
+                    old.kill_components(&mut self.player);
+                }
+                self.pawn_entry(w, fid);
+            }
+        }
         let Some(ps) = &w.pawns else { return };
         for &fid in ps {
             let fi = w.fighter(fid);

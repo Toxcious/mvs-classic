@@ -591,6 +591,11 @@ pub fn replenish_evade(w: &mut World, f: FighterId, amount: Real) {
 pub fn tick_evade_regen(w: &mut World, f: FighterId) {
     // the port's own Recharge Speed: None gives no refill over time
     let Some(scale) = crate::world::own_rules::dodge_recharge_scale(w) else { return };
+    let scale = match crate::world::physics::settings(w, f).recharge_speed {
+        1 => scale * 0.5,
+        2 => scale * 1.5,
+        _ => scale,
+    };
     let me = w.fighter_mut(f);
     let tick = crate::real(me.clock.tick);
     // The DoOnce's K2_SetTimerDelegate (68693) replaces a timer ResetEvadeRegenTimer started before it.

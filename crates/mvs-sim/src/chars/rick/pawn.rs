@@ -105,7 +105,7 @@ fn standalone_skin(w: &World, f: FighterId) -> Option<&str> {
     if id >= w.players.len() {
         return None;
     }
-    s.players.get(id)?.skin.as_deref().filter(|k| !k.is_empty())
+    s.players.get(crate::world::reset::loadout(w, f)?)?.skin.as_deref().filter(|k| !k.is_empty())
 }
 
 /// The slot graph's inputs (`CharHooks::slot_input`; `fighter::anim::slot_mix::graph_slots` walks C020_AnimBPV2's graph

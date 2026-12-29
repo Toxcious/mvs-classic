@@ -649,9 +649,12 @@ pub(super) fn skin_vo_in<'a>(data: &'a GameData, w: &World, f: FighterId) -> Opt
     if id >= w.players.len() {
         return None;
     }
-    let p = w.setup.players.get(id)?;
-    let key = data.chars.get(p.character.as_deref().unwrap_or(crate::world::DEFAULT_CHARACTER))?;
     let own = data.chars.get(w.names.str(w.fighter(f).ch))?;
+    let Some(cast) = crate::world::reset::loadout(w, f) else {
+        return vo_of_skin(Some(w), own, own, None);
+    };
+    let p = w.setup.players.get(cast)?;
+    let key = data.chars.get(p.character.as_deref().unwrap_or(crate::world::DEFAULT_CHARACTER))?;
     vo_of_skin(Some(w), key, own, p.skin.as_deref())
 }
 

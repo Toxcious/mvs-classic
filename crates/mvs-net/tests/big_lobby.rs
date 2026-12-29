@@ -80,8 +80,8 @@ fn lobby() -> (Core, Vec<mvs_host::ConnKey>, Vec<Log>) {
             json!({ "t": "lobby.addBot", "team": team, "character": "shaggy", "skin": "", "difficulty": 4 }),
         );
     }
-    for &k in &keys[1..] {
-        say(&mut core, k, json!({ "t": "lobby.setReady", "on": true }));
+    for (&k, log) in keys[1..].iter().zip(&logs[1..]) {
+        say(&mut core, k, json!({ "t": "lobby.setReady", "on": true, "revision": state(log)["data"]["revision"] }));
     }
     (core, keys, logs)
 }

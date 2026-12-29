@@ -714,6 +714,10 @@ impl ViewPoser {
         if w.sandbox.is_some() {
             return Some(std::borrow::Cow::Owned(mvs_sim::sandbox::crowd::roster(w)));
         }
+        if w.setup.physics.random_fighter {
+            let cast = mvs_sim::world::reset::respawn_roster().map(str::to_owned).collect();
+            return Some(std::borrow::Cow::Owned(cast));
+        }
         w.setup.mode.as_ref().map(|m| std::borrow::Cow::Borrowed(m.cast()))
     }
 
@@ -806,7 +810,7 @@ impl ViewPoser {
         for f in world.all_ids() {
             // A frozen Lab frame can already have live minions. Their views
             // belong to the creators, as they do after the first step.
-            if world.sandbox.is_some() && world.fighter(f).life.is_minion {
+            if (world.sandbox.is_some() || world.setup.physics.random_fighter) && world.fighter(f).life.is_minion {
                 continue;
             }
             #[cfg(feature = "custom-fighters")]
@@ -823,21 +827,33 @@ impl ViewPoser {
         if let Some(cast) = Self::cast(world) {
             for k in cast.iter().filter(|k| world.data.chars.contains_key(k.as_str())) {
                 p.load_char(store, world, k)?;
-                if world.sandbox.is_some() {
+                // Resolve body meshes and props under the loading screen, before a rollback can spawn them.
+                if world.setup.physics.random_fighter {
+                    let cd = &world.data.chars[k];
+                    let skin = skins::skin_of(&cd.fighter, &p.draws[k], None)?;
+                    p.load_skin_props(store, cd, &skin.name)?;
+                    p.skin_meshes(store, k, &skin)?;
+                }
+                if world.sandbox.is_some() || world.setup.physics.random_fighter {
                     for m in render_of(k).minions {
                         if world.data.chars.contains_key(m.key) {
                             p.load_char(store, world, m.key)?;
+                            if world.setup.physics.random_fighter {
+                                let cd = &world.data.chars[m.key];
+                                let skin = (m.skin)(&cd.fighter, &p.draws[m.key])?;
+                                p.skin_meshes(store, m.key, &skin)?;
+                            }
                         }
                     }
                 }
             }
         }
-        if world.sandbox.is_none() {
+        if world.sandbox.is_none() && !world.setup.physics.random_fighter {
             p.seconds = Seconds::new(&mut p, store, world)?;
         }
         // the minion views of the fighters' modules (made with the match, hidden until a minion lives)
         for f in world.all_ids() {
-            if world.sandbox.is_some() && world.fighter(f).life.is_minion {
+            if (world.sandbox.is_some() || world.setup.physics.random_fighter) && world.fighter(f).life.is_minion {
                 continue;
             }
             for m in render_of(world.names.str(world.fighter(f).ch)).minions {
@@ -926,7 +942,11 @@ impl ViewPoser {
         // (a crowd World's pawns have ids past the players': the player's skin is its bound slot's set-up player's;
         // the enemies' slot has none, so they take the default skin)
         let player = if mvs_sim::modes::crowd::on(w) { mvs_sim::world::pawns::slot_of(w, f) } else { fi.id };
-        let pick = usize::try_from(player).ok().and_then(|i| w.setup.players.get(i)).and_then(|p| p.skin.as_deref());
+        let pick = usize::try_from(player)
+            .ok()
+            .and_then(|slot| mvs_sim::world::reset::cast_slot(w, slot))
+            .and_then(|i| w.setup.players.get(i))
+            .and_then(|p| p.skin.as_deref());
         self.load_draws(store, cd)?;
         let draws = self.draws[&key].clone();
         let skin = match minion {
@@ -1207,6 +1227,24 @@ impl ViewPoser {
         Ok(())
     }
 
+    fn skin_meshes(
+        &mut self,
+        store: &mvs_store::Store,
+        key: &str,
+        skin: &Skin,
+    ) -> Result<(Arc<MeshInfo>, Vec<Arc<MeshInfo>>)> {
+        let body_info = self.mesh(store, &skin.mesh)?;
+        let mut part_infos = Vec::new();
+        for p in &skin.parts {
+            let path = p.path.clone().ok_or_else(|| Error::Format {
+                what: format!("{key} part {}", p.key),
+                why: format!("no mesh {} among the character's paths", p.mesh),
+            })?;
+            part_infos.push(self.mesh(store, &path)?);
+        }
+        Ok((body_info, part_infos))
+    }
+
     /// `make_rec`, or with `minion` a minion's view of creator `f` (add): the generic entry's rules (no head scale,
     /// components or view hook of the character's), the entry's mesh scale and pose hook.
     #[allow(clippy::too_many_arguments)]
@@ -1229,15 +1267,7 @@ impl ViewPoser {
         if minion.is_none() {
             self.load_skin_props(store, cd, &skin.name)?;
         }
-        let body_info = self.mesh(store, &skin.mesh)?;
-        let mut part_infos = Vec::new();
-        for p in &skin.parts {
-            let path = p.path.clone().ok_or_else(|| Error::Format {
-                what: format!("{key} part {}", p.key),
-                why: format!("no mesh {} among the character's paths", p.mesh),
-            })?;
-            part_infos.push(self.mesh(store, &path)?);
-        }
+        let (body_info, part_infos) = self.skin_meshes(store, &key, &skin)?;
         let ViewPoser { clips, blend, draws, meshes, .. } = self;
         let clips = clips.get_mut(&key).expect("loaded above");
         let draws = &draws[&key];
@@ -1293,7 +1323,7 @@ impl ViewPoser {
         self.handle_events(world);
         self.place_montage_meshes(world);
         self.place_components(world);
-        if self.sandbox_prefs.is_some() {
+        if self.sandbox_prefs.is_some() || world.setup.physics.random_fighter {
             let mut seconds = std::mem::take(&mut self.seconds);
             let store = self.store.clone();
             seconds.sandbox(self, &store, world);
@@ -1631,10 +1661,13 @@ impl ViewPoser {
     /// the match, and a pawn that left the world has its view dropped with the view's
     /// materials (`recs` owns them). The pawn stays in the priority stack, as the build's destroy paths leave it.
     fn sync_pawns(&mut self, w: &World) {
-        // (the players' views are made with the poser: only a mode's pawns come and go)
+        // A random respawn or rollback can change the pawn and character behind a player's id.
+        let reroll = w.setup.physics.random_fighter;
+        let dynamic = reroll || w.sandbox.is_some();
+        let mut replaced = false;
         let ps = match &w.pawns {
             Some(ps) => ps,
-            None if w.sandbox.is_some() => &w.players,
+            None if dynamic => &w.players,
             None => return,
         };
         let here = |id: i32| ps.iter().any(|&f| !w.fighter(f).life.is_minion && w.fighter(f).id == id);
@@ -1644,7 +1677,7 @@ impl ViewPoser {
             if r.minion.is_some() {
                 return false;
             }
-            if w.sandbox.is_none() {
+            if !dynamic {
                 return !here(r.id);
             }
             !ps.contains(&r.fid)
@@ -1653,7 +1686,8 @@ impl ViewPoser {
                 || w.names.str(w.fighter(r.fid).ch) != r.key
         };
         while let Some((fid, id)) = self.recs.iter().find(gone).map(|r| (r.fid, r.id)) {
-            if w.sandbox.is_some() {
+            if dynamic {
+                replaced = true;
                 self.recs.retain(|r| r.id != id && r.minion.as_ref().is_none_or(|m| m.creator != fid));
                 self.priority.retain(|&other| other != id);
             } else {
@@ -1688,7 +1722,14 @@ impl ViewPoser {
             if let Err(e) = made {
                 eprintln!("warning: pawns: no view for pawn {id}: {e}");
                 self.refused.push(id);
+            } else if reroll && self.setup_left == 0.0 {
+                self.priority_add(w, id);
             }
+        }
+        if reroll && replaced {
+            // Keep the frame's players in slot order even when slot zero changed last.
+            self.recs.sort_by_key(|r| (r.minion.is_some(), r.id));
+            self.heads.clear();
         }
     }
 

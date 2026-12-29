@@ -95,7 +95,7 @@ fn the_leaders_picks_reach_the_members_and_the_start() {
     say(&mut core, &a, json!({ "t": "lobby.setMaps", "maps": ["map_a"], "weathers": [rave] }), 0.0);
     assert_eq!(b.state()["mapWeathers"], json!([rave]));
     for p in [&a, &b] {
-        say(&mut core, p, json!({ "t": "lobby.setReady", "on": true }), 0.0);
+        say(&mut core, p, common::ready(&p.log), 0.0);
     }
     say(&mut core, &a, json!({ "t": "lobby.startMatch" }), 0.0);
     assert_eq!(a.of("pm.begin").len(), 1, "{:?}", a.of("lobby.startFailed"));
@@ -147,7 +147,7 @@ fn a_default_pick_is_not_sent_at_the_start() {
         json!({ "t": "lobby.setMaps", "maps": ["map_a"], "weathers": [{ "time": "default", "sky": "default" }] }),
         0.0,
     );
-    say(&mut core, &a, json!({ "t": "lobby.setReady", "on": true }), 0.0);
+    say(&mut core, &a, common::ready(&a.log), 0.0);
     say(&mut core, &a, json!({ "t": "lobby.startMatch" }), 0.0);
     say(&mut core, &a, json!({ "t": "pm.lock", "character": "shaggy", "skin": "" }), 0.0);
     // (the bot's pick is locked when the pick's time is up)

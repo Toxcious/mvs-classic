@@ -32,10 +32,9 @@ pub const NO_WIDGET: WidgetId = WidgetId::NONE;
 
 /// The screens the build has no class for (the port's own), each drawn on the tree of a build class it looks like:
 /// CreateWidget of the name takes that class's tree and puts the name's controller on its root.
-const TREE_OF: [(&str, &str); 4] = [
+const TREE_OF: [(&str, &str); 3] = [
     ("CustomGameBrowser", "WBP_CustomGame"),
     ("CustomGameSettings", "UI_QuickMatchSettings"),
-    (super::widgets::lobby_fighters::CLASS, "UI_QuickMatchSettings"),
     (super::replays::CLASS, "WBP_CustomGame"),
 ];
 

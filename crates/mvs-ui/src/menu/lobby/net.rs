@@ -106,9 +106,20 @@ impl Taken {
     }
 }
 
+/// The host can edit another field before the previous whole-physics echo arrives.
+#[derive(Debug)]
+struct PendingPhysics {
+    wanted: mvs_mutators::Physics,
+    // Count distinct writes still in flight: an early echo can have the same value as the last.
+    remaining: u64,
+    // A roster change can invalidate an earlier write even if the last one reset the overrides.
+    slots: Option<Vec<String>>,
+}
+
 /// The custom game's online lobby.
 #[derive(Debug)]
 pub struct NetLobby {
+    pending_physics: Option<PendingPhysics>,
     /// The id of the last lobby.state (the lobby's).
     pub id: String,
     rules: LobbyRules,
@@ -155,6 +166,7 @@ impl NetLobby {
         NetLobby {
             id: String::new(),
             rules: LobbyRules::new(),
+            pending_physics: None,
             rotation: rotation::Rotation::default(),
             disabled_mods: Vec::new(),
             signed_in_as: signed_in_as.to_string(),
@@ -409,7 +421,30 @@ impl NetLobby {
         if mods_changed {
             self.disabled_mods.clone_from(&data.disabled_mods);
         }
+        let votes_changed = self.rules.ready != data.ready;
+        let revisions = data.revision.wrapping_sub(self.rules.revision);
+        let changed = self.rules.options.physics != data.options.physics;
         self.rules.load(data);
+        if !self.am_i_leader()
+            || data.busy
+            || ev == "started"
+            || self
+                .pending_physics
+                .as_ref()
+                .and_then(|p| p.slots.as_ref())
+                .is_some_and(|slots| *slots != self.rules.match_ids())
+        {
+            self.pending_physics = None;
+        } else if let Some(p) = &mut self.pending_physics {
+            // A single unrelated revision (e.g. a map change) acknowledges no physics edit.
+            // A combined snapshot can cover several edits, even a return to the original value.
+            if changed || revisions > 1 {
+                p.remaining = p.remaining.saturating_sub(revisions.max(1));
+                if p.remaining == 0 && p.wanted == data.options.physics {
+                    self.pending_physics = None;
+                }
+            }
+        }
         let busy_changed = self.busy != data.busy;
         self.busy = data.busy;
         self.note_members(now);
@@ -432,6 +467,12 @@ impl NetLobby {
         };
         if let Some(e) = e {
             self.emit(e);
+        }
+        // The host can clear votes as part of a rules edit. Refresh the cards and Ready button too.
+        if votes_changed
+            && matches!(ev, "matchDuration" | "numRingoutsForWin" | "allowHazards" | "enabledMaps" | "mods")
+        {
+            self.emit(LobbyEvent::ReadyPlayersUpdated);
         }
         if busy_changed || mods_changed {
             self.emit(LobbyEvent::AgreementUpdated);
@@ -471,6 +512,7 @@ impl NetLobby {
 
     fn close(&mut self) {
         // (Lobby.kept is not touched here: the carry's net slot is the widget's to clear)
+        self.pending_physics = None;
         self.session = None;
     }
 
@@ -663,16 +705,41 @@ impl NetLobby {
     pub fn set_name(&mut self, name: &str) {
         self.send(ClientMessage::LobbySetName { name: name.to_owned() });
     }
+    pub fn shown_physics(&self) -> mvs_mutators::Physics {
+        self.pending_physics.as_ref().map_or(self.rules.options.physics, |p| p.wanted)
+    }
     pub fn set_option(&mut self, key: OptionKey, value: OptionValue) {
+        if let OptionValue::Physics(p) = value {
+            let players = u8::try_from(self.rules.player_count()).expect("at most eight players");
+            if self.session.is_none()
+                || !self.am_i_leader()
+                || !p.valid()
+                || p == self.shown_physics()
+                || (5 + players..=12).any(|scope| p.has_scope(scope))
+            {
+                return;
+            }
+            let pending = self.pending_physics.get_or_insert(PendingPhysics { wanted: p, remaining: 0, slots: None });
+            pending.wanted = p;
+            pending.remaining += 1;
+            if p.has_player_overrides() && pending.slots.is_none() {
+                pending.slots = Some(self.rules.match_ids());
+            }
+        }
         let key = key.wire_name();
         let value = match value {
             OptionValue::Bool(b) => OptionWire::Bool(b),
             OptionValue::Set(m) => OptionWire::Number(m.0),
             OptionValue::Wheel(o) => OptionWire::Wheel(o),
             OptionValue::Dodge(o) => OptionWire::Dodge(o),
+            OptionValue::Physics(o) => OptionWire::Physics(o),
             OptionValue::Count(n) => OptionWire::Number(u32::from(n)),
         };
-        self.send(ClientMessage::LobbySetOption { key: key.to_string(), value });
+        let slots = match value {
+            OptionWire::Physics(p) if p.has_player_overrides() => self.rules.match_ids(),
+            _ => Vec::new(),
+        };
+        self.send(ClientMessage::LobbySetOption { key: key.to_string(), value, slots });
     }
     pub fn add_bot(&mut self, team: usize, character: &str, skin: &str, difficulty: i32) {
         self.send(ClientMessage::LobbyAddBot {
@@ -722,7 +789,7 @@ impl NetLobby {
         self.send(ClientMessage::LobbyStartMatch { maps: Some(maps), shape });
     }
     pub fn set_ready(&mut self, on: bool) {
-        self.send(ClientMessage::LobbySetReady { on });
+        self.send(ClientMessage::LobbySetReady { on, revision: self.rules.revision });
     }
     /// (the port's own) Winner Stays On: the host core takes the sender out of the line (`on`) or back in.
     pub fn sit_out(&mut self, on: bool) {
@@ -819,6 +886,58 @@ mod tests {
                 ClientMessage::LobbyInvite { id: "b".into(), spectator: false },
             ]
         );
+    }
+
+    #[test]
+    fn a_slow_echo_preserves_the_next_physics_edit() {
+        let mut n = lobby();
+        n.rules.leader_id = "me".into();
+        let a = mvs_mutators::Physics { gravity: 50, ..Default::default() };
+        let b = mvs_mutators::Physics { size: 125, ..a };
+        let mut data = n.rules.data();
+        for p in [a, b, a, a] {
+            n.set_option(OptionKey::Physics, OptionValue::Physics(p));
+        }
+        assert_eq!(sent(&mut n).len(), 3);
+        for p in [a, b, a] {
+            data.revision += 1;
+            data.options.physics = p;
+            n.state("L", "options", &data, None, 0.);
+            assert_eq!(n.shown_physics(), a);
+        }
+        assert!(n.pending_physics.is_none());
+        // Only the final snapshot arrives for two changes which cancel each other.
+        for p in [b, a] {
+            n.set_option(OptionKey::Physics, OptionValue::Physics(p));
+        }
+        data.revision += 2;
+        n.state("L", "options", &data, None, 1.);
+        assert!(n.pending_physics.is_none());
+        n.set_option(OptionKey::Physics, OptionValue::Physics(b));
+        data.leader_id = "guest".into();
+        n.state("L", "teams", &data, None, 2.);
+        assert_eq!(n.shown_physics(), a);
+        n.close();
+        n.rules.leader_id = "me".into();
+        n.set_option(OptionKey::Physics, OptionValue::Physics(b));
+        assert!(n.pending_physics.is_none());
+    }
+
+    #[test]
+    fn only_a_changed_slot_order_invalidates_pending_player_edits() {
+        let mut n = lobby();
+        n.rules.leader_id = "me".into();
+        n.rules.teams[0].push(human("me"));
+        let base = mvs_mutators::Physics::default();
+        let scoped = base.with_scope(5, 0, mvs_mutators::Physics { gravity: 50, ..base });
+        n.set_option(OptionKey::Physics, OptionValue::Physics(scoped));
+        let mut data = n.rules.data();
+        data.teams[0][0].icon = "icon".into();
+        n.state("L", "teams", &data, None, 0.);
+        assert_eq!(n.shown_physics(), scoped);
+        data.teams[1].push(human("guest"));
+        n.state("L", "joined", &data, None, 1.);
+        assert!(n.pending_physics.is_none());
     }
 
     fn human(id: &str) -> LobbyPlayer {

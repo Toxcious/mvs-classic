@@ -467,7 +467,7 @@ pub fn begin_frame_input(w: &mut World, f: FighterId, inp: InputState) {
         // The 0.03 s Delay resumes (11960): with lives and SpawnInvulnerabilityTime > 0,
         // EnableInvulnerabilityFlashLocal(true) (DodgedSuccessfully false), HasSpawnInvulnerability, then
         // Delay(SpawnInvulnerabilityTime) resumes at CancelInvuln(false) (11944).
-        if left == math::round(C::SPAWN_INVULN * 60.0) {
+        if left == fighter::match_side::protection_frames(w) - math::round(C::SPAWN_INVULN_DELAY * 60.0) {
             let fm = w.fighter_mut(f);
             fm.invuln.has_spawn_invuln = true;
             fm.evade.dodged_successfully = false;

@@ -68,7 +68,7 @@ fn a_free_for_all_starts_only_on_the_maps_the_leaders_game_sends() {
     let maps = json!(["map_m011_small", "map_m011_largenoplat"]);
     say(&mut core, &a, json!({ "t": "lobby.setMaps", "maps": maps }), 0.0);
     for p in [&a, &b] {
-        say(&mut core, p, json!({ "t": "lobby.setReady", "on": true }), 0.0);
+        say(&mut core, p, common::ready(&p.log), 0.0);
     }
     // a member's start, and a leader's whose list holds no enabled map: refused
     say(&mut core, &b, json!({ "t": "lobby.startMatch", "maps": ["map_m011_largenoplat"] }), 0.0);

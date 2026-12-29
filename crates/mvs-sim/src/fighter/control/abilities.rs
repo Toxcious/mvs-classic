@@ -235,7 +235,10 @@ pub fn use_ability(w: &mut World, f: FighterId, slot: i32) {
             || (s.ammo_max > 0.0 && crate::sandbox::combat::cooldown_scale(w, f, slot) == 0.0);
         (crate::sandbox::combat::duration(w, f, slot, base), infinite)
     } else {
-        (base, false)
+        // The two room switches are independent. Negative timers wait for a game event
+        // (e.g. a thrown object returning) and must not fire a completion here.
+        let rules = crate::world::physics::settings(w, f);
+        (if rules.instant_cooldowns && base > 0.0 { 0.0 } else { base }, rules.unlimited_ammo)
     };
     set_ability_cooldown(w, f, slot, active);
     // TriggerAbilityTimers @159
@@ -429,6 +432,10 @@ pub fn set_temporary_ability_cooldown(
 
 /// The tail of SetTemporaryAbilityCooldownOnAuthority and SetAbilityCooldownOnAuthority.
 pub(super) fn finish_set_cooldown(w: &mut World, f: FighterId, slot: i32, remaining: Real, apply_mult: bool) {
+    if crate::world::physics::settings(w, f).instant_cooldowns && remaining > 0.0 {
+        edit_timer(w, f, slot, 0.0);
+        return;
+    }
     let remaining = if w.sandbox.is_some() && remaining > 0.0 {
         let sec = crate::sandbox::combat::duration(w, f, slot, remaining);
         if sec == 0.0 {
@@ -644,6 +651,14 @@ fn start_reload(w: &mut World, f: FighterId, slot: i32, sec: Real) {
 /// CountRefreshedPerCooldown, true): the ammo (clamped), ui_ability_ammo (PF_Post_Global_Event), and with a positive
 /// ammo cooldown (GetMaxAmmoCooldown) SetAmmoCooldown(it while below MaxCount, else 0).
 pub fn tick_abilities(w: &mut World, f: FighterId) {
+    // Include slots that spawn partly empty and explicit writes by character scripts.
+    let rules = crate::world::physics::settings(w, f);
+    if rules.unlimited_ammo {
+        keep_ammo(w, f);
+    }
+    // Advance the timer instead of changing its duration, so buffs that rescale a running
+    // cooldown never apply the room speed twice. Ammo has its own reload timer.
+    let step = crate::world::physics::scale(1.0, rules.cooldown_speed);
     w.fighter_mut(f).abilities.in_ability_timers = true;
     // (forEach visits the slots there at its start.)
     for k in 0..slot_count(w, f) {
@@ -652,7 +667,7 @@ pub fn tick_abilities(w: &mut World, f: FighterId) {
         }
         let Some(s) = slot_mut(w, f, k) else { continue };
         if s.cd_frames > 0.0 {
-            s.cd_frames -= 1.0;
+            s.cd_frames = js::max(0.0, s.cd_frames - step);
             if s.cd_frames == 0.0 {
                 ability_cooldown_complete(w, f, k);
             }
@@ -707,6 +722,9 @@ pub(super) fn restart_ammo(w: &mut World, f: FighterId, k: i32, a: &AbilityRow) 
 /// ui_ability_ammo; with restart and a positive GetMaxAmmoCooldown, SetAmmoCooldown(it while below MaxCount, else 0)
 /// (@4556-4827); the UI update.
 pub fn update_ability_ammo(w: &mut World, f: FighterId, slot: i32, change: Real, restart: bool) {
+    if change < 0.0 && crate::world::physics::settings(w, f).unlimited_ammo {
+        return;
+    }
     if w.sandbox.is_some()
         && (crate::sandbox::combat::locked(w, f, slot)
             || (change < 0.0 && crate::sandbox::settings(w, f).infinite_ammo))
@@ -771,7 +789,11 @@ pub fn update_ability_cooldown(w: &mut World, f: FighterId, slot: i32, increase:
         } else {
             0
         };
-        let v = next(s.cooldown, s.cd_frames, s.active_cd);
+        let v = if crate::world::physics::settings(w, f).instant_cooldowns {
+            0.0
+        } else {
+            next(s.cooldown, s.cd_frames, s.active_cd)
+        };
         set_ability_cooldown(w, f, slot, v);
         if v == 0.0 && prev > 0 {
             ability_cooldown_complete(w, f, slot);
