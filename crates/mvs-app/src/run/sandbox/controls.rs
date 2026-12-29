@@ -33,6 +33,7 @@ pub(super) struct Controls {
     direction: Option<Input>,
     cursor: Option<[f32; 2]>,
     end: bool,
+    menu_tap: bool,
     build: build::Gestures,
     pad_cursor: cursor::Cursor,
 }
@@ -173,10 +174,20 @@ impl Controls {
             menu.pad = false;
         }
         let old = self.previous.replace(down).unwrap_or(down);
-        let pressed = down & !old;
+        let mut pressed = down & !old;
         let chord = down & CHORD == CHORD;
         self.dragging &= menu.placing;
         let emergency = self.emergency(chord || reset, dt);
+        // Opening the pause menu hands polling to the Lab. Wait for Menu up
+        // during play so View can join the reset chord on a later poll.
+        if editing || chord || emergency || raw.pad.is_none() {
+            self.menu_tap = false;
+        } else if pressed & MENU != 0 {
+            self.menu_tap = true;
+            pressed &= !MENU;
+        } else if down & MENU == 0 && std::mem::take(&mut self.menu_tap) {
+            pressed |= MENU;
+        }
         // The chord consumes button releases. Cancel a held drag before
         // clearing its gesture, even if the player lets go before reset.
         if menu.build.active && menu.build.dragging && chord && old & CHORD != CHORD && !emergency {
@@ -264,6 +275,12 @@ impl Controls {
                     events.push(Input::Release)
                 }
                 MenuInput::MouseButton { button: 2, down: true } if editing => events.push(Input::Back),
+                MenuInput::Wheel { notches } if !editing && notches.is_finite() && notches != 0. => {
+                    let key = if notches > 0. { "MouseScrollUp" } else { "MouseScrollDown" };
+                    if self.open_key(menu, key) {
+                        events.push(Input::Toggle);
+                    }
+                }
                 MenuInput::Wheel { notches } if menu.open && !menu.placing && notches.is_finite() => {
                     // Retain fractional notches from touchpads and high-resolution wheels.
                     let delta = (notches as f32) * 60.;
@@ -597,6 +614,20 @@ mod tests {
     }
 
     #[test]
+    fn wheel_binding_opens_the_editor_then_scrolls_the_page() {
+        let mut menu = SandboxMenu::default();
+        let mut c = Controls::default();
+        let mut b = Bindings::new(&Default::default());
+        b.add_action_mapping("Lab Tools-P0", "MouseScrollDown");
+        c.bind(&b, &mut menu);
+        let wheel = |notches| FrameIn { menu: vec![MenuInput::Wheel { notches }], ..Default::default() };
+        assert!(c.events(&mut menu, &wheel(1.), 0.016, false).is_empty());
+        assert_eq!(c.events(&mut menu, &wheel(-0.5), 0.016, false), [Input::Toggle]);
+        menu.open = true;
+        assert_eq!(c.events(&mut menu, &wheel(-0.5), 0.016, false), [Input::Scroll(-30.)]);
+    }
+
+    #[test]
     fn rebinding_lab_tools_to_confirm_preserves_menu_navigation() {
         let mut menu = SandboxMenu::default();
         let mut c = Controls::default();
@@ -651,9 +682,15 @@ mod tests {
                 ..Default::default()
             };
             c.resume_lab(0);
-            assert_eq!(c.events(&mut menu, &start, 0.016, false), [Input::Back]);
+            if open {
+                assert_eq!(c.events(&mut menu, &start, 0.016, false), [Input::Back]);
+            } else {
+                assert!(c.events(&mut menu, &start, 0.016, false).is_empty());
+                assert_eq!(c.events(&mut menu, &buttons(0), 0.016, false), [Input::Back]);
+            }
             c.resume_lab(MENU);
             assert!(c.events(&mut menu, &start, 0.016, false).is_empty());
+            assert!(c.events(&mut menu, &buttons(0), 0.016, false).is_empty());
         }
     }
 
@@ -846,6 +883,30 @@ mod tests {
     }
 
     #[test]
+    fn build_controls_take_priority_over_an_overlapping_opener() {
+        use mvs_ui::menu::screens::sandbox::BuildInput as Build;
+        let mut c = Controls::default();
+        c.resume_lab(0);
+        let mut menu = SandboxMenu::default();
+        let mut b = Bindings::new(&Default::default());
+        b.add_action_mapping("Lab Tools-P0", "R");
+        b.add_action_mapping("Lab Tools-P0", PAD_BUTTONS[5]);
+        c.bind(&b, &mut menu);
+        let r = keys(&[("R", true)]);
+        let rb = buttons(1 << 5);
+        assert_eq!(c.events(&mut menu, &r, 0.016, false), [Input::Toggle]);
+        assert_eq!(c.events(&mut menu, &rb, 0.016, false), [Input::Toggle]);
+        menu.open = true;
+        menu.build.active = true;
+        assert_eq!(c.events(&mut menu, &r, 0.016, false), [Input::Build(Build::Rotate)]);
+        assert_eq!(c.events(&mut menu, &rb, 0.016, false), [Input::Build(Build::Rotate)]);
+        c.events(&mut menu, &buttons(0), 0.016, false);
+        menu.build.picker = Some(menu.build.kind);
+        assert!(c.events(&mut menu, &rb, 0.016, false).is_empty());
+        assert_ne!(menu.build.picker, Some(menu.build.kind));
+    }
+
+    #[test]
     fn build_picker_consumes_confirmation_and_leaves_zoom_alone() {
         use mvs_sim::sandbox::build::Kind;
         use mvs_ui::menu::screens::sandbox::BuildInput as Build;
@@ -894,6 +955,19 @@ mod tests {
         assert_eq!(c.events(&mut menu, &FrameIn::default(), RESET_SECONDS, true), [Input::Reset]);
         assert!(c.events(&mut menu, &release, 0.016, false).is_empty());
         assert_eq!(c.events(&mut menu, &buttons(CHORD), RESET_SECONDS, false), [Input::Reset]);
+    }
+
+    #[test]
+    fn reset_chord_accepts_either_button_first_without_pausing() {
+        for first in [MENU, VIEW] {
+            let mut c = Controls::default();
+            let mut menu = SandboxMenu::default();
+            c.resume_lab(0);
+            assert!(c.events(&mut menu, &buttons(first), 0.016, false).is_empty());
+            assert_eq!(c.events(&mut menu, &buttons(CHORD), RESET_SECONDS, false), [Input::Reset]);
+            assert!(c.events(&mut menu, &buttons(MENU), 0.016, false).is_empty());
+            assert!(c.events(&mut menu, &buttons(0), 0.016, false).is_empty());
+        }
     }
 
     #[test]

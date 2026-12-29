@@ -782,7 +782,9 @@ impl Devices {
     /// Lab Tools may resume on a held attack or jump binding. Neither an OS repeat
     /// nor a later gamepad poll should turn the held control into another press.
     pub(crate) fn resume_sandbox(&mut self) {
-        if !self.lab_keyboard_reserved() {
+        // A guest keyboard can open the menu after the host pad disconnects.
+        // Its fighter still holds the keys and needs to see their releases.
+        if !self.lab_guests.as_ref().is_some_and(|g| g.keyboard_reserved) {
             self.sandbox_keys.clone_from(&self.keys_down);
         }
         self.sandbox_pad = match self.scripted {
@@ -1541,6 +1543,9 @@ mod tests {
         assert!(!guest.jump && guest.attack && guest.x < 0.);
         d.set_pads([None; pad::SLOTS]);
         assert!(!d.lab_keyboard_reserved(), "escape route when the host pad disconnects");
+        d.resume_sandbox();
+        d.key("A", false);
+        assert_eq!(d.device(2).unwrap().read().x, 0., "the guest can release a direction in the editor");
         d.set_pads([None, pressed(0), None, pressed(0)]);
         assert!(d.lab_keyboard_reserved());
         assert_eq!(d.lab_guest_device(false), Some(LabGuest::Pad(3)));

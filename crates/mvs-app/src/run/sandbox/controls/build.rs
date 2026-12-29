@@ -52,7 +52,8 @@ impl Gestures {
         }
     }
 
-    fn key(&mut self, key: &str, down: bool, repeat: bool, out: &mut Vec<Input>) {
+    /// Only a fresh press unused by Build may toggle the editor.
+    fn key(&mut self, key: &str, down: bool, repeat: bool, out: &mut Vec<Input>) -> bool {
         match key {
             "LeftControl" => self.ctrl[0] = down,
             "RightControl" => self.ctrl[1] = down,
@@ -67,7 +68,7 @@ impl Gestures {
                     "Right" => Build::Nudge([1, 0]),
                     "Equals" | "Add" => Build::Zoom(1.),
                     "Hyphen" | "Subtract" => Build::Zoom(-1.),
-                    _ if repeat => return,
+                    _ if repeat => return true,
                     "R" => Build::Rotate,
                     "Delete" => Build::Delete,
                     "G" => Build::Snap,
@@ -78,10 +79,13 @@ impl Gestures {
                         self.duplicate = true;
                         Build::Duplicate
                     }
-                    _ => return,
+                    // Panning and picking are handled separately.
+                    "W" | "A" | "S" | "D" | "Tab" | "Q" | "E" => return true,
+                    _ => return false,
                 }));
             }
         }
+        true
     }
 
     fn resize(&mut self, pressed: u32, down: u32, dt: f64, menu: &mut SandboxMenu, out: &mut Vec<Input>) {
@@ -148,9 +152,6 @@ impl Controls {
             match event {
                 MenuInput::Key { key, down: true, repeat, .. } => {
                     menu.pad = false;
-                    if !repeat && self.open_key(menu, key) && key != "Enter" {
-                        return self.leave_build(menu, Input::Toggle);
-                    }
                     match key {
                         "Escape" | "Tab" if !repeat => return self.leave_build(menu, Input::Back),
                         "Enter" | "SpaceBar" if !repeat => {
@@ -160,6 +161,7 @@ impl Controls {
                         "Left" | "A" | "Q" => kind = BuildView::cycle(kind, -1),
                         "Right" | "D" | "E" => kind = BuildView::cycle(kind, 1),
                         "Up" | "Down" if !repeat => kind = BuildView::cycle(kind, 6),
+                        _ if !repeat && self.open_key(menu, key) => return self.leave_build(menu, Input::Toggle),
                         _ => {}
                     }
                 }
@@ -205,7 +207,7 @@ impl Controls {
         if pressed & (2 | VIEW | MENU) != 0 {
             return self.leave_build(menu, Input::Back);
         }
-        if pressed & self.open_buttons(menu) & !(super::DPAD | 1) != 0 {
+        if pressed & self.open_buttons(menu) & !(super::DPAD | 1 | (3 << 4)) != 0 {
             return self.leave_build(menu, Input::Toggle);
         }
         if choose || pressed & 1 != 0 {
@@ -274,9 +276,6 @@ impl Controls {
                         if key == "Escape" {
                             return self.leave_build(menu, Input::Back);
                         }
-                        if self.open_key(menu, key) && key != "Enter" {
-                            return self.leave_build(menu, Input::Toggle);
-                        }
                     }
                     if can_pick && self.build.drawing.is_none() && down && !repeat {
                         match key {
@@ -286,7 +285,9 @@ impl Controls {
                             _ => {}
                         }
                     }
-                    self.build.key(key, down, repeat, &mut out);
+                    if !self.build.key(key, down, repeat, &mut out) && self.open_key(menu, key) {
+                        return self.leave_build(menu, Input::Toggle);
+                    }
                 }
                 MenuInput::MouseMove { x, y } => {
                     if let Some(p) = self.move_pointer(menu, x, y) {
@@ -299,7 +300,7 @@ impl Controls {
                 MenuInput::MouseButton { button, down } => {
                     if down {
                         menu.pad = false;
-                        if button > 0 && self.open_key(menu, mouse_button_key(button)) {
+                        if button > 2 && self.open_key(menu, mouse_button_key(button)) {
                             return self.leave_build(menu, Input::Toggle);
                         }
                         if can_pick && self.build.drawing.is_none() && button == 1 {
@@ -338,8 +339,8 @@ impl Controls {
         if pressed & (2 | MENU) != 0 {
             return self.leave_build(menu, Input::Back);
         }
-        // Keep confirm and the D-pad available even if they also open the editor.
-        if pressed & self.open_buttons(menu) & !(super::DPAD | 1) != 0 {
+        // Every button except the right stick press has a Build action.
+        if pressed & self.open_buttons(menu) & (1 << 11) != 0 {
             return self.leave_build(menu, Input::Toggle);
         }
         if pressed & 1 != 0 {

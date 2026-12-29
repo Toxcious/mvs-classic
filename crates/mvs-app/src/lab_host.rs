@@ -429,9 +429,16 @@ impl LabHost {
         self.match_set_pause(sh, true, out);
     }
 
+    /// Track the device during play, including Lab Tools frames that never reach the pause menu.
+    pub(crate) fn frame_input(&mut self, sh: &mut Shell) -> (FrameIn, bool, bool, bool) {
+        let input = self.poll_input(sh);
+        self.keyboard_host = input.0.keyboard_host(self.keyboard_host, self.active());
+        input
+    }
+
     /// Only P1 owns the menus. Reserve the guests' pads before choosing a host
     /// on a disconnect, even during the delay before a roster edit takes effect.
-    pub(crate) fn frame_input(&mut self, sh: &mut Shell) -> (FrameIn, bool, bool, bool) {
+    fn poll_input(&mut self, sh: &mut Shell) -> (FrameIn, bool, bool, bool) {
         sh.devices.reserve_lab_devices(self.menu.session.guest_devices());
         let window = sh.window.take_menu_input();
         let Some(s) = &mut sh.script else {
@@ -523,7 +530,6 @@ impl LabHost {
             hub.queued() || hub.lab_queue().is_some()
         });
         self.menu.session.set_sandbox_access(queued, world.depth3d.is_some());
-        self.keyboard_host = input.keyboard_host(self.keyboard_host, was_active);
         self.menu.session.available_guest_device = sh.devices.lab_guest_device(self.keyboard_host);
         // The Lab's pause is instant (AllowInstantPause: mode type Training, PC @110-241): on the press of the first
         // pad's Special Right.
@@ -936,6 +942,26 @@ fn the_lab_never_gives_away_the_controller_that_just_confirmed() {
     assert!(!input.keyboard_host(true, true));
     input.pad = Some(MenuPad { axes: [0., -0.75, 0., 0.], ..Default::default() });
     assert!(!input.keyboard_host(true, false));
+}
+
+#[cfg(test)]
+#[test]
+fn the_lab_keeps_the_keyboard_used_before_opening_the_menu() {
+    use crate::input::{Devices, pad::PadState};
+    use mvs_ui::menu::training_config::LabGuest;
+    let mut devices = Devices::default();
+    devices.reserve_lab_devices([]);
+    devices.script_pads(Some(PadState::default()));
+    devices.poll();
+    let mut input = FrameIn { pad: Some(MenuPad::default()), ..Default::default() };
+    let mut host = false;
+    for key in ["A", "Escape"] {
+        input.menu = vec![MenuInput::Key { key, down: true, repeat: false, player: 0, keyboard: 0 }];
+        host = input.keyboard_host(host, false);
+    }
+    input.menu = vec![MenuInput::MouseButton { button: 0, down: true }];
+    host = input.keyboard_host(host, true);
+    assert_eq!(devices.lab_guest_device(host), Some(LabGuest::Pad(0)));
 }
 
 /// latentFrames(s) as a whole count of ticks.
