@@ -343,17 +343,22 @@ impl Frame<'_, '_> {
         let pad = self.cx.view.manager.last_interaction_type[0] == 0;
         let title = self.beta(beta_text::SETTINGS);
         self.prompt(settings, if pad { "View" } else { "Tab" }, pad, &title, 180., WHITE);
-        // Keep the divider quiet until a player needs to resolve something.
         self.label([56., 483., 94., 60.], &words::count(n, cap), 28., WHITE);
         for j in 0..cap {
             self.plate([164. + j as f64 * 18., 502., 13., 22.], if j < n { col(MINT) } else { col(0x415572) });
         }
-        let start = 180. + cap as f64 * 18.;
+        let mut start = 180. + cap as f64 * 18.;
+        // A guest can join even when every visible card is taken. CPUs use cards but no player pointers.
+        if n < cap && self.board.pointers.contains(&None) {
+            self.image([start, 492., 42., 42.], Some("ui_icons_controller"), col(MINT));
+            let join = self.beta(beta_text::JOIN);
+            self.label([start + 48., 483., 322., 60.], &join, 29., WHITE);
+            start += 388.;
+        }
         let end = if n < cap { 1500. } else { 1860. };
         let status = self.board.status.as_str();
         let line = alpha(col(0x97cfff), 0.35);
-        let join_on_card = status == crate::menu::custom_text::local_lobby::ADD && n < self.board.seats.len();
-        if status.is_empty() || join_on_card {
+        if status.is_empty() || status == crate::menu::custom_text::local_lobby::ADD {
             self.image([start, 513., end - start, 2.], None, line);
         } else {
             self.label([start, 483., end - start, 60.], status, 29., col(GOLD));
@@ -491,10 +496,9 @@ impl Frame<'_, '_> {
         let shade = self.image([x, y, w, 110.], Some(RAMP), col(0x030a20));
         wd(self.cx, shade).transform.angle = 180.;
         if vacant {
-            self.plate([x + w / 2. - 42., y + 92., 84., 79.], alpha(col(0x07132d), 0.64));
-            self.label([x + 12., y + 60., w - 24., 137.], "+", 88., col(MINT));
-            let join = self.beta(beta_text::JOIN);
-            self.label([x + 10., y + 202., w - 20., 48.], &join, 28., WHITE);
+            let (cx, cy) = (x + w / 2., y + 156.);
+            self.plate([cx - 42., cy - 40., 84., 80.], alpha(col(0x07132d), 0.64));
+            self.image([cx - 28., cy - 28., 56., 56.], Some("ui_icons_plus"), col(MINT));
             self.button([x + w * 0.16, y + 286., w * 0.68, 57.], words::ADD_CPU, Action::Kind(i));
         } else {
             let hot = self.target(body, Action::Portrait(i));
