@@ -78,6 +78,8 @@ pub struct Window {
     keys: KeyRecord,
     /// The window lost the keyboard since the last `take_blur`.
     blurred: bool,
+    /// Last loss of keyboard focus, even if the window was active again by the end of the frame.
+    pub(crate) last_blur: Option<std::time::SystemTime>,
     /// The menus' input since the last `take_menu_input`, in the order it came.
     menu_input: Vec<MenuInput>,
     mode: WindowMode,
@@ -352,6 +354,7 @@ impl Window {
                 win,
                 keys: KeyRecord::default(),
                 blurred: false,
+                last_blur: None,
                 menu_input: Vec::new(),
                 mode: if matches!(placement, Placement::FullScreen) {
                     WindowMode::WindowedFullscreen
@@ -419,6 +422,7 @@ impl Window {
                 Msg::Blur => {
                     self.keys.held.clear();
                     self.blurred = true;
+                    self.last_blur = Some(std::time::SystemTime::now());
                     devices.blur();
                 }
                 Msg::Size(s) => {

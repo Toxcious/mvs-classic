@@ -716,6 +716,8 @@ impl App {
         self.shell.devices.load_controllers(&self.shell.settings.controllers);
         // (a scripted run's frames: the online client's clock, 60 a second)
         let mut frames = 0u32;
+        let mut window_mode = self.shell.window.mode();
+        let mut focus = None;
         // (back in the menus after a match: the frames until what the match left is let go)
         let mut trim_in: Option<u32> = None;
         let bench_line = |shell: &Shell| {
@@ -733,6 +735,23 @@ impl App {
                 self.state.leave(&mut self.shell)?;
                 bench_line(&self.shell);
                 return Ok(());
+            }
+            // A resize or the first frame back can itself fail. Record changes before touching the back buffer.
+            let window = &self.shell.window;
+            if resized.is_some() || window.mode() != window_mode {
+                window_mode = window.mode();
+                crate::crash::context::set_window(window.size, window_mode);
+            }
+            let state = if window.minimized() {
+                "minimized"
+            } else if window.foreground() {
+                "foreground"
+            } else {
+                "background"
+            };
+            if focus != Some((state, window.last_blur)) {
+                crate::crash::context::set_focus(state, window.last_blur);
+                focus = Some((state, window.last_blur));
             }
             if let Some(size) = resized {
                 self.shell.resize(size)?;

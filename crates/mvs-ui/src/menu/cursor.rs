@@ -372,6 +372,10 @@ impl Cursor {
             return;
         }
         let [w, h] = cx.view.size();
+        // Keep the last position while a resize leaves no room between the two cursor margins.
+        if f64::from(w.min(h)) < 2.0 * EDGE {
+            return;
+        }
         let dpi = cx.view.dpi;
         // Deviation: the build moves from the pointer's whole pixel (GetMousePosition) each tick, so a move under half
         // a pixel is lost: at a high frame rate the pointer stalls over a button (friction) and runs fast off one.

@@ -83,7 +83,7 @@ pub fn game_log_prev(data: &Path) -> PathBuf {
 struct Context {
     program: Program,
     /// The lines in the order each was first set, by key: `system`, `gpu`, `driver`, `window`, `mods`, `online`,
-    /// `screen`.
+    /// `screen`, `focus`.
     lines: Vec<(&'static str, String)>,
     mods_on: bool,
 }

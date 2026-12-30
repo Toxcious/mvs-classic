@@ -20,6 +20,18 @@ pub fn set_window(size: [u32; 2], mode: WindowMode) {
     super::set_line("window", window_line(size, mode));
 }
 
+/// The state seen after pumping events and the last loss of focus, which can fall between two frames.
+pub(crate) fn set_focus(state: &str, last_blur: Option<std::time::SystemTime>) {
+    use crate::import::serve::iso_utc;
+
+    let at = iso_utc(std::time::SystemTime::now());
+    let mut line = format!("{state} at {at}");
+    if let Some(lost) = last_blur {
+        line += &format!(", last focus loss {}", iso_utc(lost));
+    }
+    super::set_line("focus", line);
+}
+
 /// The mods' line of the store `store`: its layer's paks.
 pub fn set_store(store: &mvs_store::Store) {
     let names: Vec<String> =

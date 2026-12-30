@@ -275,6 +275,17 @@ fn the_stick_cursor_moves_the_os_pointer() {
     }
     let [x, y] = last.expect("the stick moved the cursor");
     assert!(x > 420.0 && y == 300.0, "to the right: {x}, {y}");
+
+    // A window can briefly be too small for the cursor's margins. Keep its position until it fits again.
+    for size in [[160, 1], [19, 160]] {
+        s.view.resize(size);
+        frame(&mut s, &mut e, &[pad], &mut t);
+        assert_eq!(e.pointer.take_warp(), None);
+        assert_eq!(e.pointer.at, last);
+    }
+    s.view.resize([1920, 1080]);
+    frame(&mut s, &mut e, &[pad], &mut t);
+    assert!(e.pointer.take_warp().is_some(), "the stick moves the cursor again after restore");
 }
 
 /// The main menu party partner's click target (BP_SocialMenu_3's WBP_3dClick, placed as a screen rectangle): a click

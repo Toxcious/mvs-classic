@@ -102,6 +102,8 @@ pub struct Window {
     keys: KeyRecord,
     /// The window lost the keyboard since the last `take_blur`.
     blurred: bool,
+    /// Last loss of keyboard focus, even if the window was active again by the end of the frame.
+    pub(crate) last_blur: Option<std::time::SystemTime>,
     /// The menus' input since the last `take_menu_input`, in the order it came.
     menu_input: Vec<MenuInput>,
     mode: WindowMode,
@@ -428,6 +430,7 @@ impl Window {
                 size,
                 keys: KeyRecord::default(),
                 blurred: false,
+                last_blur: None,
                 menu_input: Vec::new(),
                 mode,
                 windowed: size,
@@ -503,6 +506,7 @@ impl Window {
                     self.release_cursor();
                     self.keys.held.clear();
                     self.blurred = true;
+                    self.last_blur = Some(std::time::SystemTime::now());
                     devices.blur();
                 }
                 Msg::DeviceArrived => devices.pads_mut().device_arrived(),
@@ -1072,7 +1076,8 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             }
             return LRESULT(0);
         }
-        WM_SIZE => {
+        // A minimized window keeps its last drawable size. MAXHIDE and MAXSHOW refer to another window.
+        WM_SIZE if matches!(wparam.0 as u32, SIZE_RESTORED | SIZE_MAXIMIZED) => {
             let w = (lparam.0 & 0xffff) as u32;
             let h = ((lparam.0 >> 16) & 0xffff) as u32;
             push(Msg::Size([w, h]));
