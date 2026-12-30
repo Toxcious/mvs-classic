@@ -15,8 +15,6 @@ const KINDS = new Set([
   'c', 'h', 'mk', 'cin', 'hin', 'dat',
   // the launcher's fonts and the app's icons
   'ttf', 'ico', 'png',
-  // the README's screenshots
-  'jpg',
   // the port's own shaders compiled for Linux, which has no D3DCompile
   'dxbc',
   // the Expert bot's trained network (our own weights) and the scripts that train it
@@ -26,8 +24,8 @@ const KINDS = new Set([
 ]);
 // Files with no extension the repo holds, by name.
 const NAMES = new Set(['LICENSE', 'NOTICE', 'README', 'Jamfile', 'commit-msg', '.gitignore', '.gitattributes']);
-// Pictures only where the app and the README keep theirs.
-const PICTURES = /^(docs\/images\/|crates\/[^/]+\/res\/)/;
+// Pictures only where the app keeps its own.
+const PICTURES = /^crates\/[^/]+\/res\//;
 // Reproducible outputs from the adjacent Rust sources and the Rivet and Squall generators.
 // Keep the size check and never admit arbitrary mod assets by extension.
 const LAB_EXAMPLES = new Set([
@@ -56,7 +54,7 @@ for (const f of files) {
   const ext = dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
   if (!LAB_EXAMPLES.has(f) && !STAGE_FILES.has(f)) {
     if (!(KINDS.has(ext) || NAMES.has(base) || base.startsWith('LICENSE-'))) bad.push(`${f}: not a kind of file the repo holds`);
-    else if ((ext === 'png' || ext === 'jpg') && !PICTURES.test(f)) bad.push(`${f}: a picture outside docs/images and the crates' res`);
+    else if (ext === 'png' && !PICTURES.test(f)) bad.push(`${f}: a picture outside the crates' res`);
   }
   const size = fs.statSync(f).size;
   if (size > LIMIT) bad.push(`${f}: ${size} bytes, over the ${LIMIT} byte limit`);

@@ -51,8 +51,8 @@ These rules hold for anyone changing the code, by hand or with an agent.
 ## Never commit the game's material
 - The repo holds code, tools and notes only. Players bring their own copy of the beta and the game reads it only
   through the import into the store. Nothing the build supplies is committed, served or bundled: assets, data
-  tables, decoded dumps, translated shader code, text, keys, captures, recordings or fixtures made from it. The one
-  exception is the README's screenshots of the running game (`docs/images/`).
+  tables, decoded dumps, translated shader code, text, keys, captures, screenshots, recordings or fixtures
+  made from it.
 - Code may hold what a decompiled source would: names (classes, assets, montages, widgets), numeric constants and
   logic ported from the build. Text a player reads (UI strings, Move List text) comes from the player's
   `Game.locres` at run time, never typed into the source; the words of the port's own features, which the beta has

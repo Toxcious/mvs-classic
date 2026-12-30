@@ -57,29 +57,6 @@ The port also has a few features of its own. None of them change the characters 
 - **Social.** A list of players who are online, invites, parties, and join links and short codes for
   custom lobbies.
 
-## Screenshots
-
-<p>
-  <a href="docs/images/main-menu.jpg"><img src="docs/images/main-menu.jpg" alt="The main menu" width="49%"></a>
-  <a href="docs/images/custom-games.jpg"><img src="docs/images/custom-games.jpg" alt="The custom games list" width="49%"></a>
-</p>
-
-<p>
-  <a href="docs/images/pre-match.jpg"><img src="docs/images/pre-match.jpg" alt="The pre-match screen" width="24%"></a>
-  <a href="docs/images/arcade.jpg"><img src="docs/images/arcade.jpg" alt="An Arcade match on Sky Arena" width="24%"></a>
-  <a href="docs/images/character-select.jpg"><img src="docs/images/character-select.jpg" alt="The character select" width="24%"></a>
-  <a href="docs/images/podium.jpg"><img src="docs/images/podium.jpg" alt="The podium after a match" width="24%"></a>
-</p>
-<p>
-  <a href="docs/images/lab.jpg"><img src="docs/images/lab.jpg" alt="The Lab" width="24%"></a>
-  <a href="docs/images/custom-lobby.jpg"><img src="docs/images/custom-lobby.jpg" alt="A custom game lobby" width="24%"></a>
-  <a href="docs/images/launcher.jpg"><img src="docs/images/launcher.jpg" alt="The launcher" width="24%"></a>
-  <a href="docs/images/launcher-setup.jpg"><img src="docs/images/launcher-setup.jpg" alt="Locating the open beta" width="24%"></a>
-</p>
-<p>
-  <a href="docs/images/launcher-build.jpg"><img src="docs/images/launcher-build.jpg" alt="Building the game" width="24%"></a>
-</p>
-
 ## What you need
 
 - **Windows 10 or 11, 64-bit**, with a graphics card that supports Direct3D 11
