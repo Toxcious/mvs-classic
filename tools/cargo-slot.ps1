@@ -15,7 +15,7 @@
 # The runs get their slots in the order they came, the user's own ahead of the rest. MVS_CARGO_LIMIT=<seconds> ends a
 # run that takes longer, with exit code 124. It counts from when the run has its slot, where a `timeout` around this
 # script counts the wait too and can end a run that never started.
-# It says so when the tree's target/ is over 40 GB (measured at most once an hour): tools/disk.ps1 cleans it.
+# It says so when the tree's target/ is over budget (measured at most every ten minutes): tools/disk.ps1 cleans it.
 $ErrorActionPreference = 'Stop'
 $limit = if ($env:MVS_CARGO_LIMIT) { [int]$env:MVS_CARGO_LIMIT } else { 0 }
 # SDL3 builds with CMake. Build Tools can bundle it even without the Visual Studio IDE or a PATH entry.
@@ -156,22 +156,29 @@ $roots = if (Test-Path -LiteralPath $disk) {
 }
 $top = if ($roots.Count -eq 3) { [IO.Path]::GetFullPath($roots[0]) }
 
-# The size of this tree's target/, kept in a file for an hour. Only a warning: a clean in the middle of someone's
+# The size of this tree's target/, kept in a file for ten minutes. Only a warning: a clean in the middle of someone's
 # work would take the exes they are comparing. Nothing here may stop the build.
 try {
     if ($top) {
         $sizeFile = Join-Path $dir ('size-' + ($top -replace '[^A-Za-z0-9]', '_') + '.txt')
-        if (-not (Test-Path $sizeFile) -or (Get-Item $sizeFile).LastWriteTime -lt (Get-Date).AddHours(-1)) {
+        if (-not (Test-Path $sizeFile) -or (Get-Item $sizeFile).LastWriteTime -lt (Get-Date).AddMinutes(-10)) {
             $size = & powershell -NoProfile -File $disk -SizeOf (Join-Path $top 'target')
             [System.IO.File]::WriteAllText($sizeFile, "$size")
         }
         $gb = [int][System.IO.File]::ReadAllText($sizeFile)
-        if ($gb -gt 40) {
-            [Console]::Error.WriteLine("cargo-slot: $top\target holds $gb GB, over the 40 GB limit. At your next stopping point run: powershell -NoProfile -File $disk -Clean -Tree $top")
+        $budget = if ((Join-Path $top '.git') -eq [IO.Path]::GetFullPath($roots[1])) { 25 } else { 15 }
+        if ($gb -gt $budget) {
+            [Console]::Error.WriteLine("cargo-slot: $top\target holds $gb GiB (goal $budget). Review at close-out: powershell -NoProfile -File $disk -Overview")
         }
     }
 } catch { [Console]::Error.WriteLine("cargo-slot: could not measure target/: $_") }
 
+# Keep interactive trace builds incremental. Instrumented coverage has its own output and receipt.
+if ($top -and $env:CARGO_TARGET_DIR -and $env:RUSTFLAGS -eq '-C instrument-coverage' -and
+    -not $env:CARGO_PROFILE_TRACE_INCREMENTAL -and
+    [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR) -eq (Join-Path $top 'target\coverage')) {
+    $env:CARGO_PROFILE_TRACE_INCREMENTAL = 'false'
+}
 $build = Get-BuildProfile
 $profileKey = $build.Key
 $profileKeys = @(Get-BuildKeys $profileKey)
