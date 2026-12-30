@@ -34,6 +34,7 @@ pub mod replay_bar;
 mod replay_ui;
 mod rule_markers;
 mod skill_shot;
+pub mod split;
 mod victory;
 mod wheel;
 pub mod world_widget;
@@ -748,7 +749,7 @@ fn project(cam: &Camera, size: [f64; 2], p: [f64; 3]) -> Option<[f64; 2]> {
     let v: [f64; 4] = std::array::from_fn(|j| t[0] * m[0][j] + t[1] * m[1][j] + t[2] * m[2][j] + m[3][j]);
     let c = &cam.view_to_clip;
     let clip: [f64; 4] = std::array::from_fn(|j| (0..4).map(|k| v[k] * c[k][j]).sum());
-    if clip[2] / clip[3] < 0.0 {
+    if clip[3] <= 0.0 || clip[2] / clip[3] < 0.0 {
         return None;
     }
     let (x, y) = (clip[0] / clip[3], clip[1] / clip[3]);
@@ -1080,6 +1081,11 @@ impl Hud {
     pub fn player_color(&self, player: usize) -> Option<Rgba> {
         let team = self.setup.players.get(player)?.team;
         self.team_colors.get(usize::from(team)).copied()
+    }
+
+    /// The portrait brush the scoreboard uses, including any change of fighter on respawn.
+    pub fn player_portrait(&self, player: usize) -> Option<&str> {
+        self.players.get(player)?.portrait.as_deref()
     }
 
     /// UI_Broker SetPauseHoldForPlayer(controller id, fraction) (PFGPlayerController ReceiveTick @166883): the
@@ -2487,20 +2493,36 @@ impl Hud {
 
     /// The frame's HUD elements.
     pub fn draw(&mut self, f: &HudFrame, fonts: &mut Fonts, out: &mut ElementList) {
+        self.draw_views(f, None, fonts, out);
+    }
+
+    /// Two spectator cameras share one set of HUD clocks, notifications, sounds and score.
+    pub fn draw_split(&mut self, f: &HudFrame, right: &Camera, fonts: &mut Fonts, out: &mut ElementList) {
+        self.draw_views(f, Some(right), fonts, out);
+    }
+
+    fn draw_views(&mut self, f: &HudFrame, right: Option<&Camera>, fonts: &mut Fonts, out: &mut ElementList) {
         let (now, real) = (f.hud_time, f.real);
         let size = [f64::from(f.size[0]), f64::from(f.size[1])];
         let dpi = dpi_scale(size[0], size[1]);
         let m = self.huds.len();
         let cam = f.camera;
-        let proj = |p: [f64; 3]| project(cam, size, p);
+        let views = split::Views::new(cam, right, f.size);
+        let proj = |p: [f64; 3]| views.project(p);
         self.drawn.clear();
-        if self.rule_markers.visible() {
-            self.rule_markers.draw(f, &self.clock_style(), fonts, out);
+        for (camera, panel) in views.panels() {
+            let from = out.elements.len();
+            if self.rule_markers.visible() {
+                self.rule_markers.draw(&HudFrame { camera, ..*f }, &self.clock_style(), fonts, out);
+            }
+            // Project all corners of a world widget in the same view (Finn's shops, Tom's pointer).
+            let at = |p| project(camera, size, p);
+            for (c, h) in self.chars.iter_mut().enumerate() {
+                self.drawn.extend(h.draw_world(fonts, out, dpi, &at).into_iter().map(|r| Part::Char(c, r)));
+            }
+            split::clip(out, from, panel, f.size);
         }
-        // World-space widget components, beneath the screen layer (Finn's shops, Tom's pointer).
-        for (c, h) in self.chars.iter_mut().enumerate() {
-            self.drawn.extend(h.draw_world(fonts, out, dpi, &proj).into_iter().map(|r| Part::Char(c, r)));
-        }
+        views.divider(out);
         for k in 0..m {
             if self.pawns[k].is_none() {
                 continue;

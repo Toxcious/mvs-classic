@@ -136,18 +136,20 @@ fn the_results_name_the_next_pair_until_the_rotation_ends() {
     results::podium_event(&mut s, &mut e.run(), &mut st, &NoPoints, "PodiumEvent", &[arg]);
     frame(&mut s, &mut e, 10);
     let shown = texts(&s, 19, "RotationNext");
-    for want in ["Ann", "Cy", "Di,  ", "Bo"] {
+    for want in ["Ann", "Cy", "Di", "Bo", "1", "2"] {
         assert!(shown.iter().any(|t| t == want), "{want:?} in {shown:?}");
     }
+    assert_eq!(texts(&s, 19, "RotationNextYou"), [mvs_ui::menu::custom_text::seats::YOU]);
     assert!(shown.iter().any(|t| t.eq_ignore_ascii_case("next game")), "the header in {shown:?}");
     assert!(!texts(&s, 19, "UI_DetailedText_VS_PM").is_empty(), "the beta's VS between the pair");
     // no stop to read: as it was; a new pair: the new one
     results::next_up(&mut s, &mut e.run(), &mut st, NextNews::Keep);
-    let new = NextUp { pair: [name("Ann", false), name("Di", false)], line: vec![name("Bo", true)] };
+    let new = NextUp { pair: [name("Ann", false), name("Bo", true)], line: vec![name("Di", false)] };
     results::next_up(&mut s, &mut e.run(), &mut st, NextNews::Show(new));
     frame(&mut s, &mut e, 2);
     let shown = texts(&s, 21, "RotationNext");
     assert!(shown.iter().any(|t| t == "Di") && !shown.iter().any(|t| t == "Cy"), "{shown:?}");
+    assert!(texts(&s, 21, "RotationNextPlayer").iter().any(|t| t == mvs_ui::menu::custom_text::seats::YOU));
     // the rotation ends: no line
     results::next_up(&mut s, &mut e.run(), &mut st, NextNews::Hide);
     frame(&mut s, &mut e, 2);

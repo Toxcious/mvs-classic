@@ -84,6 +84,14 @@ fn setup_detailed_text(t: &mut Tree, w: WidgetId, text: &str) {
     };
 }
 
+impl super::Hud {
+    /// The first DecrementCountdown cue (3) follows the full-screen versus card.
+    /// The countdown still occupies the top edge until GO clears.
+    pub fn countdown_covers_edge(&self, top: bool) -> bool {
+        self.countdown.as_ref().is_some_and(|c| top || c.count == 4)
+    }
+}
+
 /// UI_Countdown.
 #[derive(Debug)]
 pub struct Countdown {

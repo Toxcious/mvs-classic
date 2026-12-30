@@ -989,6 +989,17 @@ impl Scoreboard {
         Some([m.transform[4], m.transform[5], m.size[0] * m.transform[0], m.size[1] * m.transform[3]])
     }
 
+    /// (the port's own) An away badge sits just above the portrait's team stripe.
+    pub(super) fn away_rect(&self, player: usize) -> Option<[f64; 4]> {
+        let s = self.slots.get(player)?.as_ref()?;
+        let stripe = self.t.find_in(s.portrait.w, "colorBar");
+        if !crate::slate::visible_in_hierarchy(&self.t, stripe) {
+            return None;
+        }
+        let m = self.t.painted(stripe)?;
+        Some([m.transform[4], m.transform[5], m.size[0] * m.transform[0], m.size[1] * m.transform[3]])
+    }
+
     /// (the port's own) The Chaos Wheel strip follows the edge of the portrait facing the stage.
     /// Its x and width come from that edge. The y range includes visible labels and meters in its column.
     pub(super) fn portrait_strip(&self, player: usize) -> Option<([f64; 4], f64)> {

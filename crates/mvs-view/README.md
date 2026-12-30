@@ -21,6 +21,9 @@ Posing is render code, not sim: it may compute in `f32`, and is checked against 
    `RULES` tables; one file per character in `src/chars/`.
 8. `src/camera.rs` holds `MatchCamera`, the match camera and its shake. A player stage's active focus joins
    the tracker spheres. Its moving bounds update the framing and the camera clamp from the current World.
+9. `src/spectator.rs` derives a spectator's view from the live match camera and visible fighters.
+   Free camera takes the match position and lens once, then follows the viewer's input.
+   The match camera keeps tracking during a cut so the viewer can return to it at any frame.
 
 ## How it flows
 1. `ViewPoser::new_local` makes a view per fighter from the World and the store at the match's start.

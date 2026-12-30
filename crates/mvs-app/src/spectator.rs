@@ -1,20 +1,26 @@
-//! A spectator's match: the one label over it (UI_Spectator_Hotkeys: the leave key) on a screen of its own, taking
-//! the window's keys while the match runs. The match has no pause menu for a spectator (UI_Game makes none, and the
-//! online match has none).
+//! Spectator controls have their own input and paint pass. The original exit label owns
+//! the leave timer, including when a click in the camera controls starts it.
 
+use mvs_sim::World;
+use mvs_ui::hud::catch_up::Cover;
 use mvs_ui::menu::controller::MenuRun;
-use mvs_ui::menu::screens::spectator_hotkeys::{SpectatorLabel, add_spectator_hotkeys, remove_spectator_hotkeys};
+use mvs_ui::menu::screens::spectator_hotkeys::{self as dock, SpectatorLabel};
 use mvs_ui::menu::{MenuExit, MenuScreen, MenuView};
+use mvs_ui::spectator::Controls;
+use mvs_ui::spectator::stats::WatchPlayer;
 
 use crate::app::Shell;
 use crate::menu_audio::MenuAudio;
 use crate::pause::{menu_frame, menu_input, with_widget};
 use crate::{Error, Result};
 
-/// The leave label's screen over a spectator's match.
 pub struct SpectatorHost {
     screen: MenuScreen,
     label: SpectatorLabel,
+    pub controls: Controls,
+    pub players: Vec<WatchPlayer>,
+    map: Option<String>,
+    cover: Cover,
     /// The label was removed (the match ended).
     removed: bool,
 }
@@ -27,12 +33,20 @@ impl std::fmt::Debug for SpectatorHost {
 
 impl SpectatorHost {
     /// UI_Game's UI_Spectator_Hotkeys, added to a screen of its own and up.
-    pub fn new(sh: &mut Shell) -> Result<SpectatorHost> {
+    pub(crate) fn new(
+        sh: &mut Shell,
+        map: Option<String>,
+        #[cfg(feature = "custom-fighters")] packages: &crate::packages::Plan,
+    ) -> Result<SpectatorHost> {
         let size = sh.swap.size;
         let Shell { ui, settings, audio, music, window, .. } = sh;
         let u = ui.as_mut().ok_or_else(|| Error::Match("a spectator's match runs with the UI".into()))?;
         let mut view = MenuView::new(u.menu.clone(), u.text.clone(), size);
         crate::menus::give_parts(&mut view, u);
+        #[cfg(feature = "custom-fighters")]
+        if packages.active() {
+            packages.fill_menu_rows(u, &mut view);
+        }
         let mut sink =
             MenuAudio { audio, tick: music.tick, window: Some(crate::apply::window_info(window)), equip: None };
         let mut run = MenuRun {
@@ -45,19 +59,68 @@ impl SpectatorHost {
             pause: None,
             tutorial: None,
         };
-        // Unverified: the game's cursor stays off over a spectated match (the build's UI_Game has no cursor of its
-        // own there); the OS cursor shows.
+        let controls = Controls::new(u.watch, run.pointer);
         let mut screen = MenuScreen::without_cursor(view);
-        let label = add_spectator_hotkeys(&mut screen, &mut run);
+        // The menu still tracks the active device for the original label. Only Controls
+        // handles presses, so assigning a shortcut cannot also start the exit timer.
+        screen.pointer_only();
+        let label = dock::add_spectator_hotkeys(&mut screen, &mut run);
         screen.set_active(&mut run, true);
-        Ok(SpectatorHost { screen, label, removed: false })
+        Ok(SpectatorHost { screen, label, controls, players: Vec::new(), map, cover: Cover::default(), removed: false })
     }
 
-    /// One frame at the program's clock `now`, painted into the shell's element list: the window's menu input to the
-    /// label. True once the label's timer ran out and its transition faded out: the level is left.
-    pub fn frame(&mut self, sh: &mut Shell, now: f64) -> bool {
-        let input = menu_input(sh, !self.removed);
+    pub fn active(&self) -> bool {
+        !self.removed
+    }
+
+    /// The chat owns input while typing. The leave timer still advances.
+    pub fn frame(
+        &mut self,
+        sh: &mut Shell,
+        now: f64,
+        chat: bool,
+        progress: Option<f64>,
+        world: &World,
+        names: &[String],
+    ) -> bool {
+        let active = !self.removed && !chat;
+        let input = match &mut sh.script {
+            Some(s) => s.screen_input(),
+            None => menu_input(sh, active),
+        };
+        let size = sh.swap.size;
+        let bottom = sh.settings.ui.hud_position_bottom;
+        let catching_up = progress.is_some();
+        let contact = world.ko_zoom().is_some_and(|zoom| zoom.age < mvs_sim::world::KoZoom::CONTACT);
+        let exit = if active {
+            let count = if catching_up || contact { 0 } else { self.players.len() };
+            self.controls.frame(&input, now, count, |c, at| dock::hit(c, &self.players, size, bottom, at))
+        } else {
+            self.controls.suspend();
+            false
+        };
+        let leaving = with_widget(sh, &mut self.screen, None, None, |cx| {
+            self.cover.update(cx, progress, world, names, self.map.as_deref());
+            dock::update_spectator_label(cx, self.label, catching_up, exit)
+        })
+        .unwrap_or(false);
         let exit = menu_frame(sh, &mut self.screen, None, None, &input, now);
+        sh.window.set_cursor_hidden(!active || contact || catching_up || !self.controls.show_cursor());
+        if let Some(u) = &mut sh.ui {
+            u.watch = self.controls.preferences();
+            if active && (leaving || !catching_up) {
+                let frame = dock::WatchFrame {
+                    controls: &self.controls,
+                    players: &self.players,
+                    size,
+                    bottom,
+                    menu: &u.menu,
+                    text: &u.text,
+                    leaving,
+                };
+                dock::draw(&frame, &mut u.menu_fonts, &mut u.list);
+            }
+        }
         matches!(exit, Some(MenuExit::OpenLevel { .. }))
     }
 
@@ -68,6 +131,6 @@ impl SpectatorHost {
         }
         self.removed = true;
         let label = self.label;
-        with_widget(sh, &mut self.screen, None, None, |cx| remove_spectator_hotkeys(cx, label));
+        with_widget(sh, &mut self.screen, None, None, |cx| dock::remove_spectator_hotkeys(cx, label));
     }
 }

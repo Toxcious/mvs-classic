@@ -1166,6 +1166,13 @@ mod navigation_tests {
         m.screen = Screen::Home;
         m.home.play_problem = Some(super::PlayProblem::Rebuild("Test".into()));
         assert_eq!(click(&m, 100., 325.), [Action::CopyDiagnostics]);
+        m.home.can_rebuild = true;
+        m.settings.can_rebuild = true;
+        assert_eq!(click(&m, 230., 350.), [Action::CopyDiagnostics]);
+        assert_eq!(click(&m, 100., 350.), [Action::SettingsOpened]);
+        assert!(ui.page.settings && ui.page.tab == 1 && ui.page.confirm_rebuild);
+        let confirm = Pointer { at: Some([990., 550.]), click: true, ..Pointer::default() };
+        assert_eq!(ui.frame(&gpu, &target, &m, confirm, &[], &[], 2.).unwrap(), [Action::Rebuild]);
     }
 
     #[test]
@@ -1366,6 +1373,8 @@ mod navigation_tests {
             .into_iter()
             .map(|name| ModRow { file: name.into(), name: name.into(), on: true, ..Default::default() })
             .collect();
+        // Two long words force a wrapped warning. The second switch and the drop point move with it.
+        m.mods.rows[0].clashes.push(format!("{0} {0}", "X".repeat(48)));
         ui.open_mods(true);
         ui.set_mod_tab(super::ModTab::Cosmetics);
         ui.frame(&gpu, &target, &m, Pointer::default(), &[], &[], 0.).unwrap();
@@ -1373,16 +1382,16 @@ mod navigation_tests {
             let p = Pointer { at: Some([x, y]), click: true, ..Pointer::default() };
             ui.frame(&gpu, &target, &m, p, &[], &[], 1.).unwrap()
         };
-        assert_eq!(click(&mut ui, 1030., 220.), [Action::ToggleMod("a.pak".into())]);
-        assert!(click(&mut ui, 945., 220.).is_empty());
-        assert!(click(&mut ui, 410., 301.).is_empty());
+        assert_eq!(click(&mut ui, 1030., 275.), [Action::ToggleMod("a.pak".into())]);
+        assert!(click(&mut ui, 945., 275.).is_empty());
+        assert!(click(&mut ui, 1030., 355.).is_empty());
         assert!(ui.mods_open() && ui.mod_tab() == super::ModTab::Cosmetics);
-        assert_eq!(click(&mut ui, 1030., 300.), [Action::ToggleMod("b.pak".into())]);
+        assert_eq!(click(&mut ui, 1030., 437.), [Action::ToggleMod("b.pak".into())]);
         assert_eq!(click(&mut ui, 1000., 618.), [Action::ToggleUseMods]);
         for active in [true, false] {
             m.mods.use_mods = active;
-            for (down, y) in [(true, 220.), (true, 315.), (false, 315.)] {
-                let p = Pointer { at: Some([500., y]), down, click: !down, ..Pointer::default() };
+            for (down, y) in [(true, 275.), (true, 450.), (false, 450.)] {
+                let p = Pointer { at: Some([380., y]), down, click: !down, ..Pointer::default() };
                 let actions = ui.frame(&gpu, &target, &m, p, &[], &[], 1.).unwrap();
                 if active && !down {
                     assert_eq!(actions, [Action::MoveMod("a.pak".into(), 1)]);

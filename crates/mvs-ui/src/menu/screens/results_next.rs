@@ -1,13 +1,13 @@
 //! (the port's own) Winner Stays On on the results screen: who plays next. A rotation's match is a 1 vs 1; at its
 //! result the host core rotates the seats and the lobby's state goes to every member with the stop naming the next
 //! pair (`LobbyData::stop`). The screen shows that pair, its two names on their teams' bars (the big match row's name
-//! bars) with the beta's "VS" between them (UI_DetailedText_VS_PM, the pre-match's), under the lobby's "Next Game",
-//! and the line behind them. It shows with the stat sheets ("ShowStats") and follows the lobby's later states: a
+//! bars) with the beta's "VS" between them (UI_DetailedText_VS_PM, the pre-match's), beside "Next Game",
+//! and a numbered line below them. It shows with the stat sheets ("ShowStats") and follows the lobby's later states: a
 //! change in the stop (a step out, a leave) names the new pair, and the rotation ending (fewer than three in it, the
 //! leader's switch) takes the line away.
 
 use mvs_protocol::lobby_rules::{LobbyData, ROTATION_MIN};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::bundle::Rgba;
 use crate::menu::controller::Cx;
@@ -15,21 +15,22 @@ use crate::menu::custom_text as text;
 use crate::menu::view::MenuView;
 use crate::menu::widgets::common::color_for_index;
 use crate::menu::widgets::controls::wd;
-use crate::menu::widgets::lobby_chat::plain;
+use crate::menu::widgets::lobby_chat::{linear, plain};
 use crate::slate::{HAlign, Margin, VAlign, WidgetId};
 
 /// The box's place in the 2560 x 1440 canvas: centred at the bottom, under the name plates and clear of the NEXT
 /// button and the stat sheets.
 const BOTTOM: f64 = 36.0;
 /// A name bar and its text, the "VS" between two, the header's and the line's text.
-const NAME_W: f64 = 460.0;
-const NAME_H: f64 = 56.0;
-const NAME_TEXT: f64 = 34.0;
-const VS_W: f64 = 140.0;
-const VS_H: f64 = 96.0;
-const HEADER_TEXT: f64 = 40.0;
-const LINE_TEXT: f64 = 28.0;
-const GAP: f64 = 10.0;
+const NAME_W: f64 = 400.0;
+const NAME_H: f64 = 60.0;
+const NAME_TEXT: f64 = 30.0;
+const VS_W: f64 = 100.0;
+const VS_H: f64 = 66.0;
+const LINE_TEXT: f64 = 24.0;
+const GOLD: Rgba = [1.0, 0.74, 0.025, 1.0];
+const AQUA: Rgba = [0.28, 0.77, 0.74, 1.0];
+const SLANT: f64 = 9.0;
 
 /// A name the line shows, and whether it is the local player's.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,7 +117,7 @@ impl NextLine {
         }
         self.changed = false;
         if let Some(w) = self.widget.take() {
-            MenuView::remove_child(cx, w);
+            MenuView::discard(cx, w);
         }
         if let Some(up) = self.up.clone() {
             self.widget = Some(build(cx, container, &up));
@@ -134,93 +135,107 @@ fn build(cx: &mut Cx<'_>, container: WidgetId, up: &NextUp) -> WidgetId {
         w.v_align = VAlign::Bottom;
     }
     MenuView::add_child(cx, overlay, col, Some(0));
-    let white = [1.0, 1.0, 1.0, 1.0];
-    let header = label(
-        cx,
-        "RotationNextHeader",
-        &text::NEXT_GAME.to_uppercase(),
-        "BlueScreens_ExtraBoldItalic",
-        HEADER_TEXT,
-        white,
-        "VerticalBoxSlot",
-    );
-    {
-        let w = wd(cx, header);
-        w.h_align = HAlign::Center;
-        w.pad = Margin { l: 0.0, t: 0.0, r: 0.0, b: GAP };
-    }
-    MenuView::add_child(cx, col, header, None);
-    // the pair: team 0's seat on the left (blue), team 1's on the right (red), as a spectator's banners take them
     let row = plain(cx, "HorizontalBox", "RotationNextPair", json!({}), json!({}), "VerticalBoxSlot");
     wd(cx, row).h_align = HAlign::Center;
     MenuView::add_child(cx, col, row, None);
+    let header = label(cx, "RotationNextHeader", &text::NEXT_GAME.to_uppercase(), 27.0, GOLD);
+    wd(cx, header).pad.r = 22.0;
+    cx.view.tree_mut().add(row, header);
+
+    // Keep team order even when the local player is on the right or in line.
     for (k, n) in up.pair.iter().enumerate() {
         let team = u8::try_from(k).unwrap_or(0);
         let colour = color_for_index(cx, i32::try_from(mvs_view::skins::team_index_palette(team)).unwrap_or(0));
-        let bar = name_bar(cx, &n.name, colour);
-        wd(cx, bar).v_align = VAlign::Center;
-        MenuView::add_child(cx, row, bar, None);
+        let bar = name_bar(cx, n, colour);
+        cx.view.tree_mut().add(row, bar);
         if k == 0 {
             let vs = vs(cx);
             MenuView::add_child(cx, row, vs, None);
         }
     }
-    // the line behind them, the local player's name in their own colour
     if !up.line.is_empty() {
-        let line = plain(cx, "HorizontalBox", "RotationNextLine", json!({}), json!({}), "VerticalBoxSlot");
-        {
-            let w = wd(cx, line);
-            w.h_align = HAlign::Center;
-            w.pad = Margin { l: 0.0, t: GAP, r: 0.0, b: 0.0 };
-        }
-        MenuView::add_child(cx, col, line, None);
-        let grey = [0.75, 0.75, 0.75, 1.0];
-        let face = "NormsCond-ExtraBoldItalic";
-        let head = label(
+        let width = plain(
             cx,
-            "RotationNextLineLabel",
-            &format!("{}  ", text::IN_LINE),
-            face,
-            LINE_TEXT,
-            grey,
-            "HorizontalBoxSlot",
+            "SizeBox",
+            "RotationQueue",
+            json!({ "WidthOverride": 1480, "bOverride_WidthOverride": true,
+                    "HeightOverride": 48, "bOverride_HeightOverride": true }),
+            json!({ "Padding": { "Top": 10 }, "HorizontalAlignment": "HAlign_Center" }),
+            "VerticalBoxSlot",
         );
-        MenuView::add_child(cx, line, head, None);
-        let mine = color_for_index(cx, 0);
+        cx.view.tree_mut().add(col, width);
+        let line = fitted_row(cx, width, "RotationNextLine");
+        let head = label(cx, "RotationNextLineLabel", &text::IN_LINE.to_uppercase(), LINE_TEXT, AQUA);
+        cx.view.tree_mut().add(line, head);
         for (k, n) in up.line.iter().enumerate() {
-            let t = if k + 1 < up.line.len() { format!("{},  ", n.name) } else { n.name.clone() };
-            let w = label(
+            let badge = plain(
                 cx,
-                "RotationNextLineName",
-                &t,
-                face,
-                LINE_TEXT,
-                if n.me { mine } else { white },
+                "Border",
+                "RotationPlace",
+                json!({ "Background": {}, "BrushColor": linear([0.025, 0.053, 0.119, 1.0]) }),
+                json!({ "VerticalAlignment": "VAlign_Center", "Padding": { "Left": 28, "Right": 14 } }),
                 "HorizontalBoxSlot",
             );
-            MenuView::add_child(cx, line, w, None);
+            wd(cx, badge).transform.shear[0] = -SLANT;
+            let number = label(cx, "RotationNextNumber", &(k + 1).to_string(), LINE_TEXT, GOLD);
+            wd(cx, number).pad = Margin { l: 12.0, t: 1.0, r: 12.0, b: 1.0 };
+            wd(cx, number).transform.shear[0] = SLANT;
+            cx.view.tree_mut().add(badge, number);
+            cx.view.tree_mut().add(line, badge);
+            add_name(cx, line, n, LINE_TEXT);
         }
     }
     col
 }
 
-fn label(cx: &mut Cx<'_>, name: &str, t: &str, face: &str, size: f64, colour: Rgba, slot: &str) -> WidgetId {
+fn label(cx: &mut Cx<'_>, name: &str, t: &str, size: f64, colour: Rgba) -> WidgetId {
     plain(
         cx,
         "TextBlock",
         name,
         json!({
             "Text": { "CultureInvariantString": t },
-            "Font": { "FontObject": "PFG", "TypefaceFontName": face, "Size": size },
+            "Font": { "FontObject": "PFG", "TypefaceFontName": "NormsCond-ExtraBoldItalic", "Size": size },
             "ColorAndOpacity": { "SpecifiedColor": linear(colour) },
+            "ShadowOffset": { "X": 0, "Y": 3 },
+            "ShadowColorAndOpacity": linear([0.005, 0.009, 0.02, 1.0]),
         }),
-        json!({}),
-        slot,
+        json!({ "VerticalAlignment": "VAlign_Center" }),
+        "HorizontalBoxSlot",
     )
 }
 
-/// A name on its team's bar (`results_list`'s), a long one shrunk to the bar.
-fn name_bar(cx: &mut Cx<'_>, name: &str, colour: Rgba) -> WidgetId {
+/// Fit a whole group, including the local tag, inside a seat or the space between the two footer controls.
+fn fitted_row(cx: &mut Cx<'_>, parent: WidgetId, name: &str) -> WidgetId {
+    let fit = plain(
+        cx,
+        "ScaleBox",
+        "RotationNextScale",
+        json!({ "Stretch": "EStretch::ScaleToFit", "StretchDirection": "EStretchDirection::DownOnly" }),
+        json!({}),
+        "BorderSlot",
+    );
+    wd(cx, fit).pad = Margin { l: 12.0, r: 12.0, ..Margin::default() };
+    let row = plain(cx, "HorizontalBox", name, json!({}), json!({}), "ScaleBoxSlot");
+    cx.view.tree_mut().add(parent, fit);
+    cx.view.tree_mut().add(fit, row);
+    row
+}
+
+fn add_name(cx: &mut Cx<'_>, row: WidgetId, n: &NextName, size: f64) {
+    let name = label(cx, "RotationNextNameLabel", &n.name, size, [1.0; 4]);
+    cx.view.tree_mut().add(row, name);
+    if n.me {
+        let tag = label(cx, "RotationNextYou", text::seats::YOU, 21.0, GOLD);
+        let w = wd(cx, tag);
+        w.pad.l = 12.0;
+        w.outline = 2.0;
+        w.outline_color = [0.005, 0.009, 0.02, 1.0];
+        cx.view.tree_mut().add(row, tag);
+    }
+}
+
+fn name_bar(cx: &mut Cx<'_>, n: &NextName, colour: Rgba) -> WidgetId {
     let size = plain(
         cx,
         "SizeBox",
@@ -229,41 +244,22 @@ fn name_bar(cx: &mut Cx<'_>, name: &str, colour: Rgba) -> WidgetId {
             "WidthOverride": NAME_W, "bOverride_WidthOverride": true,
             "HeightOverride": NAME_H, "bOverride_HeightOverride": true,
         }),
-        json!({}),
+        json!({ "VerticalAlignment": "VAlign_Center" }),
         "HorizontalBoxSlot",
     );
     let bar = plain(
         cx,
         "Border",
         "RotationNextNameBar",
-        json!({ "Background": {}, "BrushColor": linear(colour), "Padding": { "Left": 12, "Right": 12 } }),
+        json!({ "Background": {}, "BrushColor": linear(colour) }),
         json!({}),
         "SizeBoxSlot",
     );
-    wd(cx, bar).v_align = VAlign::Fill;
-    let t = plain(
-        cx,
-        "TextBlock",
-        "RotationNextNameLabel",
-        json!({
-            "Text": { "CultureInvariantString": name },
-            "Font": { "FontObject": "PFG", "TypefaceFontName": "NormsCond-ExtraBoldItalic", "Size": NAME_TEXT },
-            "ColorAndOpacity": { "SpecifiedColor": linear([1.0, 1.0, 1.0, 1.0]) },
-        }),
-        json!({}),
-        "ScaleBoxSlot",
-    );
-    let fit = plain(
-        cx,
-        "ScaleBox",
-        "RotationNextNameScale",
-        json!({ "Stretch": "EStretch::ScaleToFit", "StretchDirection": "EStretchDirection::DownOnly" }),
-        json!({ "VerticalAlignment": "VAlign_Center", "HorizontalAlignment": "HAlign_Center" }),
-        "BorderSlot",
-    );
-    cx.view.tree_mut().add(fit, t);
-    cx.view.tree_mut().add(bar, fit);
+    wd(cx, bar).transform.shear[0] = -SLANT;
     cx.view.tree_mut().add(size, bar);
+    let row = fitted_row(cx, bar, "RotationNextPlayer");
+    wd(cx, row).transform.shear[0] = SLANT;
+    add_name(cx, row, n, NAME_TEXT);
     size
 }
 
@@ -293,10 +289,6 @@ fn vs(cx: &mut Cx<'_>) -> WidgetId {
     let w = MenuView::create(cx, "UI_DetailedText_VS_PM");
     MenuView::add_child(cx, fit, w, None);
     size
-}
-
-fn linear(c: Rgba) -> Value {
-    json!({ "R": c[0], "G": c[1], "B": c[2], "A": c[3] })
 }
 
 #[cfg(test)]

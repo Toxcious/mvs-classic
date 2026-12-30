@@ -884,8 +884,8 @@ fn run(a: Args) -> mvs_app::Result<()> {
     }
     let online_on = shell.online.is_some() || a.run.online.is_some();
     crash::set_line("online", (if online_on { "on" } else { "off" }).to_owned());
-    // (a replay file plays at once under a script too: its frames drive the replay's controls)
-    let first = if a.run.script.active() && a.play_replay.is_none() && a.results_test.is_none() {
+    // Replays, results and spectator previews take the script's input on their own screen.
+    let first = if a.run.script.active() && a.play_replay.is_none() && a.results_test.is_none() && !a.spectate_test {
         Go::Title
     } else if let Some(t) = a.results_test {
         let fighters = a.fighters.clone().unwrap_or_else(|| vec!["shaggy".to_owned()]);
@@ -935,14 +935,6 @@ fn run(a: Args) -> mvs_app::Result<()> {
                             p.difficulty = Some(mvs_sim::Real::from(level));
                         }
                     }
-                    if a.spectate_test {
-                        for p in &mut start.setup.players {
-                            p.bot = true;
-                            p.difficulty.get_or_insert(mvs_sim::Real::from(5.0_f32));
-                        }
-                        // (a spectator's `me`: past the players)
-                        start.me = start.setup.players.len();
-                    }
                     if let Some(keys) = &a.swim_test {
                         for (k, p) in start.setup.players.iter_mut().enumerate() {
                             p.character = Some(keys[k.min(keys.len() - 1)].clone());
@@ -953,6 +945,14 @@ fn run(a: Args) -> mvs_app::Result<()> {
                     }
                     if let Some(shape) = &a.shape {
                         shape.apply(&mut start.setup);
+                    }
+                    if a.spectate_test {
+                        for p in &mut start.setup.players {
+                            p.bot = true;
+                            p.difficulty.get_or_insert(mvs_sim::Real::from(5.0_f32));
+                        }
+                        // Size the spectator slot after applying the selected team layout.
+                        start.me = start.setup.players.len();
                     }
                     if let Some(keys) = &a.fighters {
                         for (k, p) in start.setup.players.iter_mut().enumerate() {

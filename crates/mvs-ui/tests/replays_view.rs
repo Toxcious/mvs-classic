@@ -1,5 +1,5 @@
-//! The Replays screen on the menu bundle: the list asked for and drawn (a replay of another version greyed and
-//! tagged), clicks picking a row and WATCH alone playing it, with the mouse and the keys, a big match's portraits and
+//! The Replays screen on the menu bundle: unavailable files, inline mod requirements,
+//! clicks picking a row and WATCH alone playing it, with the mouse and the keys, a big match's portraits and
 //! players, the empty list's line, its disabled buttons taking no hover, SHOW IN FOLDER's ask, no BACK, the cancel
 //! leaving and the screen again at once back from a watched replay. Needs the dev store; without one each test says so
 //! and passes.
@@ -13,7 +13,7 @@ use mvs_ui::element::ElementList;
 use mvs_ui::menu::controller::MenuRun;
 use mvs_ui::menu::custom_text;
 use mvs_ui::menu::input::{MenuInput, Pointer};
-use mvs_ui::menu::replays::{self, ReplayCmd, ReplayMode, ReplayResult, ReplayRow, ReplaysBrowser};
+use mvs_ui::menu::replays::{self, ReplayCmd, ReplayMode, ReplayProblem, ReplayResult, ReplayRow, ReplaysBrowser};
 use mvs_ui::menu::{MenuScreen, MenuView, NoSound};
 use mvs_ui::slate::{Vis, WidgetId};
 use mvs_ui::text::{Fonts, GameText};
@@ -116,9 +116,17 @@ fn the_list_is_asked_for_and_drawn() {
     s.frame(&mut e.run(), &[], 1.05, &mut out);
     assert_eq!(showing(&s, w, custom_text::REPLAYS_EMPTY), 1, "an empty folder: the empty line");
     // (b's file does not read; c was made on another version: it plays, untagged)
+    let b = ReplayRow {
+        mode: None,
+        fighters: vec![],
+        result: ReplayResult::Unknown,
+        version: String::new(),
+        ticks: 0,
+        ..row("b", false)
+    };
     let c = ReplayRow { version: "0.0.1".to_owned(), ..row("c", true) };
     let d = ReplayRow { map: Some("map_custom_rising".to_owned()), map_gone: true, ..row("d", false) };
-    s.view.session.replays.set_rows(vec![row("a", true), row("b", false), c, d]);
+    s.view.session.replays.set_rows(vec![row("a", true), b, c, d]);
     for f in 0..4 {
         s.frame(&mut e.run(), &[], 1.1 + f64::from(f) / 60.0, &mut out);
     }
@@ -135,13 +143,13 @@ fn the_list_is_asked_for_and_drawn() {
         t.post_order(w).into_iter().filter(|&n| t.user_class(n) == Some("UI_MatchHistoryEntry")).collect();
     assert_eq!(entries.len(), 4);
     let tags = |text| entries.iter().map(|&n| showing(&s, n, text)).collect::<Vec<_>>();
-    assert_eq!(tags(custom_text::REPLAY_OTHER_VERSION), [0, 1, 0, 0]);
+    assert_eq!(tags(custom_text::replays::UNREADABLE), [0, 1, 0, 0]);
+    assert_eq!(tags(custom_text::replays::FILE_ERROR), [0, 1, 0, 0]);
+    assert_eq!(showing(&s, entries[1], &replays::length_text(0)), 0, "an unreadable file has no length");
     assert_eq!(tags(custom_text::REPLAY_MAP_GONE), [0, 0, 0, 1]);
     assert_eq!(tags("Rising"), [0, 0, 0, 1], "a gone map by its key");
     let versions = ["0.1.12", "0.0.1"].map(|v| showing(&s, w, &custom_text::replay_version(v)));
     assert_eq!(versions.iter().sum::<usize>(), 1, "the panel's version line, the picked replay's");
-    let faded: Vec<bool> = entries.iter().map(|&n| t.widget(n).opacity < 1.0).collect();
-    assert_eq!(faded, [false, true, false, true], "the rows that do not play are greyed");
 }
 
 /// The pointer over a row picks none: a click picks it, more clicks on it play nothing, and WATCH plays it (the menus
@@ -251,7 +259,7 @@ fn step(e: &mut Env, s: &mut MenuScreen, input: &[MenuInput], t: &mut f64) {
 }
 
 #[test]
-fn watch_explains_a_missing_stage_without_leaving_the_list() {
+fn missing_mods_are_explained_in_the_list_and_keep_watch_disabled() {
     let Some(mut e) = env() else { return };
     let mut s = e.screen();
     s.with_cx(&mut e.run(), replays::open);
@@ -261,7 +269,7 @@ fn watch_explains_a_missing_stage_without_leaving_the_list() {
         map: Some("map_stage_landing".into()),
         fighters: vec!["mod.local.river".into(), "shaggy".into()],
         fighter_names: vec![("mod.local.river".into(), "River".into())],
-        mod_problem: Some(problem.clone()),
+        mod_problem: Some(ReplayProblem::Stage(problem.clone())),
         ..row("landing", false)
     }]);
     let mut t = 1.0;
@@ -269,8 +277,11 @@ fn watch_explains_a_missing_stage_without_leaving_the_list() {
         step(&mut e, &mut s, &[], &mut t);
     }
     assert!(showing(&s, w, "River") > 0, "the archived fighter keeps its name");
-    assert!(showing(&s, w, custom_text::REPLAY_MOD_REQUIRED) > 0);
-    let [x, y] = centre(&s, s.view.tree().find_in(w, "Btn_StartMatch"));
+    assert!(showing(&s, w, &problem) > 0);
+    let watch = s.view.tree().find_in(w, "Btn_StartMatch");
+    let button = s.view.tree().find_in(watch, "UI_Interactor");
+    assert!(!s.view.manager.interactor(button).unwrap().is_enabled());
+    let [x, y] = centre(&s, watch);
     for dx in [3.0, 0.0, 0.0] {
         step(&mut e, &mut s, &[MenuInput::MouseMove { x: x - dx, y }], &mut t);
     }
@@ -281,8 +292,26 @@ fn watch_explains_a_missing_stage_without_leaving_the_list() {
         step(&mut e, &mut s, &[], &mut t);
     }
     assert!(!s.view.session.replays.reopen);
-    let dialog = s.view.manager.dialog_stack.last().expect("Watch explains the missing stage");
-    assert!(showing(&s, dialog.0, &problem) > 0);
+    assert!(s.view.manager.dialog_stack.is_empty());
+
+    // A long requirement in an eight-player match must stay above the two file actions.
+    let id = "meteor_shower";
+    let revision = "a".repeat(64);
+    s.view.session.replays.set_rows(vec![ReplayRow {
+        fighters: vec!["shaggy".into(); 8],
+        mod_problem: Some(ReplayProblem::Rule { id: id.into(), revision: revision.clone(), disabled: false }),
+        ..row("storm", false)
+    }]);
+    for _ in 0..15 {
+        step(&mut e, &mut s, &[], &mut t);
+    }
+    assert_eq!(showing(&s, w, &custom_text::replays::revision(id, &revision)), 1);
+    assert_eq!(showing(&s, w, &problem), 0);
+    let tr = s.view.tree();
+    let text = tr.painted(tr.find_in(w, "VersionValue")).expect("required version");
+    let actions = tr.painted(tr.find_in(w, "buttonShowInFolder")).expect("file actions");
+    assert!(text.transform[5] + text.transform[3] * text.size[1] <= actions.transform[5]);
+    assert!(!s.view.manager.interactor(button).unwrap().is_enabled());
 }
 
 #[test]
@@ -442,9 +471,9 @@ fn show_in_folder_asks_the_program_and_the_cancel_leaves() {
     };
     click(&mut e, &mut s, &mut t);
     assert_eq!(s.view.session.replays.cmds, [ReplayCmd::OpenFolder { select: None }]);
-    // a replay picked: shown selected
+    // Even an unavailable replay can be shown selected.
     s.view.session.replays.cmds.clear();
-    s.view.session.replays.set_rows(vec![row("a", true)]);
+    s.view.session.replays.set_rows(vec![row("a", false)]);
     for _ in 0..10 {
         step(&mut e, &mut s, &[], &mut t);
     }

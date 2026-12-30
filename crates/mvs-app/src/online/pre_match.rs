@@ -253,6 +253,19 @@ impl NetPreMatch {
                     highlights: s.highlights.unwrap_or_default(),
                     vote: s.vote && s.watcher.is_none() && self.begin.kind == PmKind::Lobby,
                 };
+                // A late spectator receives pm.begin and match.start together, without pm.all. Supply the actual
+                // picks from the final setup to the spectator screen before it displays the confirmed loadouts.
+                if self.begin.watcher {
+                    let picks = start
+                        .setup
+                        .players
+                        .iter()
+                        .map(|p| {
+                            pick(p.character.as_deref().unwrap_or_default(), p.skin.as_deref().unwrap_or_default())
+                        })
+                        .collect();
+                    self.keep(Kept::All { picks, map: start.map.clone(), cosmetics: Vec::new() });
+                }
                 self.started = Some(start.clone());
                 // (nothing more of the pre-match comes: the match's own messages follow)
                 self.close();
@@ -603,6 +616,24 @@ mod tests {
         assert!(pm.delivered().is_empty());
         pm.attach();
         assert!(matches!(&pm.delivered()[..], [Kept::Start(s)] if s.slot == 0 && s.perks.len() == 4));
+
+        // A spectator joining this match in progress has no previous lock events.
+        let mut b = begin(&t);
+        b.watcher = true;
+        b.me = mvs_protocol::match_wire::MAX_SLOTS;
+        let mut late = NetPreMatch::new(b);
+        let ServerMessage::MatchStart(mut m) = start("pm7") else { panic!() };
+        m.watcher = Some(0);
+        m.slot = u32::try_from(mvs_protocol::match_wire::MAX_SLOTS).unwrap();
+        m.setup.players[0].character = Some("shaggy".into());
+        late.take(&ServerMessage::MatchStart(m), &t);
+        late.attach();
+        let got = late.delivered();
+        let [Kept::All { picks, map, .. }, Kept::Start(s)] = &got[..] else { panic!() };
+        assert_eq!(picks[0], pick("shaggy", ""));
+        assert_eq!(picks[3], pick("taz", "S"));
+        assert_eq!(*map, s.map);
+        assert_eq!(s.perks[3], t.bot_perks("taz"));
     }
 
     #[test]

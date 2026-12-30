@@ -275,6 +275,10 @@ fn the_invite_modal_says_nobody_is_online() {
 
 #[test]
 fn match_options_open_on_the_normal_row() {
+    use mvs_ui::menu::MenuInput;
+    use mvs_ui::menu::custom_text;
+    use mvs_ui::menu::widgets::match_options::{MATCH_OPTIONS_FIRST_CARDS, match_options_pictures};
+
     let Some(mut e) = env() else { return };
     let mut s = e.screen();
     let m = s.with_cx(&mut e.run(), |cx| show_modal_generic(cx, true, "WBP_MatchOptions", "matchoptions", ""));
@@ -290,12 +294,52 @@ fn match_options_open_on_the_normal_row() {
     let row = t.find_in(m, "modeCardsContainer");
     assert_eq!(t.widget(row).transform.translation[0], 160.0);
     let c = t.find_in(m, "Button_Confirm");
-    assert_eq!(t.widget(t.find_in(c, "label")).text, "Choose One or More Modes");
+    let style = t.find_in(m, "UI_SectionBar_Style");
+    let heading = t.find_in(m, "QueueHeading");
+    assert!(!t.widget(style).shown() && t.widget(heading).shown());
+    assert_eq!(t.widget(t.find_in(c, "label")).text, s.view.game_text("F684816F4C3EE54D3D8909886BC4AD12"));
+    let confirm = t.find_in(c, "UI_Interactor");
+    assert!(!s.view.manager.interactor(confirm).unwrap().get_interactable());
     assert_eq!(t.widget(t.find_in(m, "SelectedLabel")).vis, Vis::Collapsed);
     // Normal's XSmall cards at the port's width (the 2v2 card's ManualFocus came before the style's size)
     let card = t.find_in(m, "WBP_GameModeCard_2v2");
     assert_eq!(t.widget(t.find_in(card, "SizeBox_1")).h_override, 800.0);
     assert_eq!(t.widget(t.find_in(card, "SizeBox_1")).w_override, 550.0);
+
+    // The prefetch and the actual card must agree on both layers, even before the
+    // player visits Custom and loads Create Lobby's picture there.
+    let pictures = match_options_pictures(&e.bundle, &MATCH_OPTIONS_FIRST_CARDS);
+    let art = "MI_TextureColorBlend_CreateLobby";
+    assert!(pictures.iter().any(|n| n == art) && pictures.iter().any(|n| n == "MapBG_M011"));
+    let chaos = t.find_in(m, "WBP_GameModeCard_Casual");
+    assert_eq!(t.widget(t.find_in(chaos, "Char1")).tex.as_deref(), e.bundle.material_path(art));
+    let mut list = ElementList::default();
+    s.frame(&mut e.run(), &[MenuInput::MouseMove { x: 960.0, y: 450.0 }], 2.1, &mut list);
+    for (time, down) in [(2.14, true), (2.18, false)] {
+        s.frame(&mut e.run(), &[MenuInput::MouseButton { button: 0, down }], time, &mut list);
+    }
+    frames(&mut e, &mut s, 2.2, 0.3);
+    let t = s.view.tree();
+    assert!(s.view.manager.interactor(confirm).unwrap().get_interactable());
+    assert!(s.view.visible_in_hierarchy(t.find_in(chaos, "ChaosRule")));
+    assert!(!s.view.visible_in_hierarchy(t.find_in(chaos, "groundDescription")));
+    let modes = t.find_in(m, "ModesLabel");
+    assert_eq!(t.widget(modes).text, custom_text::CHAOS_QUEUE_TITLE.to_uppercase());
+
+    // Page left from Online to Waves, then return. The selection survives but
+    // neither the heading nor the hidden style buttons follow us to Waves.
+    for (key, time, online) in [("Q", 2.6, false), ("E", 3.3, true)] {
+        for down in [true, false] {
+            let input = MenuInput::Key { key, down, repeat: false, player: 0, keyboard: 0 };
+            s.frame(&mut e.run(), &[input], time + if down { 0.0 } else { 0.03 }, &mut list);
+        }
+        frames(&mut e, &mut s, time + 0.05, 0.55);
+        let t = s.view.tree();
+        assert_eq!(t.widget(t.find_in(m, "WBP_GameModeCard_Waves100")).shown(), !online);
+        assert_eq!(t.widget(heading).shown(), online);
+        assert!(!t.widget(style).shown());
+    }
+    assert_eq!(s.view.tree().widget(modes).text, custom_text::CHAOS_QUEUE_TITLE.to_uppercase());
 }
 
 #[test]

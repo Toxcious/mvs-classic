@@ -295,7 +295,7 @@ const CODE_BUTTON_H: f64 = 72.0;
 /// (the port's own) The room code button's icon (the port's own pictures, the build having no eye): the eye struck
 /// through while the code is masked, open while shown.
 const CODE_HIDDEN_ICON: &str = "port_icon_eye_off";
-const CODE_SHOWN_ICON: &str = "port_icon_eye";
+pub(super) const CODE_SHOWN_ICON: &str = "port_icon_eye";
 /// (the port's own) The gap between the code and the eye (Slate units).
 const CODE_EYE_GAP: f64 = 8.0;
 
@@ -1077,7 +1077,7 @@ impl CustomGame {
             .collect();
         let me = cx.w;
         cx.visit::<SocialInviteModal, _>(w, |m, cx| {
-            m.set_excluded(cx, ids);
+            m.configure(cx, ids, spectator);
             m.selections_made_event.add(Handler { owner: me, id: G_INVITED });
         });
     }

@@ -19,6 +19,7 @@ pub mod prompts;
 pub mod results;
 mod shaders;
 pub mod slate;
+pub mod spectator;
 pub mod tape;
 pub mod text;
 

@@ -161,6 +161,7 @@ pub const GAME_RUNNING: &str = "The game is already running. Close it first";
 pub const STORE_GIVEN: &str = "This store was named with --store: it is played as it is, never rebuilt";
 pub const READY: &str = "Ready";
 pub const READY_TO_PLAY: &str = "Ready to play";
+pub const CURRENT_READY: &str = "Current install ready to play";
 pub const REBUILT_FIRST: &str = "The game will be rebuilt from the Open Beta first";
 pub fn parts_rebuilt_first(n: usize) -> String {
     format!("{} will be rebuilt first", plural(n, "part"))
@@ -363,6 +364,11 @@ pub fn say(s: &Say) -> String {
 // The Online tab's sentences (launcher.ts drawOnline / probe / savePort).
 /// The sign-in lines while the game runs (launcher.ts drawBackend / drawLan, the game's net state).
 pub const EPIC_SIGNED_IN: &str = "Signed in to Epic Online Services.";
+pub const EPIC_SIGN_IN_FAILED: &str = "Epic sign-in failed.";
+pub const EPIC_TRY_SERVER: &str = "Turn on another match server or test your connection.";
+pub const EPIC_TRY_TEST: &str = "Test your connection.";
+pub const EPIC_ENABLE_SERVER: &str = "Turn on another match server.";
+pub const EPIC_SEE_DETAILS: &str = "Check the test details.";
 pub const LAN_ON: &str = "Enabled.";
 pub const LAN_NO_NETWORK: &str = "This PC is not connected to a network, so other players cannot join its LAN games.";
 /// A sign-in under way: the reason as a sentence.
@@ -702,16 +708,11 @@ pub fn parts_left_out(n: usize) -> String {
 pub fn gameplay_ignored(n: usize) -> String {
     format!("{} of gameplay ignored", plural(n, "file"))
 }
-/// A mod that loses to one below it: the winner, the loser, what they both replace.
-pub fn wins_over(winner: &str, loser: &str, what: &str) -> String {
-    format!("{winner} wins over {loser}: {what}")
-}
-/// The parts two mods both replace, of one fighter or stage (`Wonder Woman's model, textures`) or of several.
-pub fn whose(name: Option<&str>, parts: &str) -> String {
-    match name {
-        Some(n) => format!("{n}'s {parts}"),
-        None => parts.to_string(),
-    }
+pub const COSMETIC_ORDER: &str = "Drag to change the order. The lower mod wins if both change the same file.";
+pub const OTHER_CHANGES: &str = "Other changes still apply.";
+pub const SHARED_FILES: &str = "shared files";
+pub fn overridden_by(winner: &str, parts: &str) -> String {
+    format!("{winner} overrides this mod’s {parts}.")
 }
 pub fn deep_pak(folder: &str) -> String {
     format!(
@@ -861,6 +862,8 @@ pub const REBUILD_MISSING: &str = "Locate your Open Beta files above to enable r
 pub const REBUILD_CONFIRM: &str = "Rebuild all game files now?";
 pub const REBUILD_TIME: &str = "This can take several minutes. You won't be able to play until it finishes.";
 pub const REBUILD_GAME: &str = "Rebuild";
+pub const REBUILD_STOPPED: &str = "REBUILD STOPPED";
+pub const RETRY_REBUILD: &str = "Retry rebuild";
 pub const START_REBUILD: &str = "Start rebuild";
 pub const CHECK_PLAY: &str = "Check your connection";
 pub const CONNECTION_HINT: &str = "See whether custom games and matchmaking are available.";

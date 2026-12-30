@@ -12,11 +12,13 @@ use mvs_sim::modes::waves::{TARGET, WavesEnd, WavesStatus};
 use mvs_sim::setup::{MatchPlayer, WavesVariant, perk_list};
 
 use crate::bundle::{FighterInfo, RosterEntry};
-use crate::menu::controller::{Cx, Handler};
+use crate::menu::controller::Cx;
 use crate::menu::lobby::loadout::{local_banner, local_ring_out, picked_skin, ported_setup, with_local_loadout};
 use crate::menu::lobby::{LobbyMatch, PreMatchPick};
-use crate::menu::manager::{DialogId, DialogParams, Manager};
+use crate::menu::manager::Manager;
 use crate::menu::screens::pre_match::setup::{PreMatchPlayer, PreMatchSetup, SoloMode};
+
+pub(crate) mod result;
 
 /// The mode's state across screens (`Session::waves`).
 #[derive(Debug, Default)]
@@ -167,7 +169,7 @@ pub const ME_ID: &str = crate::menu::arcade::ME_ID;
 
 /// The pre-match screen's set-up for a run: the local player (`username`) alone on team 0 (a 1v1's style) in the
 /// screen's solo layout titled with the mode and `variant` (`title`), the picked map and its level. Deviation: the
-/// screen runs as a custom game's whose leader is this player (its Back to Lobby button goes to the main menu, and
+/// screen runs as a custom game's whose leader is this player (its Home button goes to the main menu, and
 /// its 45 s timer runs); the run has no lobby of its own.
 pub fn pre_match_setup(username: &str, variant: WavesVariant, map: Option<String>, level: String) -> PreMatchSetup {
     PreMatchSetup {
@@ -188,14 +190,17 @@ pub fn pre_match_setup(username: &str, variant: WavesVariant, map: Option<String
     }
 }
 
-/// The mode's name with the variant's ("Waves - 100 Ring-Outs"): the pre-match screen's and the result page's title.
-pub fn title(variant: WavesVariant) -> String {
+fn variant_name(variant: WavesVariant) -> &'static str {
     use crate::menu::custom_text as t;
-    let v = match variant {
+    match variant {
         WavesVariant::RingOuts100 => t::WAVES_100,
         WavesVariant::Endless => t::WAVES_ENDLESS,
-    };
-    format!("{} - {v}", t::WAVES_RESULT_TITLE)
+    }
+}
+
+/// The mode and variant in the pre-match title.
+pub fn title(variant: WavesVariant) -> String {
+    format!("{} - {}", crate::menu::custom_text::WAVES_RESULT_TITLE, variant_name(variant))
 }
 
 /// What a run's match is made from besides the pick: the player's preferences and the menu data.
@@ -336,62 +341,34 @@ pub fn start_from_picks(cx: &mut Cx<'_>, picks: &[PreMatchPick]) -> Option<Lobby
 /// program starts the carried match for any level but its own (the Lab's, the main menu's, the tutorial's).
 pub const WAVES_LEVEL: &str = "Waves";
 
-/// The result page's lines: the variant's title, then the body (the count or the time, NEW RECORD, the fighter's
-/// best).
-pub fn result_text(r: &WavesResult, fighter: &str) -> (String, String) {
+/// A clear is ranked by time. A fall still shows progress towards the target.
+fn tally(r: &WavesResult) -> (String, Option<u32>, &'static str) {
     use crate::menu::custom_text as t;
-    let title = title(r.variant);
-    let mut lines = Vec::new();
     match r.variant {
-        WavesVariant::RingOuts100 if r.cleared => {
-            lines.push(format!("{} {}", t::WAVES_CLEARED, t::waves_time(r.seconds)));
-        }
+        WavesVariant::RingOuts100 if r.cleared => (t::waves_time(r.seconds), None, t::waves::TIME),
         WavesVariant::RingOuts100 => {
-            let target = r.target.unwrap_or(TARGET);
-            lines.push(format!("{} {} / {target}", t::WAVES_FELL, r.ring_outs));
+            (r.ring_outs.to_string(), Some(r.target.unwrap_or(TARGET)), t::waves::ring_outs(r.ring_outs))
         }
-        WavesVariant::Endless => lines.push(t::waves_ring_outs(r.ring_outs)),
+        WavesVariant::Endless => (r.ring_outs.to_string(), None, t::waves::ring_outs(r.ring_outs)),
     }
-    if r.new_record {
-        lines.push(t::WAVES_NEW_RECORD.to_string());
-    }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // (a whole count)
-    let best = match (r.variant, r.best) {
-        (WavesVariant::RingOuts100, Some(s)) => t::waves_time(s),
-        (WavesVariant::Endless, Some(n)) => t::waves_ring_outs(n as u32),
-        (WavesVariant::RingOuts100, None) => t::WAVES_NO_BEST.to_string(),
-        (WavesVariant::Endless, None) => t::WAVES_NO_RING_OUTS.to_string(),
-    };
-    // (a blank line between the run and the record)
-    lines.push(String::new());
-    lines.push(t::waves_best(fighter, &best));
-    (title, lines.join("\n"))
 }
 
-/// The result page (the home screen's, once the main menu is ready after a run): the session's last result, taken,
-/// as a dialog of the menus' own with Play Again (`again`) and Back (`back`). None: no run ended since.
-pub fn show_result(cx: &mut Cx<'_>, again: Handler, back: Handler) -> Option<DialogId> {
-    let r = cx.view.session.waves.last.take()?;
-    let fighter = cx
-        .view
-        .roster()
-        .iter()
-        .find(|e| e.fighter.as_deref() == Some(r.character.as_str()))
-        .map_or_else(|| r.character.clone(), |e| e.display_name.clone());
-    let (title, body) = result_text(&r, &fighter);
-    let params = DialogParams {
-        title,
-        body,
-        button_left_label: crate::menu::custom_text::WAVES_PLAY_AGAIN.to_string(),
-        button_right_label: crate::menu::custom_text::WAVES_BACK.to_string(),
-        ..DialogParams::default()
-    };
-    let id = Manager::show_dialog(cx, params);
-    if let Some(d) = cx.view.dialog(id) {
-        d.button_left_clicked().add(again);
-        d.button_right_clicked().add(back);
+fn best_value(r: &WavesResult) -> String {
+    use crate::menu::custom_text as t;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // (a whole count)
+    match (r.variant, r.best) {
+        (WavesVariant::RingOuts100, Some(s)) => t::waves_time(s),
+        (WavesVariant::Endless, Some(n)) => t::waves_ring_outs(n as u32).to_lowercase(),
+        (WavesVariant::RingOuts100, None) => t::WAVES_NO_BEST.to_string(),
+        (WavesVariant::Endless, None) => t::WAVES_NO_RING_OUTS.to_string(),
     }
-    Some(id)
+}
+
+/// Home opens the last run once the main menu is ready. The page consumes that run on creation.
+pub fn show_result(cx: &mut Cx<'_>) {
+    if cx.view.session.waves.last.is_some() {
+        Manager::show_modal(cx, result::CLASS, result::MODAL, "", "");
+    }
 }
 
 /// Play Again: a new run of the last one's variant, stage and pick, straight to its match (a new seed, a new cast).
@@ -512,13 +489,15 @@ mod tests {
             new_record: false,
             best: None,
         };
-        assert!(result_text(&r, "Shaggy").1.ends_with(t::WAVES_NO_RING_OUTS));
+        assert_eq!(best_value(&r), t::WAVES_NO_RING_OUTS);
+        assert_eq!(tally(&r).1, None);
         let fell = WavesResult { variant: WavesVariant::RingOuts100, ring_outs: 7, target: Some(100), ..r.clone() };
-        let body = result_text(&fell, "Shaggy").1;
-        assert!(body.starts_with("Rung out at 7 / 100\n") && body.ends_with(t::WAVES_NO_BEST));
+        assert_eq!(tally(&fell), ("7".to_string(), Some(100), t::waves::ring_outs(7)));
+        assert_eq!(best_value(&fell), t::WAVES_NO_BEST);
         // (the time floors as the match's clock does)
         let won = WavesResult { cleared: true, seconds: 61.999, best: Some(61.999), ..fell };
-        assert!(result_text(&won, "Shaggy").1.contains("1:01.99"));
+        assert_eq!(tally(&won), ("1:01.99".to_string(), None, t::waves::TIME));
+        assert_eq!(best_value(&won), "1:01.99");
     }
 
     #[test]

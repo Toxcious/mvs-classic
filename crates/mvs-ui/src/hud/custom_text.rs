@@ -161,17 +161,18 @@ pub const HOT_POTATO: &str = "HOT POTATO!";
 pub const PARRIED: &str = "PARRIED!";
 
 /// (online) The plate over the scoreboard portrait of a player whose link dropped (the referee's away).
-pub const AWAY: &str = "Away";
+pub const AWAY: &str = "AWAY";
+pub const RECONNECTING: &str = "RECONNECTING";
 
-/// (online) This player's own link dropped: the seconds left before the match ends without them; 0 (the time is up
-/// and the match not ended yet) the line with no count.
-pub fn reconnecting(seconds: u32) -> String {
-    if seconds == 0 { "Reconnecting...".to_owned() } else { format!("Reconnecting... {seconds}") }
+pub fn reconnect_time(seconds: u32) -> String {
+    format!("{seconds}s")
 }
 
-/// (online) A spectator that joined the match under way, stepping it up to the players: how far, in percent.
+/// (online) A spectator stepping a match in progress up to the other players.
+pub const JOINING_MATCH: &str = "Joining match";
+
 pub fn catching_up(percent: u32) -> String {
-    format!("Catching up... {percent}%")
+    format!("{percent}%")
 }
 
 /// (online) The ping line top right, beside the frame rate's: ms to the match's referee or the session's host core

@@ -109,7 +109,6 @@ impl LoadingScreen {
 
     /// The frame at `time` seconds after the screen came up, on a target of `size` pixels; `image` is the
     /// background's pixel size.
-    #[allow(clippy::cast_precision_loss)]
     pub fn paint(&self, size: [u32; 2], image: Option<[f64; 2]>, time: f64, list: &mut ElementList) {
         let [w, h] = size.map(f64::from);
         let d = &self.data;
@@ -131,6 +130,14 @@ impl LoadingScreen {
             boxed(list, [(w - iw * fx) / 2.0, (h - ih * fy) / 2.0], [iw * fx, ih * fy], Some(path), [1.0; 4]);
         }
 
+        self.paint_footer(size, time, list);
+    }
+
+    /// Keep the loading indicator when a spectator's lineup replaces the random image.
+    #[allow(clippy::cast_precision_loss)]
+    pub fn paint_footer(&self, size: [u32; 2], time: f64, list: &mut ElementList) {
+        let [w, h] = size.map(f64::from);
+        let d = &self.data;
         // The bottom row, in the SDPIScaler's units. Without tips its height is the tip slot's padding.
         let s = dpi_scale(w, h);
         let row = (2.0 * RADIUS * THROBBER_SCALE).max(2.0 * TIP_PAD);

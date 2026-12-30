@@ -8,6 +8,7 @@
 use std::time::Instant;
 
 use mvs_ui::menu::screens::loading::LoadingScreen;
+use mvs_ui::menu::widgets::spectate_pre_match::Reveal;
 
 use crate::app::{Frame, Go, MatchKind, MatchStart, MenuReturn, Shell};
 use crate::lab_host::LabAhead;
@@ -29,6 +30,8 @@ pub struct Loading {
     shown: Option<Instant>,
     /// The screen's settings (None: no UI, or no loading entry in the store; the frame is black).
     screen: Option<LoadingScreen>,
+    /// The spectator's last lineup, shown only while this match loads.
+    reveal: Option<Box<Reveal>>,
     /// A new Lab's menu is to be built on the next frame, while the loader works (`LabAhead`).
     lab_due: bool,
     lab_ahead: Option<Box<LabAhead>>,
@@ -58,13 +61,15 @@ impl Loading {
             fighters_due: false,
             shown: None,
             screen,
+            reveal: None,
             lab_due: false,
             lab_ahead: None,
         }
     }
 
-    pub fn new(shell: &Shell, start: MatchStart) -> Self {
+    pub fn new(shell: &mut Shell, start: MatchStart) -> Self {
         let mut loading = Self::screen(shell);
+        loading.reveal = shell.session.spectator_reveal.take();
         #[cfg(feature = "custom-fighters")]
         let fighters_due = start.fighters.as_ref().is_some_and(|h| !h.ready());
         #[cfg(not(feature = "custom-fighters"))]
@@ -172,7 +177,7 @@ impl Loading {
     }
 
     /// The screen at `time` seconds after its first frame, presented.
-    fn draw(&self, shell: &mut Shell, time: f64) -> Result<()> {
+    fn draw(&mut self, shell: &mut Shell, time: f64) -> Result<()> {
         let renderer = shell.renderer.as_ref().ok_or_else(|| Error::Match("no store is open".into()))?;
         let back = shell.swap.back_buffer();
         if let Some(rtv) = &back.rtv {
@@ -181,7 +186,12 @@ impl Loading {
         }
         if let Some(u) = shell.ui.as_mut() {
             u.list.clear();
-            if let Some(s) = &self.screen {
+            if let Some(lineup) = self.reveal.as_mut().and_then(|r| r.frame(shell.swap.size, &u.list)) {
+                u.ui.draw(renderer.gpu(), renderer.assets(), &mut u.menu_fonts, lineup, back)?;
+                if let Some(s) = &self.screen {
+                    s.paint_footer(shell.swap.size, time, &mut u.list);
+                }
+            } else if let Some(s) = &self.screen {
                 let image = s.image().and_then(|p| match renderer.assets().texture(p) {
                     Ok(t) => Some([f64::from(t.desc.size[0]), f64::from(t.desc.size[1])]),
                     Err(e) => {

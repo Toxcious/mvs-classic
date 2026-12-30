@@ -287,38 +287,54 @@ fn lobby_code_script() {
 
 #[test]
 fn browser_lists_the_answer() {
+    use mvs_net::backend::BackendKind;
+    use mvs_net::service::api::BrowseWhy;
     use mvs_protocol::lobby_listing::{LISTING_V, ListingState, LobbyListing};
     use mvs_protocol::lobby_rules::LobbyStyle;
     use mvs_ui::menu::online::BrowsedGame;
     use mvs_ui::menu::widgets::custom_browser::CustomGameBrowser;
     let Some(mut p) = Play::new(env(), "browser") else { return };
-    let listing = |name: &str, humans: u32, state: ListingState| LobbyListing {
+    let icons = &p.env.bundle.menu.as_ref().unwrap().cosmetics.profile_icon;
+    let listing = |name: &str, humans: u32, state: ListingState, stage: &str, icon: usize| LobbyListing {
         v: LISTING_V,
         name: name.into(),
         title: None,
-        icon: String::new(),
+        icon: icons.get(icon).map(|p| mvs_ui::menu::lobby::loadout::asset_name(&p.path).to_owned()).unwrap_or_default(),
         compat: "c1".into(),
         app: "1.0".into(),
         style: LobbyStyle::Versus,
-        maps: Vec::new(),
-        map_count: 0,
+        maps: vec![stage.to_owned()],
+        map_count: 1,
         players: humans,
         humans,
-        slots: 2,
+        slots: 8,
         state,
         time: 0,
         ringouts: 0,
         hazards: false,
     };
-    let game =
-        |code: &str, l: LobbyListing| BrowsedGame { code: code.into(), backend: None, members: 1, max: 4, listing: l };
+    let game = |code: &str, listing: LobbyListing| BrowsedGame {
+        code: code.into(),
+        backend: Some(BackendKind::Relay),
+        members: 1,
+        max: 8,
+        listing,
+    };
+    let mut solo = listing("Night Brawl", 4, ListingState::Lobby, "Map_trophy_room_large_platform", 72);
+    solo.humans = 2;
+    solo.style = LobbyStyle::FreeForAll;
+    solo.map_count = 3;
+    let mut old = listing("Spooky Sparring", 1, ListingState::Lobby, "map_scooby_doo_2", 65);
+    old.compat = "other".into();
     let answer = BrowseAnswer {
         games: vec![
-            game("full", listing("Full", 2, ListingState::Lobby)),
-            game("b", listing("Bob", 1, ListingState::Lobby)),
-            game("a", listing("Al", 1, ListingState::Lobby)),
+            game("full", listing("Friday Finals", 8, ListingState::Lobby, "map_m011", 20)),
+            game("b", listing("Weekend Rivals", 2, ListingState::Lobby, "Map_batcave", 52)),
+            game("a", solo),
+            game("active", listing("After Hours", 3, ListingState::Match, "Map_TreeHouse_2v2", 34)),
+            game("old", old),
         ],
-        why: BrowseNote::NoApp,
+        why: BrowseNote::Net(BrowseWhy::All),
     };
     let (s, e) = (&mut p.screen, &mut p.env);
     s.with_cx(&mut e.run(), |cx| Manager::show_modal(cx, "CustomGameBrowser", "customGames", "", "")).expect("shown");
@@ -326,7 +342,8 @@ fn browser_lists_the_answer() {
     for n in 0..20 {
         p.frame(n, base(None), &[]);
     }
-    for n in 20..24 {
+    // Let the new interactors take their positions before hovering a room.
+    for n in 20..42 {
         p.frame(n, base(Some(answer.clone())), &[]);
     }
     let (s, e) = (&mut p.screen, &mut p.env);
@@ -334,13 +351,17 @@ fn browser_lists_the_answer() {
         let w = cx.view.manager.get_modal("customGames").expect("up");
         cx.visit::<CustomGameBrowser, _>(w, |b, _| b.rows()).expect("a browser")
     });
-    assert_eq!(rows, vec![("a".to_string(), true), ("b".to_string(), true), ("full".to_string(), false)]);
+    assert_eq!(
+        rows,
+        [("a", true), ("b", true), ("full", false), ("active", false), ("old", false)]
+            .map(|(code, joinable)| (code.to_string(), joinable))
+    );
 
     // the look: CREATE LOBBY at its row's right, the list's foot clear above that row
     let w = p.screen.view.manager.get_modal("customGames").expect("up");
     let t = p.screen.view.tree();
     let named = |under, name: &str| t.post_order(under).into_iter().find(|&n| t.widget(n).name == name).unwrap();
-    assert!(t.post_order(w).into_iter().all(|n| t.widget(n).name != "CustomGamesCount"), "no count");
+    assert!(t.widget(named(w, "OpenLobbies")).text.starts_with("2 "), "count joinable rooms only");
     let [bx, _, bw, _] = t.arranged(t.find_in(w, "Btn_StartMatch"));
     let [_, ry, rw, _] = t.arranged(t.find_in(w, "HorizontalBox_507"));
     assert!((bx + bw - rw).abs() < 1.0, "CREATE LOBBY at the right: {bx} + {bw} of {rw}");
@@ -349,13 +370,117 @@ fn browser_lists_the_answer() {
     assert!(sy + sh + 30.0 <= ry, "the list ends above the button row: {sy} + {sh}, row at {ry}");
 
     // a focused row: its words keep their own colours (no orange)
-    let first = t.widget(scroll).children[0];
-    let (i, name) = (t.find_in(first, "UI_Interactor"), named(first, "MapText"));
-    let (s, e) = (&mut p.screen, &mut p.env);
-    s.with_cx(&mut e.run(), |cx| mvs_ui::menu::widgets::controls::interactor::set_focused(cx, i, false));
-    p.frame(24, base(None), &[]);
+    let entries = &t.widget(scroll).children;
+    let status = |r| named(r, "VictoryDefeatText");
+    let seat_count = |r| &t.widget(named(r, "LobbySeats")).text;
+    assert_eq!(seat_count(entries[3]), "3/8", "a running match still shows seats");
+    assert_eq!(seat_count(entries[4]), "1/8", "a version mismatch still shows seats");
+    assert_ne!(t.widget(status(entries[2])).text, t.widget(status(entries[3])).text);
+    assert_ne!(t.widget(status(entries[3])).text, t.widget(status(entries[4])).text);
+    assert!(t.widget(named(entries[4], "Spectate_VictoryTextHeader")).text.contains("1.0"));
+    let selected = entries[1];
+    let (i, name) = (t.find_in(selected, "UI_Interactor"), named(selected, "MapText"));
+    let action = status(selected);
+    let open = t.widget(action).text.clone();
+    let [_, _, width, height] = t.arranged(i);
+    let [x, y] = p.screen.view.local_to_viewport(i, width / 2.0, height / 2.0).map(|p0| p0 * p.screen.view.dpi);
+    p.frame(42, base(None), &[MenuInput::MouseMove { x: 0., y: 0. }, MenuInput::MouseMove { x, y }]);
+    p.frame(43, base(None), &[]);
+    assert_eq!(p.screen.view.manager.get_currently_focused(0), Some(i));
     let c = p.screen.view.tree().widget(name).color;
     assert!((c[0] - c[2]).abs() < 0.1, "the name stays cream, not orange: {c:?}");
+    assert_ne!(p.screen.view.tree().widget(action).text, open, "focus offers the join action");
+    browser_picture(&mut p, "browser-rooms.png");
+}
+
+#[test]
+fn browser_retry_after_timeout_recovers_to_create_lobby() {
+    use mvs_net::service::api::BrowseWhy;
+    use mvs_ui::menu::widgets::controls::interactor;
+    let Some(mut p) = Play::new(env(), "browser-retry") else { return };
+    p.show("CustomGameBrowser", "customGames");
+    let view = |why: Option<BrowseNote>| OnlineView {
+        browse: why.map(|why| BrowseAnswer { games: Vec::new(), why }),
+        ..OnlineView::default()
+    };
+    p.frame(0, view(None), &[]);
+    assert!(p.screen.view.take_online_cmds().contains(&OnlineCmd::Browse));
+    // MenuView clamps each update to 100 ms. Advance the interactor's startup delay too.
+    for n in (6..132).step_by(6) {
+        p.frame(n, view(None), &[]);
+    }
+    // Test pad navigation. UI_Cursor places the pointer in the middle on startup, which
+    // otherwise switches to hover mode where programmatic focus is intentionally skipped.
+    p.screen.view.manager.allow_cursor_mode = false;
+    p.env.pointer.interaction.cursor_mode = false;
+    for n in 132..136 {
+        p.frame(n, view(Some(BrowseNote::NoAnswer)), &[]);
+    }
+    let browser = p.screen.view.manager.get_modal("customGames").unwrap();
+    let tree = p.screen.view.tree();
+    let refresh = tree.find_in(tree.find_in(browser, "buttonRefresh"), "UI_Interactor");
+    let button = tree.find_in(browser, "Btn_StartMatch");
+    let create = tree.find_in(button, "UI_Interactor");
+    let create_position = p.screen.view.local_to_viewport(button, 0.0, 0.0);
+    let title = tree.find_in(browser, "ErrorInfoText");
+    let failure = tree.widget(title).text.clone();
+    assert_eq!(p.screen.view.manager.get_currently_focused(0), Some(refresh));
+    browser_picture(&mut p, "browser-timeout.png");
+    p.screen.with_cx(&mut p.env.run(), |cx| interactor::submit(cx, refresh, 0));
+    assert!(p.screen.view.take_online_cmds().contains(&OnlineCmd::Browse));
+    p.frame(136, view(None), &[]);
+    for n in 137..141 {
+        p.frame(n, view(Some(BrowseNote::Net(BrowseWhy::All))), &[]);
+    }
+    assert_eq!(p.screen.view.manager.get_currently_focused(0), Some(create));
+    let tree = p.screen.view.tree();
+    assert_ne!(tree.widget(title).text, failure);
+    let [x, _, width, _] = tree.arranged(button);
+    let [_, _, row, _] = tree.arranged(tree.find_in(browser, "HorizontalBox_507"));
+    assert!((x + width - row).abs() < 1.0, "create stays at the right edge after an empty search");
+    assert_eq!(p.screen.view.local_to_viewport(button, 0.0, 0.0), create_position, "retry keeps the button in place");
+    browser_picture(&mut p, "browser-empty.png");
+
+    // The hub repeats the last answer until a new browse reaches it at the end of the frame.
+    // The timer must not take that old empty answer for the new request.
+    let mut stamp = 140;
+    while stamp < 500 && !p.screen.view.take_online_cmds().contains(&OnlineCmd::Browse) {
+        stamp += 6;
+        p.frame(stamp, view(Some(BrowseNote::Net(BrowseWhy::All))), &[]);
+    }
+    assert!(stamp < 500, "browser refreshes automatically");
+    p.frame(stamp + 1, view(None), &[]);
+    p.frame(stamp + 150, view(Some(BrowseNote::NoAnswer)), &[]);
+    assert_eq!(p.screen.view.tree().widget(title).text, failure);
+}
+
+/// Optional dev-store captures of the browser with the same answers as the assertions above.
+fn browser_picture(p: &mut Play, name: &str) {
+    use mvs_d3d::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
+    use mvs_render::gpu::{Gpu, Subresource, TexDesc, TexKind, TexViews};
+    let Some(dir) = std::env::var_os("MVS_BROWSER_SHOTS") else { return };
+    let gpu = Gpu::new(None, false).unwrap();
+    let store = mvs_store::Store::open(mvs_store::dev_store_dir()).unwrap();
+    let assets = mvs_render::Assets::open(store, &gpu).unwrap();
+    let [w, h] = SIZE;
+    let black = [0u8, 0, 0, 0xff].repeat((w * h) as usize);
+    let target = gpu
+        .texture(
+            &TexDesc {
+                kind: TexKind::D2,
+                size: [w, h, 1],
+                mips: 1,
+                format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                views: TexViews { srv: true, rtv: true, ..Default::default() },
+            },
+            &[Subresource { data: &black, row_pitch: w * 4, slice_pitch: 0 }],
+        )
+        .unwrap();
+    let mut ui = mvs_ui::element::Ui::new(&gpu, &assets).unwrap();
+    ui.time = Some(p.screen.view.now());
+    ui.draw(&gpu, &assets, &mut p.env.fonts, &p.out, &target).unwrap();
+    let px = gpu.read_texture(&target).unwrap();
+    mvs_render::image::write_png(&PathBuf::from(dir).join(name), w, h, &px).unwrap();
 }
 
 /// The lobby-code script up to the join (f0..f500): the PLAY screen's Join Lobby card, the browser with no app, the

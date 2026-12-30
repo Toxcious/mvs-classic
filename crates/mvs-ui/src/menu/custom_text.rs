@@ -2,10 +2,20 @@
 //! lobby's experimental settings and the rules they turn on. English only; the beta's own text comes from the
 //! player's Game.locres. The HUD's lines are `hud::custom_text`.
 
+pub(crate) mod browser;
+pub(crate) mod controls;
 pub mod gamepad;
+pub(crate) mod large;
+pub(crate) mod lineup;
 pub mod local;
+pub mod modes;
+pub mod replays;
 pub mod room;
 pub mod sandbox;
+pub mod seats;
+pub mod select;
+pub(crate) mod watch;
+pub(crate) mod waves;
 
 /// The custom lobby's start blocker of a match whose enabled maps hold none of it (a big match's, or teams on 1 vs 1
 /// maps), in the words of the build's "Too many players for selected game mode".
@@ -107,7 +117,7 @@ pub fn next_game_in(seconds: u32) -> String {
 }
 pub const NEXT_GAME: &str = "Next Game";
 /// The results screen of a Winner Stays On match: the label of the line behind the next pair (`results_next`).
-pub const IN_LINE: &str = "In line:";
+pub const IN_LINE: &str = "In line";
 /// Why Winner Stays On did not turn on.
 pub const ROTATION_NEEDS: &str = "Needs a 1 vs 1 of two players with at least one spectator waiting.";
 /// The dodge meter's rows (custom_settings `dodge_rows`): the switch and its choices.
@@ -182,10 +192,9 @@ pub const MUTATOR: &str = "Mutators";
 pub fn mutator_count(n: usize) -> String {
     format!("{n} Mutators")
 }
-/// The Chaos queue, in the build's Casual (Silly) card's place: the card's title and subtitle, and the queue's name
+/// The Chaos queue, in the build's Casual (Silly) card's place: the card's title and the queue's name
 /// in the lists of queues (the searching and pre-match labels).
 pub const CHAOS_QUEUE_TITLE: &str = "Chaos Queue";
-pub const CHAOS_QUEUE_SUB: &str = "A new mutator every 20 seconds";
 pub const CHAOS_QUEUE: &str = "CHAOS";
 /// The mutators row's values, in the order of mvs_protocol::lobby_rules::LOBBY_MUTATORS: Off clears the list.
 pub const MUTATORS: [&str; 30] = [
@@ -338,7 +347,7 @@ pub const PROGRESS_READ_ONLY: &str = "Can't read your stats file. New progress w
 // ---------- Waves (menu/waves.rs): the mode's tab, its cards and its result page ----------
 
 /// Match Options' tab of the mode (the port's own modes' tab: Waves for now).
-pub const WAVES: &str = "GAMES";
+pub const WAVES: &str = "WAVES";
 /// The Arcade tab's label, in place of the build's.
 pub const ARCADE_TAB: &str = "ARCADE";
 /// The variants: the cards' titles and the result page's.
@@ -362,18 +371,12 @@ pub fn waves_ring_outs(n: u32) -> String {
 /// The result page's title, before the variant.
 pub const WAVES_RESULT_TITLE: &str = "Waves";
 /// The result page's lines.
-pub const WAVES_CLEARED: &str = "Cleared in";
-pub const WAVES_FELL: &str = "Rung out at";
 pub const WAVES_NEW_RECORD: &str = "NEW RECORD";
-pub fn waves_best(fighter: &str, best: &str) -> String {
-    format!("{fighter}'s best: {best}")
-}
 /// The best line with none: 100 Ring-Outs with no cleared run, Endless with no ring-out.
 pub const WAVES_NO_BEST: &str = "No cleared run yet";
 pub const WAVES_NO_RING_OUTS: &str = "No ring-outs yet";
 /// The result page's buttons.
 pub const WAVES_PLAY_AGAIN: &str = "Play Again";
-pub const WAVES_BACK: &str = "Back";
 
 // ---------- online: the words of the codes the net service sends (online_text.rs maps a code to one) ----------
 
@@ -396,10 +399,6 @@ pub const ONLINE_LIST_NO_ANSWER: &str = "The player list did not load. Try again
 /// The custom game browser's answers with no net service and with no answer in time.
 pub const BROWSE_NO_APP: &str = "online play needs the app";
 pub const BROWSE_NO_ANSWER: &str = "the online process did not answer";
-/// The custom game browser's line when a search found no lobby and has no reason to give (the port's own line, in place of the build's plain "None").
-pub const BROWSE_EMPTY: &str = "No custom games found.";
-/// The line under it.
-pub const BROWSE_EMPTY_HINT: &str = "Make one with CREATE LOBBY, or join one with ENTER ROOM CODE";
 /// A party's queue: the main menu's note when the other member's page left the search, Match Options' Confirm on a
 /// member's page, and the notes of a party's join or search that failed.
 pub const PARTY_LEFT: &str = "{username} left the queue.";
@@ -951,8 +950,6 @@ pub const REPLAY_DELETE_TITLE: &str = "DELETE REPLAY?";
 pub const REPLAY_DELETE_BODY: &str = "The replay goes to the Recycle Bin.";
 #[cfg(not(windows))]
 pub const REPLAY_DELETE_BODY: &str = "This permanently deletes the replay.";
-/// A row's tag: a file this version does not read (not watchable).
-pub const REPLAY_OTHER_VERSION: &str = "Made on another version";
 /// The tag of a replay whose map the game no longer has.
 pub const REPLAY_MAP_GONE: &str = "Map no longer in the game";
 pub const REPLAY_MOD_REQUIRED: &str = "Check mods";

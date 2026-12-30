@@ -151,6 +151,56 @@ fn waves(m: &mut Menu) -> WidgetId {
 }
 
 #[test]
+fn waves_result_returns_to_its_tab_or_replays_the_same_pick() {
+    use mvs_sim::setup::{MatchMode, WavesVariant};
+    use mvs_ui::menu::waves::{WavesPick, WavesResult, show_result};
+
+    let Some(env) = env() else { return };
+    let mut m = menu(env);
+    let variant = WavesVariant::Endless;
+    let character = "finn".to_string();
+    let result = WavesResult {
+        character: character.clone(),
+        variant,
+        ring_outs: 9,
+        target: None,
+        seconds: 62.,
+        cleared: false,
+        new_record: false,
+        best: Some(12.),
+    };
+    let w = &mut m.screen.view.session.waves;
+    w.variant = Some(variant);
+    w.stage = Some("map_m011".into());
+    w.pick = Some(WavesPick { character, ..WavesPick::default() });
+    w.last = Some(result.clone());
+    m.screen.with_cx(&mut m.env.run(), show_result);
+    m.frames(40, &[]);
+    let modal = m.screen.view.manager.get_modal("wavesResult").unwrap();
+    let back = m.screen.view.tree().find_in(modal, "WavesBack");
+    click(&mut m, back);
+    m.frames(60, &[]);
+    assert!(m.screen.view.manager.get_modal("wavesResult").is_none());
+    let options = m.screen.view.manager.get_modal("matchoptions").expect("Back to Waves");
+    let t = m.screen.view.tree();
+    assert!(t.widget(t.find_in(options, "WBP_GameModeCard_Waves100")).shown());
+    m.key("Escape");
+    m.frames(30, &[]);
+
+    // A previous mouse position over Back must not displace the default keyboard action.
+    m.frames(2, &[MenuInput::MouseMove { x: 40., y: 30. }]);
+    m.screen.view.session.waves.last = Some(result);
+    m.screen.with_cx(&mut m.env.run(), show_result);
+    m.frames(40, &[]);
+    m.key("SpaceBar");
+    let start = mvs_ui::menu::lobby::take_start().expect("Play Again launches one match");
+    assert_eq!(start.map.as_deref(), Some("map_m011"));
+    assert_eq!(start.setup.players[0].character.as_deref(), Some("finn"));
+    assert!(matches!(start.setup.mode, Some(MatchMode::Waves { variant: WavesVariant::Endless, .. })));
+    assert!(m.screen.view.session.waves.last.is_none());
+}
+
+#[test]
 fn a_waves_card_opens_the_stage_select_screen_and_its_keys_pick() {
     let Some(env) = env() else { return };
     let mut m = menu(env);

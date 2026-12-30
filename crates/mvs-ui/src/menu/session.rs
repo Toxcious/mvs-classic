@@ -19,6 +19,8 @@ pub struct Session {
     local_play: bool,
     /// The match LocalPlayFacilitator started, for the program when the level it opened is up.
     pub started: Option<Box<LocalPlayStart>>,
+    /// The spectator's confirmed loadouts until the loading screen takes them.
+    pub spectator_reveal: Option<Box<super::widgets::spectate_pre_match::Reveal>>,
     /// The custom lobby kept through its match (`Lobby.kept`), shown again at the match's end.
     pub lobby: Option<Box<LocalLobby>>,
     /// QuitGame: asked for by the home screen's quit confirmation; the program quits at the frame's end.

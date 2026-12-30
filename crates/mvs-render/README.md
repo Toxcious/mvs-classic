@@ -13,6 +13,9 @@ GPU-free) and the `mvs_vfx::Player` (the particles). The renderer draws into its
 picture to a texture the caller gives (the swap chain's back buffer); the UI (`mvs-ui`) draws over that afterwards.
 The Direct3D names come through `mvs-d3d`, the material data through `mvs-material`.
 
+In the spectator's Split view, `src/renderer/split.rs` draws the same frame through two cameras.
+The upscale pass in `src/post/upscale.rs` joins the two views along the same diagonal the HUD uses.
+
 A comment marked "(the port's own)" is a feature of this port that the beta does not have (the weather, the
 Christmas decorations, the looks of the custom rules and player stage scenes). Everything else
 mirrors the build.

@@ -3,7 +3,9 @@
 
 mod build;
 pub(crate) mod pbr;
+mod split;
 mod surfaces;
+pub use split::Panel;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -12,7 +14,7 @@ mod program;
 
 use mvs_d3d::Direct3D11::*;
 use mvs_d3d::Dxgi::Common::*;
-use mvs_view::{FrameInput, M4, MaterialRef, MeshPose};
+use mvs_view::{Camera, FrameInput, M4, MaterialRef, MeshPose};
 
 use mvs_vfx::draw::EmitterDraw;
 
@@ -170,6 +172,8 @@ pub(crate) enum ViewOf {
     /// The prefix of the opaque list belonging to the stage's static meshes.
     Stage {
         scenery: usize,
+        panel: Option<Panel>,
+        angled: bool,
     },
     Menu,
 }
@@ -179,8 +183,18 @@ pub(crate) enum ViewOf {
 /// colour stream.
 type OwnMesh = (LodBuffers, u32, u32, bool);
 
-/// Marks a frame's GPU timer takes.
-const TIMER_MARKS: u32 = 32;
+/// Marks a frame's GPU timer takes, including both views of a split screen.
+const TIMER_MARKS: u32 = 64;
+
+/// The emitter sort, the beams' up axis and the collision modules' horizontal FOV / DefaultFOV.
+fn particle_view(player: &mut mvs_vfx::Player, camera: &Camera) {
+    let axis = |column: usize| [0, 1, 2].map(|i| camera.translated_world_to_view[i][column]);
+    player.set_view(camera.origin, axis(2));
+    player.set_camera_up(axis(1));
+    // ViewToClip[0][0] = 1 / tan(FOV / 2).
+    let lod = 2.0 * (1.0 / camera.view_to_clip[0][0]).atan().to_degrees() / 90.0;
+    player.set_collision_view(camera.origin, lod);
+}
 
 /// The Graphics screen's scalability settings (mvs_settings::GraphicsSettings' three).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -718,8 +732,12 @@ impl Renderer {
     }
 
     /// The targets at the view's size for the output and the resolution quality, made again when either moved.
-    fn fit(&mut self) -> Result<()> {
-        let view = view_size(self.output, self.scalability.resolution_quality);
+    pub(crate) fn fit(&mut self) -> Result<()> {
+        self.fit_view(self.output)
+    }
+
+    fn fit_view(&mut self, extent: [u32; 2]) -> Result<()> {
+        let view = view_size(extent, self.scalability.resolution_quality);
         if view == self.targets.size && self.output == self.post_full() {
             return Ok(());
         }
@@ -1328,7 +1346,46 @@ impl Renderer {
         vfx: Option<&mut mvs_vfx::Player>,
         out: Option<&Texture>,
     ) -> Result<FrameTimes> {
-        let start = Instant::now();
+        self.fit()?;
+        self.draw_stage(f, vfx, out, Instant::now(), None, false)
+    }
+
+    /// A spectator looking past the edges of the painted backdrop. Use the stage's own horizon
+    /// colour for uncovered pixels, even beyond the fog cutoff of the regular match view.
+    pub fn draw_angle(
+        &mut self,
+        f: &FrameInput,
+        vfx: Option<&mut mvs_vfx::Player>,
+        out: &Texture,
+    ) -> Result<FrameTimes> {
+        self.fit()?;
+        self.draw_stage(f, vfx, Some(out), Instant::now(), None, true)
+    }
+
+    fn horizon(&self) -> [f32; 4] {
+        if let Some((_, stage)) = self.shown_stage()
+            && let Some(fog) = &stage.fog
+            && let [r, g, b, ..] = fog.inscatter.as_slice()
+        {
+            return [*r as f32, *g as f32, *b as f32, 0.0];
+        }
+        // A stage without fog (Tree Fort) uses the average of its imported sky probe.
+        // In SkyIrradianceEnvironmentMap only the constant and z² terms have non-zero means.
+        let Some(sky) = &self.lights.sky else { return self.post.clear_colour() };
+        let rows = &sky.irradiance;
+        let [r, g, b] = [0, 1, 2].map(|i| (rows[i][3] + rows[3 + i][2] / 3.0) * sky.color[i]);
+        [r, g, b, 0.0]
+    }
+
+    fn draw_stage(
+        &mut self,
+        f: &FrameInput,
+        vfx: Option<&mut mvs_vfx::Player>,
+        out: Option<&Texture>,
+        start: Instant,
+        panel: Option<Panel>,
+        angled: bool,
+    ) -> Result<FrameTimes> {
         self.clear_items();
         let mut statics = std::mem::take(&mut self.statics);
         // (the scenery's meshes as its blocks and animations left them)
@@ -1386,10 +1443,13 @@ impl Renderer {
             Ok::<(), Error>(())
         })();
         r?;
+        if panel == Some(Panel::Left) {
+            self.custom_depth_only = poses;
+        }
         if !blocks.is_empty() || !props.is_empty() {
             self.add_build(f.camera, blocks, props)?;
         }
-        self.draw_items(f, vfx, out, start, ViewOf::Stage { scenery })
+        self.draw_items(f, vfx, out, start, ViewOf::Stage { scenery, panel, angled })
     }
 
     /// The frame's draw list, primitive and lightmap rows emptied (a frame's first step).
@@ -1417,12 +1477,7 @@ impl Renderer {
         if passes.particles {
             // (the player takes last frame's draws back as its spare buffers: no clear before it)
             if let Some(player) = vfx {
-                let cam = f.camera;
-                player.set_view(cam.origin, [0, 1, 2].map(|i| cam.translated_world_to_view[i][2]));
-                // (the beams fall back on the camera's up axis, its view Y)
-                player.set_camera_up([0, 1, 2].map(|i| cam.translated_world_to_view[i][1]));
-                // (the Collision modules' LOD factor: the horizontal FOV / 90; ViewToClip[0][0] = 1 / tan(FOV / 2))
-                player.set_lod_factor(2.0 * (1.0 / cam.view_to_clip[0][0]).atan().to_degrees() / 90.0);
+                particle_view(player, f.camera);
                 player.draws(f.camera.origin, f.alpha, &mut self.emitter_draws);
                 self.particles.set_params(player.draw_params());
             } else {
@@ -1461,7 +1516,13 @@ impl Renderer {
         self.scene.upload(&self.gpu, &self.view, &self.primitives, &self.lightmaps)?;
 
         let gpu = &self.gpu;
-        self.timer.begin_frame(gpu);
+        let panel = match of {
+            ViewOf::Stage { panel, .. } => panel,
+            ViewOf::Menu => None,
+        };
+        if panel != Some(Panel::Right) {
+            self.timer.begin_frame(gpu);
+        }
         // FogStruct's rows of the stage's height fog for this camera (the translucent passes' and the particles'); the
         // menus' levels have no fog actor.
         let studio = self.studio.filter(|_| !menu);
@@ -1493,6 +1554,13 @@ impl Renderer {
             Some(_) => &self.rigged,
             None => &self.lights,
         };
+        // The stage fog supplies the clear colour where it would cover a far pixel.
+        let clear = match studio {
+            Some([r, g, b]) => [r, g, b, 0.0],
+            None if menu => [0.0; 4],
+            None if matches!(of, ViewOf::Stage { angled: true, .. }) => self.horizon(),
+            None => self.post.clear_colour(),
+        };
         let mut fr = Frame {
             gpu,
             assets: &self.assets,
@@ -1512,13 +1580,6 @@ impl Renderer {
         let g = &t.gbuffer;
         let rtvs: [Option<ID3D11RenderTargetView>; 6] =
             [&t.scene_color, &g[0], &g[1], &g[2], &g[3], &g[4]].map(|x| x.rtv.clone());
-        // SceneColor's clear colour (the stage fog's inscatter colour where it would cover an empty pixel); the
-        // G-buffers' black.
-        let clear = match studio {
-            Some([r, g, b]) => [r, g, b, 0.0],
-            None if menu => [0.0; 4],
-            None => self.post.clear_colour(),
-        };
         // SAFETY: views of this device's targets; the clear colours are four floats.
         unsafe {
             for (k, r) in rtvs.iter().enumerate() {
@@ -1532,7 +1593,7 @@ impl Renderer {
         gpu.viewport([0, 0, size[0], size[1]]);
         // The extra geometry pays for itself on stages with large overlapping surfaces.
         // Stop before fighters, effects and decorations that use the fighter stencil.
-        if let ViewOf::Stage { scenery } = of
+        if let ViewOf::Stage { scenery, .. } = of
             && scenery != 0
             && let Some((key, _)) = &self.stage_shown
         {
@@ -1741,8 +1802,12 @@ impl Renderer {
                 Some(g) => crate::post::PostView::graded(g),
                 None => crate::post::PostView::STAGE,
             };
-            self.post.draw(&mut fr, out, &view, &mut self.timer)?;
+            self.post.draw(&mut fr, out, &view, panel, &mut self.timer)?;
             self.timer.mark(gpu, "post aa");
+        }
+        if panel == Some(Panel::Left) {
+            // Both views share the same frame clock and GPU measurement.
+            return Ok(FrameTimes::default());
         }
         self.timer.end_frame(gpu);
         self.frame = self.frame.wrapping_add(1);

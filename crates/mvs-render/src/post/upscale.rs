@@ -70,3 +70,51 @@ impl Upscale {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gpu::{Subresource, TexDesc, TexKind, TexViews};
+    use crate::renderer::Panel;
+    use mvs_d3d::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
+
+    #[test]
+    fn the_split_pass_samples_each_view_and_preserves_the_other_half() {
+        let Ok(store) = mvs_store::Store::open(mvs_store::dev_store_dir()) else {
+            eprintln!("skip: no developer store");
+            return;
+        };
+        let Ok(gpu) = Gpu::new(None, false) else {
+            eprintln!("skip: no D3D11 device");
+            return;
+        };
+        let assets = Assets::open(store, &gpu).unwrap();
+        let states = States::new(&gpu);
+        let mut pass = Upscale::default();
+        let format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        let out = crate::post::pass::target(&gpu, [40, 16], format).unwrap();
+        // A red and a green view. The blue ramp detects a shader sampling frame UVs instead of panel UVs.
+        for (panel, r, g) in [(Panel::Left, 255, 0), (Panel::Right, 0, 255)] {
+            let quad = Quad::from_corners(&gpu, panel.vertices()).unwrap();
+            let desc = TexDesc {
+                kind: TexKind::D2,
+                size: [22, 16, 1],
+                mips: 1,
+                format,
+                views: TexViews { srv: true, ..Default::default() },
+            };
+            let data = (0..22).flat_map(|x| [r, g, x * 10, 255]).collect::<Vec<u8>>().repeat(16);
+            let image = Subresource { data: &data, row_pitch: 22 * 4, slice_pitch: 0 };
+            let texture = gpu.texture(&desc, &[image]).unwrap();
+            pass.draw(&gpu, &assets, &quad, &states, &texture, &out).unwrap();
+        }
+        let pixels = gpu.read_texture(&out).unwrap();
+        for (n, p) in pixels.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (n % 40, n / 40);
+            let left = x as f64 + 0.5 < Panel::edge([40., 16.], y as f64 + 0.5);
+            assert_eq!(p[..2], if left { [255, 0] } else { [0, 255] }, "at {x}, {y}");
+            let source = if left { x } else { x - 18 };
+            assert!(p[2].abs_diff((10 * source) as u8) <= 1, "wrong sample at {x}, {y}: {p:?}");
+        }
+    }
+}

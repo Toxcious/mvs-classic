@@ -87,6 +87,77 @@ fn the_custom_game_lobby_shows() {
     shown("WBP_CustomGame", "customGame");
 }
 
+/// A watcher never submits a pick. The last confirmed perk art stays on the loading frame, without
+/// the lobby's controls. Cancel while waiting must hand a leader back to the lobby.
+#[test]
+fn spectator_leave_and_perk_reveal() {
+    use mvs_protocol::online::{PmBegin, PmKind, QueuePlayer};
+    use mvs_ui::element::Element;
+    use mvs_ui::menu::online::{NetPick, OnlineCmd, OnlineEvent, PreMatchCmd, PreMatchEvent};
+    use mvs_ui::menu::widgets::custom_game::{SPECTATE_CLASS, SPECTATE_MODAL};
+    use mvs_ui::menu::widgets::spectate_pre_match::SpectatePreMatchStart;
+    use mvs_ui::slate::Vis;
+
+    let Some(mut e) = env() else { return };
+    let begin = PmBegin {
+        id: "pm".into(),
+        kind: PmKind::Lobby,
+        mode: None,
+        team_style: 0,
+        map: String::new(),
+        content: None,
+        players: (0..2)
+            .map(|team| QueuePlayer {
+                id: format!("p{team}"),
+                name: format!("Player {team}"),
+                team,
+                ..Default::default()
+            })
+            .collect(),
+        me: u32::try_from(mvs_protocol::match_wire::MAX_SLOTS).unwrap(),
+        rematch: None,
+        watcher: Some(0),
+        fighters: vec![],
+    };
+    let show = |e: &mut Env, leader| {
+        let data = serde_json::to_string(&SpectatePreMatchStart { begin: begin.clone(), leader }).unwrap();
+        let mut s = e.screen();
+        let modal = s.with_cx(&mut e.run(), |cx| Manager::show_modal(cx, SPECTATE_CLASS, SPECTATE_MODAL, "", &data));
+        assert!(s.view.take_online_cmds().iter().any(|c| matches!(c, OnlineCmd::PreMatch(PreMatchCmd::ScreenUp))));
+        (s, modal.unwrap())
+    };
+    let mut out = ElementList::default();
+    let (mut leader, _) = show(&mut e, true);
+    leader.frame(&mut e.run(), &[], 1., &mut out);
+    leader.with_cx(&mut e.run(), |cx| Manager::cancel(cx, 0, true));
+    assert!(leader.view.take_online_cmds().iter().any(|c| matches!(c, OnlineCmd::PreMatch(PreMatchCmd::BackToLobby))));
+
+    let (mut guest, modal) = show(&mut e, false);
+    let picks = ["finn", "taz"].map(|c| NetPick { character: c.into(), skin: String::new() }).to_vec();
+    let events = &mut guest.view.session.online.events;
+    events.push(OnlineEvent::PreMatch(PreMatchEvent::PlayersReady { picks, map: "map_m011".into() }));
+    events.push(OnlineEvent::PreMatch(PreMatchEvent::ReadyPerks { account: "p1".into() }));
+    guest.frame(&mut e.run(), &[], 1., &mut out);
+    let tree = guest.view.tree();
+    assert!(tree.widget(tree.find_in(modal, "LineupCount")).text.starts_with('1'));
+    assert!(guest.view.session.spectator_reveal.is_none());
+
+    let menu = e.bundle.menu.as_ref().unwrap();
+    let (id, icon) = menu.perks.iter().find_map(|(id, perk)| Some((id, perk.icon.as_ref()?))).unwrap();
+    let texture = e.bundle.textures.get(icon).map_or(icon.as_str(), |t| t.entry()).to_owned();
+    let perks = vec![vec![], vec![String::new(), id.clone()]];
+    guest.view.session.online.events = vec![OnlineEvent::PreMatch(PreMatchEvent::AllLockedPerks { perks })];
+    guest.frame(&mut e.run(), &[], 1.1, &mut out);
+    let tree = guest.view.tree();
+    assert_eq!(tree.widget(tree.find_in(modal, "Switcher_Lobby")).vis, Vis::Collapsed);
+    let reveal = guest.view.session.spectator_reveal.as_mut().expect("confirmed lineup");
+    let frame = reveal.frame([1600, 900], &out).unwrap();
+    assert!(
+        frame.elements.iter().any(|el| matches!(&el.element, Element::Box(b) if b.texture.as_ref() == Some(&texture)))
+    );
+    assert!(reveal.frame([1280, 720], &out).is_none());
+}
+
 /// A player who is not ready keeps a full-colour portrait (the port's own: the build's dim
 /// SetReady portrait read as a player still joining) and shows NOT READY under the name in an online
 /// lobby when the row is not the leader's.

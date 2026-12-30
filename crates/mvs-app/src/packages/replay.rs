@@ -13,6 +13,7 @@ use crate::{
 };
 use mvs_sim::MatchSetup;
 use mvs_ui::menu::custom_text::{REPLAY_FIGHTER_INVALID, replay_fighter_missing};
+use mvs_ui::menu::replays::ReplayProblem;
 use std::{collections::BTreeSet, fs, path::Path, sync::Arc};
 
 fn picked(setup: &MatchSetup) -> Result<BTreeSet<&str>, String> {
@@ -142,7 +143,7 @@ fn checked<'a>(refs: &'a [FighterRef], setup: &MatchSetup) -> Result<Vec<&'a Fig
 }
 
 /// The browser checks metadata. Defer expensive assets and scripts until Watch.
-pub(crate) fn available(data: &Path, refs: &[FighterRef], setup: &MatchSetup) -> Result<(), String> {
+pub(crate) fn available(data: &Path, refs: &[FighterRef], setup: &MatchSetup) -> Result<(), ReplayProblem> {
     let mut live = None;
     for pin in checked(refs, setup)? {
         let cached = mod_cache::lookup(data, "fighter", &pin.id, &pin.revision);
@@ -151,7 +152,11 @@ pub(crate) fn available(data: &Path, refs: &[FighterRef], setup: &MatchSetup) ->
         }
         let catalog = live.get_or_insert_with(|| enabled(data, refs));
         if !catalog.rows.iter().any(|r| matches(r, pin)) {
-            return Err(replay_fighter_missing(&pin.id, &pin.revision));
+            return Err(ReplayProblem::Fighter {
+                id: pin.id.clone(),
+                name: pin.name.clone(),
+                revision: pin.revision.clone(),
+            });
         }
     }
     Ok(())

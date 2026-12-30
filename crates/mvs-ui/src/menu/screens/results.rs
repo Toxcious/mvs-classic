@@ -12,7 +12,7 @@
 //! session (its votes, the set, the rematch's pm.begin, the set ending in the rematch's wait) is the program's: it
 //! hands the widgets what comes (`EOGRematchStatus`) and opens the level.
 
-mod cards;
+pub(crate) mod cards;
 
 pub(crate) fn result_map(d: &EndOfGame, view: &MenuView) -> Option<(String, String)> {
     let b = &view.bundle;

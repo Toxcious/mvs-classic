@@ -182,9 +182,6 @@ fn unknown(w: &WorldWidget, class: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mvs_d3d::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
-    use mvs_render::gpu::{Gpu, Subresource, TexDesc, TexKind, TexViews};
-
     /// The scoreboard painted at 950 x 950 with the EnterAnim and both ScoreChangeAnims at their ends: the picture
     /// has the box and the numbers (a part of it covered, not all). `MVS_WIDGET_PNG=<file>` writes it over grey.
     /// Needs the dev store and a GPU; without them it says so and passes.
@@ -199,14 +196,6 @@ mod tests {
             return;
         };
         let mut fonts = Fonts::new(&store, &b).unwrap();
-        let Ok(gpu) = Gpu::new(None, false) else {
-            eprintln!("no GPU: skipped");
-            return;
-        };
-        let assets =
-            mvs_render::Assets::open(mvs_store::Store::open(mvs_store::dev_store_dir()).unwrap(), &gpu).unwrap();
-        let mut ui = Ui::new(&gpu, &assets).unwrap();
-        ui.time = Some(0.0);
         let mut board = Scoreboard::new(&b);
         let st = board.state(10.0, [3, 1250], [None, Some(10.0)]);
         assert_eq!(st, board.state(20.0, [3, 1250], [None, None]), "the times are held at the animations' ends");
@@ -214,17 +203,7 @@ mod tests {
         board.paint(&mut fonts, [950, 950], &st, &mut list);
         let texts: Vec<String> = board.sides.iter().map(|&(_, l)| board.tree.widget(l).text.clone()).collect();
         assert_eq!(texts, ["3", "1,250"]);
-        let zero = vec![0u8; 950 * 950 * 4];
-        let desc = TexDesc {
-            kind: TexKind::D2,
-            size: [950, 950, 1],
-            mips: 1,
-            format: DXGI_FORMAT_R8G8B8A8_UNORM,
-            views: TexViews { srv: true, rtv: true, ..Default::default() },
-        };
-        let target = gpu.texture(&desc, &[Subresource { data: &zero, row_pitch: 950 * 4, slice_pitch: 0 }]).unwrap();
-        ui.draw(&gpu, &assets, &mut fonts, &list, &target).unwrap();
-        let px = gpu.read_texture(&target).unwrap();
+        let Some(px) = crate::hud::tests::pixels(&mut fonts, &list, [950, 950], [0; 4], 0.) else { return };
         let covered = px.chunks(4).filter(|p| p[3] > 0).count();
         assert!(covered > 950 * 950 / 50 && covered < 950 * 950, "covered {covered}");
         if let Ok(out) = std::env::var("MVS_WIDGET_PNG") {

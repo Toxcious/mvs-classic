@@ -8,12 +8,16 @@ use super::super::{
 use super::{TOGGLE, body, close_button, dialog, path_box, toggle, tone};
 use crate::launcher::draw::*;
 use crate::launcher::fonts::Face;
-use crate::launcher::paint::{Fill, rgba};
+use crate::launcher::paint::{Fill, hex, rgba};
 
 /// The pointer moves this far (page pixels) from where it took a row before the row is dragged.
 const DRAG_START: f32 = 5.0;
 const ROW_H: f32 = 80.;
 const MARK_H: f32 = 19.;
+const GRIP_W: f32 = 32.;
+const WARNING_H: f32 = 22.;
+const WARNING_PAD: f32 = 10.;
+const WARNING_GAP: f32 = 18.;
 const PAUSED_OPACITY: f32 = 0.62;
 
 /// The lines of marks a row carries.
@@ -31,19 +35,37 @@ fn marks(r: &ModRow) -> Vec<(Tone, String)> {
     if !r.left_out.is_empty() {
         out.push((Tone::Warn, w::parts_left_out(r.left_out.len())));
     }
-    for c in &r.clashes {
-        out.push((Tone::Warn, c.clone()));
-    }
     out
 }
 
-fn row_height(r: &ModRow) -> f32 {
-    let lines = usize::from(r.refused.is_some())
-        + usize::from(!r.gameplay.is_empty())
-        + usize::from(!r.failures.is_empty())
-        + usize::from(!r.left_out.is_empty())
-        + r.clashes.len();
-    ROW_H + lines as f32 * MARK_H
+/// The same wrapped text sets the row bounds for drawing, keyboard focus and the drag target.
+struct RowLayout {
+    top: f32,
+    height: f32,
+    indent: f32,
+    marks: Vec<(Tone, String)>,
+    clashes: Vec<String>,
+}
+
+impl RowLayout {
+    fn new(c: &mut Canvas, row: &ModRow, top: f32, wd: f32, indent: f32) -> Self {
+        let width = wd - indent;
+        let mut lines = Vec::new();
+        for (tone, text) in marks(row) {
+            for line in c.lines(Face::Body, 13.5, width - 80., &text) {
+                lines.push((tone, line));
+            }
+        }
+        let mut clashes = Vec::new();
+        for text in &row.clashes {
+            clashes.extend(c.lines(Face::Body, 15., width - 36., text));
+        }
+        let mut height = ROW_H + lines.len() as f32 * MARK_H;
+        if !clashes.is_empty() {
+            height += clashes.len() as f32 * WARNING_H + 2. * WARNING_PAD + WARNING_GAP;
+        }
+        Self { top, height, indent, marks: lines, clashes }
+    }
 }
 
 /// The page, while it is open over Home.
@@ -224,19 +246,27 @@ fn list(
     let v = &m.mods;
     let n = v.rows.len();
     // The rows' places first: the drag's landing place is the row the pointer is over.
-    let mut tops = Vec::with_capacity(n);
+    let mut layouts = Vec::with_capacity(n);
     let mut ty = y;
+    let active = v.use_mods && v.replace.is_none();
+    let indent = if n > 1 {
+        let ink = if active { DIM } else { FAINT };
+        ty += 20. + c.para(Face::Body, 15.5, 22., x, ty + 20., wd, w::COSMETIC_ORDER, ink) + 13.;
+        GRIP_W
+    } else {
+        0.
+    };
     for r in &v.rows {
-        tops.push(ty);
-        ty += row_height(r);
+        let layout = RowLayout::new(c, r, ty, wd, indent);
+        ty += layout.height;
+        layouts.push(layout);
     }
     let at = c.pointer.at;
     let in_pane = at.is_some_and(|[px, py]| {
         px >= pane[0] - 40.0 && px < pane[0] + pane[2] + 40.0 && py >= pane[1] - 200.0 && py < pane[1] + pane[3] + 200.0
     });
     // The drag: its landing place while held, its move when let go.
-    let active = v.use_mods && v.replace.is_none();
-    if !active || st.drag.as_ref().is_some_and(|d| d.from >= n || v.rows[d.from].file != d.file) {
+    if !active || n < 2 || st.drag.as_ref().is_some_and(|d| d.from >= n || v.rows[d.from].file != d.file) {
         st.drag = None;
     }
     let mut landing = None;
@@ -246,10 +276,9 @@ fn list(
             d.moved = true;
         }
         if d.moved {
-            let place = tops
+            let place = layouts
                 .iter()
-                .zip(&v.rows)
-                .position(|(t, r)| py < t + row_height(r) * 0.5)
+                .position(|r| py < r.top + r.height * 0.5)
                 .map_or(n - 1, |k| if k > d.from { k - 1 } else { k });
             landing = Some(place.min(n - 1));
         }
@@ -263,11 +292,12 @@ fn list(
             st.drag = None;
         }
     }
-    let pressed = active && c.pressed && in_pane;
+    let pressed = active && n > 1 && c.pressed && in_pane;
     let held = st.drag.clone();
     for (k, row) in v.rows.iter().enumerate() {
-        let h = row_height(row);
-        let top = tops[k];
+        let layout = &layouts[k];
+        let h = layout.height;
+        let top = layout.top;
         st.mod_cursor.mark(c, k, x, top, h);
         if active && st.mod_cursor.toggled(k) {
             out.push(Action::ToggleMod(row.file.clone()));
@@ -281,21 +311,22 @@ fn list(
             c.framed([x, top, wd, h], Fill::Solid(rgba(255, 255, 255, 0.015)), 1.0, LINE, 12.0);
             continue;
         }
-        let control = row_controls(c, row, [x, top, wd], false, active, out);
+        let control = row_controls(c, row, layout, [x, top, wd], false, active, out);
         if pressed && c.hover([x, top, wd, h]) && !c.hover(control) {
             st.drag = Some(Drag { file: row.file.clone(), from: k, y0: at.map_or(0.0, |p| p[1]), moved: false });
         }
     }
     if let (Some(d), Some(to)) = (held.as_ref().filter(|d| d.moved), landing) {
         // the gold line where it lands, then the row under the pointer
-        let line_y = if to <= d.from { tops[to] } else { tops[to] + row_height(&v.rows[to]) };
+        let line_y = layouts[to].top + if to <= d.from { 0. } else { layouts[to].height };
         c.solid([x, line_y - 1.5, wd, 3.0], GOLD, 1.5);
         let row = &v.rows[d.from];
-        let h = row_height(row);
+        let layout = &layouts[d.from];
+        let h = layout.height;
         let dy = at.map_or(0.0, |p| p[1] - d.y0);
-        let top = tops[d.from] + dy;
+        let top = layout.top + dy;
         c.shadow([x, top + 10.0, wd, h], rgba(0, 0, 0, 0.5), 12.0, 24.0);
-        row_controls(c, row, [x, top, wd], true, v.use_mods, out);
+        row_controls(c, row, layout, [x, top, wd], true, v.use_mods, out);
     }
     c.hline(x, ty, wd, LINE);
     ty + 6.
@@ -304,24 +335,32 @@ fn list(
 fn row_controls(
     c: &mut Canvas,
     row: &ModRow,
+    layout: &RowLayout,
     area: [f32; 3],
     lifted: bool,
     active: bool,
     out: &mut Vec<Action>,
 ) -> [f32; 4] {
     let [x, y, wd] = area;
-    if lifted || (active && c.hover([x, y, wd, row_height(row)])) {
-        c.solid(
-            [x, y, wd, row_height(row)],
-            if lifted { rgba(36, 57, 104, 1.) } else { rgba(255, 255, 255, 0.04) },
-            4.,
-        );
+    if lifted || (active && c.hover([x, y, wd, layout.height])) {
+        c.solid([x, y, wd, layout.height], if lifted { rgba(36, 57, 104, 1.) } else { rgba(255, 255, 255, 0.04) }, 4.);
     }
     c.hline(x, y, wd, LINE);
     let mark = c.p.mark();
-    c.solid([x, y + 12., 56., 56.], rgba(92, 157, 212, 0.36), 6.);
+    if layout.indent > 0. {
+        let hover = active && c.clickable([x, y, GRIP_W, ROW_H]);
+        let ink = if lifted || hover { WHITE } else { hex(0x9fb9e6, 1.) };
+        for dx in [2., 10.] {
+            for dy in [30., 38., 46.] {
+                c.solid([x + dx, y + dy, 4., 4.], ink, 1.);
+            }
+        }
+    }
+    let (x, wd) = (x + layout.indent, wd - layout.indent);
+    c.solid([x, y + 13., 54., 54.], hex(0x325486, 1.), 6.);
     // The same package for every pak, including mixed or as yet unapplied mods.
-    let icon = |c: &mut Canvas, points: &[[f32; 2]]| super::icon(c, x + 12., y + 24., 32., 1.7, CYAN, &[points]);
+    let icon =
+        |c: &mut Canvas, points: &[[f32; 2]]| super::icon(c, x + 12., y + 25., 30., 1.5, hex(0x73efff, 1.), &[points]);
     icon(c, &[[2., 7.], [12., 2.], [22., 7.], [22., 17.], [12., 22.], [2., 17.], [2., 7.], [12., 12.], [22., 7.]]);
     icon(c, &[[12., 12.], [12., 22.]]);
     icon(c, &[[7., 4.5], [17., 9.5], [17., 13.]]);
@@ -334,8 +373,18 @@ fn row_controls(
     if toggle(c, at, row.on, lifted || !active) {
         out.push(Action::ToggleMod(row.file.clone()));
     }
-    for (i, (t, text)) in marks(row).into_iter().enumerate() {
-        c.text_cut(Face::Body, 13.5, x + 72., y + 72. + i as f32 * MARK_H, MARK_H, &text, tone(t, DIM), wd - 80.);
+    for (i, (t, text)) in layout.marks.iter().enumerate() {
+        c.text(Face::Body, 13.5, x + 72., y + 72. + i as f32 * MARK_H, MARK_H, text, tone(*t, DIM));
+    }
+    if !layout.clashes.is_empty() {
+        let top = y + ROW_H + layout.marks.len() as f32 * MARK_H;
+        let h = layout.clashes.len() as f32 * WARNING_H + 2. * WARNING_PAD;
+        c.solid([x, top, wd, h], hex(0x423443, 1.), 0.);
+        c.solid([x, top, 3., h], hex(0xffd36e, 1.), 0.);
+        for (i, line) in layout.clashes.iter().enumerate() {
+            let at = top + WARNING_PAD + i as f32 * WARNING_H;
+            c.text(Face::Body, 15., x + 19., at, WARNING_H, line, hex(0xffe7ad, 1.));
+        }
     }
     [at[0], at[1], TOGGLE[0], TOGGLE[1]]
 }

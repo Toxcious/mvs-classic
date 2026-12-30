@@ -290,6 +290,8 @@ pub(crate) fn draw(
     out: Option<&Texture>,
     covered: bool,
 ) -> Result<FrameTimes> {
+    // A spectator can leave a split screen straight into this scene.
+    r.fit()?;
     let start = Instant::now();
     let mut frame = MenuFrame { size: r.output, ..MenuFrame::default() };
     match r.menu.scene.as_mut() {

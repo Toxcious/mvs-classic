@@ -7,8 +7,8 @@
 //! play a match (a server or Epic) stays on.
 //! While the game the launcher started runs, the sign-in lines of Epic and LAN are its net service's (mvs_net
 //! NetState, read from the data folder's NET_STATE_FILE).
-//! Deviation: the net service is the game's, so with no game running the lines say only what each switch says (a
-//! net process does not run with the launcher).
+//! Deviation: the net service is the game's. Without a running game only a connection test can report an Epic
+//! sign-in failure.
 //! At the top (the port's own) the menus' one line of online play, from the game's net state while it runs, else from
 //! the last Test connection (net_test.rs, a child process), whose lines it lists.
 //! A change the player makes reaches a running game through the settings file (glue.rs follow_settings): at once in
@@ -169,21 +169,25 @@ impl OnlineTab {
         });
     }
 
-    /// A backend's sign-in line: None when the game's state does not name it.
-    fn backend_line(&self, kind: BackendKind, up: &str, off: Note) -> Option<Note> {
-        let b = self.net.as_ref()?.backends.iter().find(|b| b.kind == kind)?;
-        Some(if !b.on {
-            off
-        } else if b.online {
-            Note::new(up, Tone::Ok)
-        } else {
-            let why = b.why.as_ref().unwrap_or(&OffWhy::Off);
-            let text = off_why_text(kind, why);
-            if matches!(why, OffWhy::SigningIn | OffWhy::Connecting { .. }) {
-                Note::new(w::sign_in_pending(&text), Tone::Plain)
-            } else {
-                Note::new(w::not_signed_in(&text), Tone::Bad)
+    /// Keep Epic's technical error in the test details and the copied report.
+    fn epic_line(&self) -> Option<Note> {
+        let why = if let Some(net) = &self.net {
+            let b = net.backends.iter().find(|b| b.kind == BackendKind::Epic && b.on)?;
+            if b.online {
+                return Some(Note::new(w::EPIC_SIGNED_IN, Tone::Ok));
             }
+            b.why.as_ref().unwrap_or(&OffWhy::SigningIn)
+        } else {
+            let test = self.tested.as_ref()?.as_ref().ok()?;
+            let Err(why @ OffWhy::Backend { .. }) = &test.epic else { return None };
+            why
+        };
+        Some(match why {
+            OffWhy::Backend { .. } => Note::new(w::EPIC_SIGN_IN_FAILED, Tone::Bad),
+            OffWhy::SigningIn | OffWhy::Connecting { .. } | OffWhy::SettingsChanged | OffWhy::SignInChanged => {
+                Note::new(w::sign_in_pending(&off_why_text(BackendKind::Epic, why)), Tone::Plain)
+            }
+            _ => Note::new(w::not_signed_in(&off_why_text(BackendKind::Epic, why)), Tone::Warn),
         })
     }
 
@@ -233,7 +237,7 @@ impl OnlineTab {
         } else {
             self.lan_line.clone()
         };
-        let epic_now = self.backend_line(BackendKind::Epic, w::EPIC_SIGNED_IN, Note::default()).unwrap_or_default();
+        let epic_now = self.epic_line().unwrap_or_default();
         let (line, line_detail) = self.line(&c);
         let listed = match_server_list(&self.file, s);
         OnlineSettingsView {
@@ -736,13 +740,22 @@ mod tests {
         assert_eq!(v.lan_now, Note::new(w::lan_listening(&["192.168.1.5:7778".into()], 7777, true), Tone::Ok));
         tab.net.as_mut().expect("set").backends[1] =
             state(BackendKind::Epic, false, Some(OffWhy::Backend { text: "EOS_InvalidAuth".into() }));
-        assert_eq!(tab.view(&s).epic_now, Note::new(w::not_signed_in("EOS_InvalidAuth"), Tone::Bad));
+        let failure = Note::new(w::EPIC_SIGN_IN_FAILED, Tone::Bad);
+        assert_eq!(tab.view(&s).epic_now, failure);
         // a relay-only test beside the game: Epic's reason and LAN's port as the game holds them (it moved to 7778)
         let mut r = TestResult { relay: Ok((42, 1)), udp: Some(true), ..TestResult::default() };
         game_lines(&mut r, tab.net.as_ref().expect("set"));
         assert_eq!(r.epic, Err(OffWhy::Backend { text: "EOS_InvalidAuth".into() }));
         assert_eq!(r.lan, LanPort::Game(7778));
         assert_eq!(r.uses, TestUses::Relay);
+        tab.net = None;
+        tab.tested = Some(Ok(r));
+        let v = tab.view(&s);
+        assert_eq!(v.epic_now, failure);
+        assert!(v.test.iter().any(|line| line.text.contains("EOS_InvalidAuth")));
+        assert!(tab.copy_test().is_some_and(|report| report.contains("EOS_InvalidAuth")));
+        tab.settings_changed();
+        assert!(tab.view(&s).epic_now.text.is_empty());
     }
 
     /// The line from the game's state stays at not reached through the relay's next try.

@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use mvs_view::spectator::{self, Shot};
 
 impl MatchLoop {
     /// Motion Smoothing is off: the frame is the latest tick's, as the build draws (one tick a frame, none between).
@@ -121,6 +122,37 @@ impl MatchLoop {
                 self.zoom_contact.filter(|hit| hit.for_hit(z)),
             ),
             None => (camera, None),
+        };
+        // Keep the normal camera for the recording, KO Zoom and the end of the match.
+        // Both split panels take their lens from the same unmodified game view.
+        let covered = match &self.ticks {
+            Ticks::Online(o) => o.catching_up(),
+            _ => None,
+        };
+        let mut right_camera = None;
+        let mut angled = false;
+        let camera = if let Some(host) = &mut self.spectator
+            && host.active()
+            && host.controls.camera != Shot::Match
+            && !self.spectator_over
+            && self.phase == Phase::Playing
+            && self.started
+            && self.film.is_none()
+            && self.cam.free.is_none()
+            && zoom.is_none()
+            && covered.is_none()
+        {
+            let controls = &mut host.controls;
+            angled = matches!(controls.camera, Shot::Low | Shot::Sky | Shot::Free | Shot::Ledge | Shot::Wide);
+            let mut cut = |shot| {
+                spectator::camera(shot, &mut controls.free, &self.world, &self.poser, &mut self.cam, alpha, &camera)
+            };
+            if controls.camera == Shot::Split && self.world.players.len() >= 2 {
+                right_camera = Some(cut(Shot::Follow(1)));
+            }
+            cut(controls.camera)
+        } else {
+            camera
         };
         self.poser.set_camera(self.cam.rig.root, self.cam.rig.pov.up);
         self.poser.present(&self.world, alpha, &mut self.fighters, &mut self.actors);
@@ -293,12 +325,12 @@ impl MatchLoop {
         let back = swap.back_buffer();
         let particles = Some(&mut self.fx.player);
         // (the port's own) a watcher catching up draws its cover alone (over the HUD's place)
-        let covered = match &self.ticks {
-            Ticks::Online(o) => o.catching_up(),
-            _ => None,
-        };
         let times = if covered.is_some() {
             mvs_render::FrameTimes::default()
+        } else if let Some(right) = &right_camera {
+            renderer.draw_split(&input, right, particles, back)?
+        } else if angled {
+            renderer.draw_angle(&input, particles, back)?
         } else {
             renderer.draw(&input, particles, Some(back))?
         };
@@ -316,6 +348,7 @@ impl MatchLoop {
         let (Some(u), Some(s)) = (&mut self.ui, ui.as_mut()) else { return Ok(()) };
         s.list.clear();
         let size = swap.size;
+        let lens = split::Lens::new(&camera, right_camera.as_ref(), size);
         let (gpu, assets) = (renderer.gpu(), renderer.assets());
         let fonts = {
             // Per HUD pawn (the players by index, then the mode pawns bound to a slot after the start): a detached
@@ -342,8 +375,8 @@ impl MatchLoop {
                         (widget_z(&self.world.data, key, "Bottom"), widget_z(&self.world.data, key, "Top"))
                     }
                 };
-                bottom.push(p.map(|p| anchor(&camera, size, &p, zb)));
-                top.push(p.map(|p| anchor(&camera, size, &p, polymorph_top(&self.world, f, &p).unwrap_or(zt))));
+                bottom.push(p.and_then(|p| lens.anchor(k, &p, zb)));
+                top.push(p.and_then(|p| lens.anchor(k, &p, polymorph_top(&self.world, f, &p).unwrap_or(zt))));
             }
             let items = u.hud.pickup_anchors(&self.world, alpha);
             let seated: Vec<bool> = (0..self.world.players.len()).map(|i| sh.devices.get(i).is_some()).collect();
@@ -362,7 +395,7 @@ impl MatchLoop {
                 hold: false,
             };
             match covered {
-                Some(p) => mvs_ui::hud::catch_up::draw(size, TOP_LAYER - 5, p, &mut u.hud_fonts, &mut s.list),
+                Some(_) => mvs_ui::hud::catch_up::draw(size, TOP_LAYER - 5, &mut s.list),
                 // (the port's own) a highlight's re-run has no HUD: the KO cam's tag or the play of the match's card,
                 // and the skip hint instead
                 None => match &self.highlight {
@@ -388,7 +421,10 @@ impl MatchLoop {
                             &mut s.list,
                         );
                     }
-                    None => u.hud.draw(&frame, &mut u.hud_fonts, &mut s.list),
+                    None => match &right_camera {
+                        Some(right) => u.hud.draw_split(&frame, right, &mut u.hud_fonts, &mut s.list),
+                        None => u.hud.draw(&frame, &mut u.hud_fonts, &mut s.list),
+                    },
                 },
             }
             // (the port's own) an online match's away plates and "Reconnecting...", over the HUD
@@ -398,8 +434,14 @@ impl MatchLoop {
                 let (away, left) = o.away();
                 if !away.is_empty() || left.is_some() {
                     let hud = &u.hud;
-                    let slot_rect = |p: usize| hud.slot_rect(p);
-                    let o = AwayOverlay { size, layer: TOP_LAYER - 5, slot_rect: &slot_rect };
+                    let slot_rect = |p: usize| hud.away_rect(p);
+                    let o = AwayOverlay {
+                        size,
+                        layer: TOP_LAYER - 5,
+                        slot_rect: &slot_rect,
+                        menu: &s.menu,
+                        bottom: settings.ui.hud_position_bottom,
+                    };
                     mvs_ui::hud::away::draw(&o, &away, left, &mut u.hud_fonts, &mut s.list);
                 }
             }
@@ -431,6 +473,10 @@ impl MatchLoop {
         };
         if zoom.is_some_and(|z| z.age < mvs_sim::world::KoZoom::CONTACT) {
             s.list.clear();
+            if self.spectator.is_some() {
+                self.menu_list.clear();
+                sh.window.set_cursor_hidden(true);
+            }
         }
         let hide_hud = self.sandbox.as_deref().is_some_and(sandbox::Session::hide_hud);
         if hide_hud {
@@ -458,7 +504,13 @@ impl MatchLoop {
                 },
                 alpha,
             );
-            crate::packages::draw(&self.packages, &self.world, &self.poser, &mut canvas, alpha, !hide_hud);
+            for (view, panel) in lens.panels() {
+                let from = canvas.list.elements.len();
+                canvas.camera = view;
+                crate::packages::draw(&self.packages, &self.world, &self.poser, &mut canvas, alpha, !hide_hud);
+                mvs_ui::hud::split::clip(canvas.list, from, panel, size);
+            }
+            canvas.camera = &camera;
             if !dim.elements.is_empty() {
                 s.ui.draw(gpu, assets, canvas.fonts, &dim, back)?;
             }

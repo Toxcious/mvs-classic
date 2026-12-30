@@ -468,7 +468,7 @@ pub struct PMStateInfo {
     /// A shared roster pick on the rematch path, before the first game of a set.
     repick: bool,
     /// A custom fighter or an external stage was selected for this match.
-    modded: bool,
+    pub(super) modded: bool,
     /// (the port's own) A single-player mode's title (PreMatchSetup.solo): the mode label's mode.
     solo_title: Option<String>,
 }

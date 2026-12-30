@@ -16,6 +16,7 @@ pub mod custom_text;
 pub mod gauntlet;
 pub mod hydra;
 pub mod input;
+pub(crate) mod lineup;
 pub mod list_look;
 pub mod lobby;
 pub mod local_play_match;

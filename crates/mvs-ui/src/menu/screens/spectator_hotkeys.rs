@@ -3,6 +3,12 @@
 //! main menu (BPI_TransitionToMainMenu); a press after the first does nothing (the DoOnce). UI_Game adds it for a
 //! spectator, no pause menu, and removes it at the match's end (@14359-14654: `UISpectatorHotkey.DestroySelf`).
 
+mod paint;
+mod placement;
+
+pub use paint::{WatchFrame, draw};
+pub use placement::hit;
+
 use crate::menu::controller::{Controller, Cx, Handler, MenuRun};
 use crate::menu::manager::{Manager, TransitionParams};
 use crate::menu::screen::MenuScreen;
@@ -163,6 +169,24 @@ pub fn add_spectator_hotkeys(screen: &mut MenuScreen, run: &mut MenuRun<'_>) -> 
         MenuView::add_to_viewport(cx, root, 1);
         SpectatorLabel { root, widget: w }
     })
+}
+
+/// The spectator controls use the same exit request, delay and transition as UISubmit3.
+/// Only the catch-up screen uses the standalone label. During play Exit hides with the dock.
+pub fn update_spectator_label(cx: &mut Cx<'_>, label: SpectatorLabel, catching_up: bool, exit: bool) -> bool {
+    cx.visit::<SpectatorHotkeys, _>(label.widget, |h, cx| {
+        if h.gone {
+            return false;
+        }
+        if exit {
+            h.on_submit3(cx);
+        }
+        if let Some(w) = h.label {
+            wd(cx, w).vis = if catching_up && !h.pressed { Vis::SelfHitTestInvisible } else { Vis::Hidden };
+        }
+        h.pressed
+    })
+    .unwrap_or(false)
 }
 
 /// The label gone from the screen: the match ended (@14359-14654, `DestroySelf`). Its key binding and a pending leave

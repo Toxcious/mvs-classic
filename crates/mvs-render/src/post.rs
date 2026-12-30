@@ -21,7 +21,7 @@ use crate::assets::Assets;
 use crate::draw::execute;
 use crate::gpu::{Gpu, GpuTimer, Texture, dx};
 use crate::material::PassKind;
-use crate::renderer::Frame;
+use crate::renderer::{Frame, Panel};
 use crate::stagedraw::StageDraw;
 use crate::targets::SceneTargets;
 use crate::{Error, Result};
@@ -113,6 +113,7 @@ pub struct Post {
     /// The frame's size: the output's. Below it the view is upscaled to the output after FXAA.
     full: [u32; 2],
     quad: Quad,
+    split: Option<[Quad; 2]>,
     states: States,
     fog: FogPass,
     atmosphere: AtmospherePass,
@@ -167,6 +168,7 @@ impl Post {
             bloom: Bloom::new(gpu, assets, size)?,
             tonemap,
             quad,
+            split: None,
             states,
             stage: StagePost::default(),
             hdr: [hdr()?, hdr()?],
@@ -291,6 +293,7 @@ impl Post {
         fr: &mut Frame,
         out: Option<&Texture>,
         view: &PostView,
+        panel: Option<Panel>,
         timer: &mut GpuTimer,
     ) -> Result<()> {
         let gpu = fr.gpu;
@@ -337,7 +340,9 @@ impl Post {
         timer.mark(gpu, "post bloom");
         self.tonemap.set_overlay(gpu, &self.quad, &self.states, view.fade)?;
         let n = self.frame % 7;
-        self.frame = self.frame.wrapping_add(1);
+        if panel != Some(Panel::Left) {
+            self.frame = self.frame.wrapping_add(1);
+        }
         self.tonemap.tonemap(
             gpu,
             &self.quad,
@@ -354,14 +359,25 @@ impl Post {
         timer.mark(gpu, "post tonemap");
         // tonemap -> FXAA (none at level 0) -> upscale (a view below the frame): the last of them writes `out`
         // (AddPostProcessingPasses 141ba7290).
-        let up = self.size != self.full;
+        let up = self.size != self.full || panel.is_some();
         let aa = self.tonemap.has_fxaa();
         if aa {
             self.tonemap.fxaa(gpu, &self.quad, &self.states, &self.ldr, if up { &self.aa_out } else { out })?;
         }
         if up {
             let input = if aa { &self.aa_out } else { &self.ldr };
-            self.upscale.draw(gpu, fr.assets, &self.quad, &self.states, input, out)?;
+            let quad = if let Some(side) = panel {
+                if self.split.is_none() {
+                    self.split = Some([
+                        Quad::from_corners(gpu, Panel::Left.vertices())?,
+                        Quad::from_corners(gpu, Panel::Right.vertices())?,
+                    ]);
+                }
+                &self.split.as_ref().expect("both panels made above")[usize::from(side == Panel::Right)]
+            } else {
+                &self.quad
+            };
+            self.upscale.draw(gpu, fr.assets, quad, &self.states, input, out)?;
         } else if !aa {
             // SAFETY: two textures of this device, the same size and format; the tonemapper's picture copied to the
             // output.
@@ -408,7 +424,9 @@ impl Post {
         self.hdr = [hdr()?, hdr()?];
         self.ldr = target(gpu, size, DXGI_FORMAT_R8G8B8A8_UNORM)?;
         self.aa_out = target(gpu, size, DXGI_FORMAT_R8G8B8A8_UNORM)?;
-        self.own_out = target(gpu, full, DXGI_FORMAT_R8G8B8A8_UNORM)?;
+        if full != self.full {
+            self.own_out = target(gpu, full, DXGI_FORMAT_R8G8B8A8_UNORM)?;
+        }
         self.stencil = None;
         self.make_sized(gpu, size)?;
         self.size = size;

@@ -14,6 +14,8 @@
 //! Not ported: showCrossplayPromptIfUnset and the server prompt on the way in, which ASK_SERVER_AND_CROSSPLAY keeps
 //! off, so the crossplay dialog is never made.
 
+mod queue;
+
 use std::any::Any;
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
@@ -181,7 +183,8 @@ fn bg_by_override(o: &str) -> Option<&'static str> {
         "guilddungeon" => "ui_icons_guild",
         "ArcadeEasy" => "GameMode_AXEasy_BG",
         "ArcadeNormal" => "GameMode_AXMedium_BG",
-        "ArcadeHard" | "Local" | "Casual" | WAVES_ENDLESS_CARD => "GameMode_AXHard_BG",
+        "ArcadeHard" | "Local" | WAVES_ENDLESS_CARD => "GameMode_AXHard_BG",
+        "Casual" => "MapBG_M011",
         EXPERT_CARD => "UI_ModeSelect_BG_1",
         WAVES_100_CARD => "GameMode_AXMedium_BG",
         _ => return None,
@@ -296,10 +299,11 @@ impl GameModeCard {
             return;
         }
         let b = find(cx, "SizeBox_1");
-        let r = {
+        let (width, height) = {
             let x = cx.view.tree().widget(b);
-            x.h_override / x.w_override
+            (x.w_override, x.h_override)
         };
+        let r = height / width;
         let ct = find(cx, "CharTextures");
         wd(cx, ct).transform.scale = [r, 1.0];
         let s = prop(cx, BG_SCALE[self.size_type]);
@@ -307,6 +311,7 @@ impl GameModeCard {
         let sy = s.get("Y").and_then(Value::as_f64).unwrap_or(1.0);
         let bg = find(cx, "BackgroundArt");
         wd(cx, bg).transform.scale = [r * sx, sy];
+        queue::fit_art(cx, width, height);
     }
 
     /// SetCardTitle.
@@ -347,11 +352,10 @@ impl GameModeCard {
             wd(cx, sub).text = s;
             return;
         }
-        // Deviation: SetCardTitle's Casual title (@3969, Silly Queue) and its empty subtitle (@4056) are the port's
-        // Chaos queue's
+        // Deviation: Classic's Chaos Queue replaces Silly Queue (@3969). Its rule
+        // sits under the title, outside the hidden Bots subtitle container.
         if o == "Casual" {
-            wd(cx, mode).text = crate::menu::custom_text::CHAOS_QUEUE_TITLE.to_owned();
-            wd(cx, sub).text = crate::menu::custom_text::CHAOS_QUEUE_SUB.to_owned();
+            wd(cx, mode).text = custom_text::CHAOS_QUEUE_TITLE.to_owned();
             return;
         }
         let Some((t, s)) = override_title(&o) else { return };
@@ -402,7 +406,9 @@ impl GameModeCard {
         Self::materials(cx, 1.0, 1.0);
         let mode = find(cx, "Mode");
         wd(cx, mode).shadow_offset = [5.0, 5.0];
-        set_vis(cx, "groundDescription", Vis::SelfHitTestInvisible);
+        if Self::mode_override(cx) != "Casual" {
+            set_vis(cx, "groundDescription", Vis::SelfHitTestInvisible);
+        }
         Self::parallax(cx, true);
     }
 
@@ -562,18 +568,19 @@ impl Controller for GameModeCard {
                 x.mid = Some(m);
             }
             let c1 = find(cx, "Char1");
-            let mc = p.get("MaterialChar").and_then(Value::as_str).unwrap_or_default();
-            if let Some(path) = brush(&b, mc) {
+            if let Some(path) = queue::foreground(&p).and_then(|mc| brush(&b, mc)) {
                 let x = wd(cx, c1);
                 x.mid = b.has_material(&path).then(|| Mid::of(&path));
                 x.tex = Some(path);
             }
+            queue::setup_card(cx, &p);
         }
         self.toggle_disable(cx, p.get("IsEnabled").and_then(Value::as_bool) != Some(false));
         let f = |k: &str, d: f64| p.get(k).and_then(Value::as_f64).unwrap_or(d) as f32;
         Self::mat_scalar(cx, "BackgroundArt", "XOffset", f("BG_XOffset", 0.0));
         Self::mat_scalar(cx, "BackgroundArt", "YOffset", f("BG_YOffset", 0.0));
-        Self::mat_scalar(cx, "BackgroundArt", "Zoom", f("BG_Zoom", 1.0));
+        let zoom = if Self::mode_override(cx) == "Casual" { 1.0 } else { f("BG_Zoom", 1.0) };
+        Self::mat_scalar(cx, "BackgroundArt", "Zoom", zoom);
         let desc = find(cx, "groundDescription");
         let d = text(p.get("Description"));
         let full = self.size_type == 4;
@@ -820,9 +827,8 @@ const REMOVED_CARDS: [&str; 1] = ["CoopVsAI"];
 const ENTER_NORMAL: [&str; 4] = ["2v2", "1v1", "Casual", "FFA"];
 const ENTER_BOTS: [&str; 3] = ["2v2", "FFA", "1v1"];
 /// PreConstruct's tab arrays (a shipping build: no DebugMapSelect; IsConnected? true: CustomTab is Create, Join).
-/// "UI_SectionBar_Style" is a widget's own name, the others cards'.
 const TABS: [&[&str]; 6] = [
-    &["UI_SectionBar_Style", "2v2", "FFA", "1v1", "CoopVsAI", "Casual"],
+    &ONLINE_CARDS,
     &["Create", "Join"],
     &["TheLab", "Tutorial_beg", "Tutorial_adv", "Local"],
     &["GuildDungeons"],
@@ -859,14 +865,6 @@ const PRINT_ORDER: [(&str, &str); 5] = [
     ("FFA", "1789A04E4D313B3F325D3485EB970175"),
     ("Casual", "B2EE21AE4D716D4BC84E558DB0B5FCC8"),
 ];
-fn style_label(id: &str) -> Option<&'static str> {
-    match id {
-        "normal" => Some("Normal"),
-        "bots" => Some("Bots"),
-        "ranked" => Some("Ranked"),
-        _ => None,
-    }
-}
 /// The card size of a style (ModeStyleSelected): Normal's XSmall, Bots' and Ranked's Mid; another none.
 pub fn style_card_size(id: &str) -> Option<(usize, f64)> {
     match id {
@@ -924,16 +922,9 @@ fn queue_card(m: QueueMode) -> &'static str {
 
 /// The confirm's label and whether it takes input, by the count of selected online cards and whether this is a party
 /// member's page (party full and not leading: its leader queues for both; the port's own).
-pub fn confirm_state(count: usize, member: bool) -> (&'static str, bool) {
-    let ok = count > 0 && !member;
-    let label = if ok {
-        "CONFIRM"
-    } else if count > 0 {
-        crate::menu::custom_text::PARTY_LEADER_QUEUES
-    } else {
-        "Choose One or More Modes"
-    };
-    (label, ok)
+fn confirm_state(count: usize, member: bool, confirm: &str) -> (&str, bool) {
+    let label = if member && count > 0 { custom_text::PARTY_LEADER_QUEUES } else { confirm };
+    (label, count > 0 && !member)
 }
 
 /// (the port's own; pictures.rs) What the named cards draw, from the modal's tree and the card's class defaults (no
@@ -959,7 +950,7 @@ pub fn match_options_pictures(b: &Bundle, cards: &[&str]) -> Vec<String> {
                     m.insert(k.clone(), v.clone());
                 }
             }
-            if let Some(mc) = p.get("MaterialChar").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            if let Some(mc) = queue::foreground(&p) {
                 out.push(mc.to_string());
             }
             if let Some(t) = card_bg_texture(&p).filter(|t| b.textures.contains_key(t)) {
@@ -1085,12 +1076,18 @@ impl MatchOptions {
         self.base.request_dismiss(cx, "", false);
     }
 
-    /// CheckRankedOption (PreConstruct and OnInitialized): without the feature the Style bar's ranked option goes.
-    fn check_ranked_option(cx: &mut Cx<'_>) {
-        if !RANKED_FEATURE_ENABLED {
-            let b = Self::style_bar(cx);
-            cx.visit::<SectionBar, _>(b, |b, cx| b.remove_option(cx, "ranked"));
-        }
+    /// Deviation: the only online style in Classic is Normal. Remove the empty
+    /// Bots choice and keep the original style state out of the focus path.
+    fn setup_online(cx: &mut Cx<'_>) {
+        let bar = Self::style_bar(cx);
+        cx.visit::<SectionBar, _>(bar, |b, cx| {
+            b.remove_option(cx, "bots");
+            if !RANKED_FEATURE_ENABLED {
+                b.remove_option(cx, "ranked");
+            }
+        });
+        wd(cx, bar).vis = Vis::Collapsed;
+        queue::heading(cx);
     }
 
     /// (the port's own) The Arcade's Expert card: a new WBP_GameModeCard after the Hard card in its row, with the Hard
@@ -1388,21 +1385,18 @@ impl MatchOptions {
         }
     }
 
-    fn tab_widget(cx: &Cx<'_>, n: &str) -> WidgetId {
-        if n == "UI_SectionBar_Style" { find(cx, n) } else { Self::card(cx, n) }
-    }
-
     fn set_tab(cx: &mut Cx<'_>, t: usize) {
+        set_vis(cx, "QueueHeading", if t == 0 { Vis::HitTestInvisible } else { Vis::Collapsed });
         for (i, tab) in TABS.iter().enumerate() {
             if i != t {
                 for n in *tab {
-                    let w = Self::tab_widget(cx, n);
+                    let w = Self::card(cx, n);
                     wd(cx, w).vis = Vis::Collapsed;
                 }
             }
         }
         for n in TABS[t] {
-            let w = Self::tab_widget(cx, n);
+            let w = Self::card(cx, n);
             wd(cx, w).vis = if REMOVED_CARDS.contains(n) { Vis::Collapsed } else { Vis::SelfHitTestInvisible };
         }
     }
@@ -1515,10 +1509,6 @@ impl MatchOptions {
         self.update_locked_cards_state(cx, id);
         self.disable_unported(cx, id);
         self.party_cards(cx, id);
-        if let Some(l) = style_label(id) {
-            let s = find(cx, "SelectedLabel");
-            wd(cx, s).text = format!("{l}:");
-        }
         let help = find(cx, "rankedHelpContainer");
         let row = find(cx, "modeCardsContainer");
         let off = find(cx, "modeCardsContainerOffline");
@@ -1737,7 +1727,7 @@ impl MatchOptions {
         for (n, key) in PRINT_ORDER {
             if self.flags(cx, n).0 && Self::shown(cx, n) {
                 names.push(if n == "Casual" {
-                    crate::menu::custom_text::CHAOS_QUEUE.to_owned()
+                    custom_text::CHAOS_QUEUE_TITLE.to_uppercase()
                 } else {
                     cx.view.game_text(key).to_string()
                 });
@@ -1764,9 +1754,11 @@ impl MatchOptions {
     fn set_multiqueue_confirm_enabled(&self, cx: &mut Cx<'_>) {
         let count = self.picked(cx, ONLINE_CARDS).len();
         let o = &cx.view.session.online;
-        let (label, ok) = confirm_state(count, o.party_full() && !o.party_leading());
+        let confirm = cx.view.game_text("F684816F4C3EE54D3D8909886BC4AD12");
+        let (label, ok) = confirm_state(count, o.party_full() && !o.party_leading(), confirm);
+        let label = label.to_owned();
         let b = Self::confirm(cx);
-        cx.visit::<ButtonMain, _>(b, |b, cx| b.set_label(cx, label));
+        cx.visit::<ButtonMain, _>(b, |b, cx| b.set_label(cx, &label));
         let i = interactor_in(cx, b);
         set_interactable(cx, i, ok);
         let l = cx.view.tree().find_in(b, "UI_InputLabel");
@@ -1790,10 +1782,8 @@ impl MatchOptions {
             TABS[0]
         };
         for n in tab {
-            let w = Self::tab_widget(cx, n);
-            if cx.view.tree().user_class(w) == Some("WBP_GameModeCard") {
-                wd(cx, w).paint_order = i32::from(w == card);
-            }
+            let w = Self::card(cx, n);
+            wd(cx, w).paint_order = i32::from(w == card);
         }
         self.current_focused_card = Some(card);
     }
@@ -1943,7 +1933,7 @@ impl MatchOptions {
         let b = Self::confirm(cx);
         let i = interactor_in(cx, b);
         let on = ist(cx, i).is_some_and(|s| s.get_interactable());
-        if cx.view.tree().widget(b).shown() && on {
+        if cx.view.visible_in_hierarchy(b) && on {
             self.on_confirm(cx);
         }
     }
@@ -2020,15 +2010,8 @@ impl Controller for MatchOptions {
         Some(self)
     }
 
-    /// PreConstruct @49010: SelectedLabel Format("{mode}:", Normal) (@50146-50515, Game.locres keys), DebugMapSelect
-    /// collapsed.
+    /// PreConstruct @49010. The selection label is set with the online heading.
     fn pre_construct(&mut self, cx: &mut Cx<'_>) {
-        let l = find(cx, "SelectedLabel");
-        let t = cx
-            .view
-            .game_text("CDC94FB34FC59D8BC2BEDDB0B8C255ED")
-            .replace("{mode}", cx.view.game_text("40307D3A4C151424C26AB188EC2891FE"));
-        wd(cx, l).text = t;
         set_vis(cx, "DebugMapSelect", Vis::Collapsed);
     }
 
@@ -2036,7 +2019,7 @@ impl Controller for MatchOptions {
         let me = cx.w;
         Self::add_expert_card(cx);
         Self::add_waves_cards(cx);
-        Self::check_ranked_option(cx);
+        Self::setup_online(cx);
         let sb = Self::scroll_box(cx);
         let list: Vec<WidgetId> = ONLINE_CARDS
             .iter()
@@ -2809,9 +2792,9 @@ mod tests {
 
     #[test]
     fn confirm_label_by_count() {
-        assert_eq!(confirm_state(0, false), ("Choose One or More Modes", false));
-        assert_eq!(confirm_state(2, false), ("CONFIRM", true));
-        assert_eq!(confirm_state(2, true), (crate::menu::custom_text::PARTY_LEADER_QUEUES, false));
+        assert_eq!(confirm_state(0, false, "action"), ("action", false));
+        assert_eq!(confirm_state(2, false, "action"), ("action", true));
+        assert_eq!(confirm_state(2, true, "action"), (custom_text::PARTY_LEADER_QUEUES, false));
     }
 
     #[test]
@@ -2823,7 +2806,7 @@ mod tests {
 
     #[test]
     fn card_background_by_override_then_mode() {
-        assert_eq!(card_bg_texture(&json!({ "ModeOverride": "Casual" })).as_deref(), Some("GameMode_AXHard_BG"));
+        assert_eq!(card_bg_texture(&json!({ "ModeOverride": "Casual" })).as_deref(), Some("MapBG_M011"));
         assert_eq!(card_bg_texture(&json!({ "GameMode": "EGameMode::Teams" })).as_deref(), Some("UI_GameMode_2vs2_BG"));
         assert_eq!(
             card_bg_texture(&json!({ "BG Texture Override": "Texture2D'/Game/UI/X/UI_Foo.UI_Foo'" })).as_deref(),

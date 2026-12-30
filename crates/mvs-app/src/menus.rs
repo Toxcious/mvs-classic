@@ -1124,13 +1124,19 @@ impl MenuHost {
         let lines = !scripted || *real_pace;
         let fps = crate::fps::line(settings.graphics.show_fps && lines, perf.readout.as_ref());
         let ping = crate::fps::ping_line(online.as_ref().filter(|_| lines).and_then(|h| h.borrow().ping_ms()));
-        crate::fps::draw(&mut list, &mut ui.menu_fonts, swap.size, crate::fps::LAYER, fps.as_ref(), ping.as_ref());
+        // Keep the confirmed perk lineup visible instead of fading it to black and back during travel.
+        let reveal = &mut self.screen.view.session.spectator_reveal;
+        if !matches!(go, Go::Stay | Go::Load(_)) {
+            *reveal = None;
+        }
+        let paint = reveal.as_mut().and_then(|r| r.frame(swap.size, &list)).unwrap_or(&mut list);
+        crate::fps::draw(paint, &mut ui.menu_fonts, swap.size, crate::fps::LAYER, fps.as_ref(), ping.as_ref());
         ui.ui.time = Some(self.clock);
         // (a scripted run's pictures are compared: they wait for their pictures, unless the run is paced)
         ui.ui.stream_pictures = !scripted || *real_pace;
         let t_ui = Instant::now();
         ui.timer.begin_frame(gpu);
-        ui.ui.draw(gpu, assets, &mut ui.menu_fonts, &list, back)?;
+        ui.ui.draw(gpu, assets, &mut ui.menu_fonts, paint, back)?;
         ui.timer.mark(gpu, "ui");
         ui.timer.end_frame(gpu);
         if let Some(m) = ui.timer.read(gpu) {
@@ -1424,9 +1430,35 @@ fn run_do(
             let line = cx.visit::<mvs_ui::menu::widgets::custom_game::CustomGame, _>(m, |g, cx| g.probe(cx));
             eprintln!("mvs: script: frame {frame}: do lobby -> {}", line.unwrap_or_default());
         }),
+        // Preview a fall in 100 Ring-Outs or an Endless record without touching the player's records.
+        "wavesResult" => screen.with_cx(run, |cx| {
+            use mvs_sim::setup::WavesVariant;
+            use mvs_ui::menu::waves::{WavesPick, WavesResult, show_result};
+            let endless = args.get(0).and_then(serde_json::Value::as_bool).unwrap_or_default();
+            let variant = if endless { WavesVariant::Endless } else { WavesVariant::RingOuts100 };
+            let character = if s(1).is_empty() { "finn".to_owned() } else { s(1) };
+            let stage =
+                cx.view.bundle.menu.as_ref().and_then(|m| {
+                    m.maps.iter().find(|(_, d)| d.texture == "MapBG_TreeFort").map(|(key, _)| key.clone())
+                });
+            let w = &mut cx.view.session.waves;
+            w.pick = Some(WavesPick { character: character.clone(), ..WavesPick::default() });
+            w.variant = Some(variant);
+            w.stage = stage;
+            w.last = Some(WavesResult {
+                variant,
+                character,
+                ring_outs: if endless { 128 } else { 64 },
+                target: (!endless).then_some(100),
+                seconds: 214.,
+                cleared: false,
+                new_record: endless,
+                best: endless.then_some(128.),
+            });
+            show_result(cx);
+        }),
         // `spectators` and `spectatePreMatch` are the port's own: pictures of the spectator screens with no second
-        // player (spectators: names in the local lobby; spectatePreMatch: the spectator's pre-match of a made-up 2v2,
-        // two fighters previewed and locked)
+        // player. Supply names in the local lobby or a team shape and phase for the line-up.
         "spectators" => screen.with_cx(run, |cx| {
             let Some(m) = cx.view.manager.get_modal("customGame") else {
                 eprintln!("mvs: script: frame {frame}: do spectators -> no customGame");
@@ -1437,7 +1469,9 @@ fn run_do(
                 .map_or_else(Vec::new, |a| a.iter().filter_map(|n| n.as_str().map(str::to_owned)).collect());
             cx.visit::<mvs_ui::menu::widgets::custom_game::CustomGame, _>(m, |g, _| g.script_spectators(&names));
         }),
-        "spectatePreMatch" => screen.with_cx(run, |cx| script_spectate_pre_match(cx, frame)),
+        "spectatePreMatch" => {
+            screen.with_cx(run, |cx| script_spectate_pre_match(cx, frame, &s(0), &s(1), s(2) == "leader"))
+        }
         "lobbySettings" => screen.with_cx(run, |cx| {
             let Some(m) = cx.view.manager.get_modal("customGame") else {
                 eprintln!("mvs: script: frame {frame}: do {what} -> no customGame");
@@ -1532,43 +1566,108 @@ fn run_do(
     }
 }
 
-/// `do spectatePreMatch`: the spectator's pre-match of a made-up 2v2 (the first four fighters of the bundle), the first
-/// human's fighter locked and the second's previewed.
-fn script_spectate_pre_match(cx: &mut mvs_ui::menu::controller::Cx<'_>, frame: u32) {
+/// `do spectatePreMatch` [shape, phase, role]: preview a watcher in a custom game without a second client.
+/// Phase "perks" sends ready signals. "reveal" sends confirmed perks and runs the normal transition.
+fn script_spectate_pre_match(
+    cx: &mut mvs_ui::menu::controller::Cx<'_>,
+    frame: u32,
+    shape: &str,
+    phase: &str,
+    leader: bool,
+) {
+    use mvs_ui::menu::lobby::loadout::recommended_perks;
+    use mvs_ui::menu::manager::Manager;
     use mvs_ui::menu::online::{NetPick, OnlineEvent, PreMatchEvent};
     use mvs_ui::menu::widgets::custom_game::{SPECTATE_CLASS, SPECTATE_MODAL};
     use mvs_ui::menu::widgets::spectate_pre_match::SpectatePreMatchStart;
-    let fighters: Vec<String> = cx.view.fighters().keys().take(4).cloned().collect();
-    let map = cx
-        .view
-        .bundle
-        .menu
-        .as_ref()
-        .and_then(|m| {
-            // Sky Arena (map_m011) when the store has it, else the first map with a picture
-            let own = |n: &str| m.maps.get(n).is_some_and(|d| !d.texture.is_empty());
-            let sky = Some("map_m011".to_string()).filter(|n| own(n));
-            sky.or_else(|| m.maps.iter().find(|(_, d)| !d.texture.is_empty()).map(|(n, _)| n.clone()))
-        })
-        .unwrap_or_default();
-    let player = |i: usize, name: &str, team: u32, bot: bool| {
-        serde_json::json!({ "id": if bot { String::new() } else { format!("p{i}") }, "name": name, "team": team,
-            "character": if bot { fighters.get(i).cloned().unwrap_or_default() } else { String::new() },
-            "skin": "", "bot": bot })
+
+    let teams: &[u32] = match shape {
+        "duel" => &[0, 1],
+        "1v3" => &[0, 1, 1, 1],
+        "3v3" => &[0, 1, 0, 1, 0, 1],
+        "three" => &[0, 1, 2, 0, 1, 2],
+        "four" => &[0, 1, 2, 3, 0, 1, 2, 3],
+        "ffa" => &[0, 1, 2, 3, 4, 5, 6, 7],
+        "4v4" => &[0, 1, 0, 1, 0, 1, 0, 1],
+        _ => &[0, 1, 0, 1],
     };
-    let begin = serde_json::json!({ "id": "pm", "kind": "lobby", "mode": null, "teamStyle": 1, "map": map, "me": 8,
-        "players": [player(0, "Ann", 0, false), player(1, "Bob", 1, false), player(2, "Taz", 0, true),
-            player(3, "Cat", 1, true)], "watcher": 0 });
+    let style = match shape {
+        "ffa" => 2,
+        "duel" => 0,
+        _ => 1,
+    };
+    let Some(menu) = cx.view.bundle.menu.as_ref() else { return };
+    let map = if shape == "duel" { "Map_batcave" } else { "map_m011" };
+    let map = menu
+        .maps
+        .get_key_value(map)
+        .or_else(|| menu.maps.iter().find(|(_, d)| !d.texture.is_empty()))
+        .map(|(n, _)| n.clone())
+        .unwrap_or_default();
+    let fighters = ["harley", "rick", "finn", "velma", "shaggy", "creature", "batman", "superman"];
+    let names = ["Ann", "Bob", "May", "Tom", "Sky", "Cat", "NightShift", "A long player name"];
+    let picks: Vec<_> = fighters[..teams.len()]
+        .iter()
+        .enumerate()
+        .map(|(i, f)| NetPick {
+            character: (*f).into(),
+            skin: match i {
+                0 => "C008_S05",
+                1 => "C020_S02",
+                _ => "",
+            }
+            .into(),
+        })
+        .collect();
+    let players: Vec<_> = teams
+        .iter()
+        .enumerate()
+        .map(|(i, team)| {
+            let bot = shape.is_empty() && i >= 2;
+            serde_json::json!({ "id": if bot { String::new() } else { format!("p{i}") }, "name": names[i], "team": team,
+            "character": if bot { fighters[i] } else { "" }, "skin":"", "bot":bot })
+        })
+        .collect();
+    let begin = serde_json::json!({ "id": "pm", "kind": "lobby", "mode": null, "teamStyle": style, "map": map, "me": 8,
+        "players": players, "watcher": 0 });
     let Ok(begin) = serde_json::from_value(begin) else {
         eprintln!("mvs: script: frame {frame}: do spectatePreMatch: no begin");
         return;
     };
-    let start = serde_json::to_string(&SpectatePreMatchStart { begin, leader: false }).unwrap_or_default();
-    mvs_ui::menu::manager::Manager::show_modal(cx, SPECTATE_CLASS, SPECTATE_MODAL, "", &start);
-    let pick = |i: usize| NetPick { character: fighters.get(i).cloned().unwrap_or_default(), skin: String::new() };
-    let online = &mut cx.view.session.online.events;
-    online.push(OnlineEvent::PreMatch(PreMatchEvent::Locked { account: "p0".into(), pick: pick(0) }));
-    online.push(OnlineEvent::PreMatch(PreMatchEvent::Previewed { account: "p1".into(), pick: pick(1) }));
+    let start = serde_json::to_string(&SpectatePreMatchStart { begin, leader }).unwrap_or_default();
+    let mut news = Vec::new();
+    if matches!(phase, "perks" | "reveal") {
+        if phase == "reveal" {
+            let perks = picks
+                .iter()
+                .map(|p| {
+                    let (sig, others) = recommended_perks(menu, &p.character).unwrap_or_default();
+                    std::iter::once(sig.unwrap_or_default()).chain(others).collect()
+                })
+                .collect();
+            news.push(PreMatchEvent::PlayersReady { picks, map });
+            news.push(PreMatchEvent::AllLockedPerks { perks });
+        } else {
+            news.push(PreMatchEvent::PlayersReady { picks, map });
+            for i in (0..teams.len()).step_by(2) {
+                news.push(PreMatchEvent::ReadyPerks { account: format!("p{i}") });
+            }
+        }
+    } else {
+        for (i, pick) in picks.into_iter().enumerate() {
+            let account = format!("p{i}");
+            if i == 1 {
+                news.push(PreMatchEvent::Previewed { account, pick });
+            } else if shape != "four" || i != 7 {
+                news.push(PreMatchEvent::Locked { account, pick });
+            }
+        }
+    }
+    Manager::dismiss_modal(cx, SPECTATE_MODAL);
+    Manager::show_modal(cx, SPECTATE_CLASS, SPECTATE_MODAL, "", &start);
+    let events = &mut cx.view.session.online.events;
+    events.retain(|e| !matches!(e, OnlineEvent::PreMatch(_)));
+    events.extend(news.into_iter().map(OnlineEvent::PreMatch));
 }
 
 /// The centre of a painted widget, device pixels.

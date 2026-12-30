@@ -57,6 +57,8 @@ mod ko_zoom;
 pub(crate) mod match_stats;
 mod own_rules;
 mod replay_frame;
+mod split;
+mod watch_stats;
 pub use highlights::*;
 
 mod draw_frame;
@@ -1352,7 +1354,7 @@ impl MatchLoop {
         } else {
             None
         };
-        let mut pause = if has_pause_menu(&kind) && !driven && sh.ui.is_some() {
+        let mut pause = if has_pause_menu(&kind) && !spectating && !driven && sh.ui.is_some() {
             Some(PauseHost::new(sh, &world.setup, me, seated_pairs.as_deref())?)
         } else {
             None
@@ -1360,7 +1362,6 @@ impl MatchLoop {
         if let Some(p) = &mut pause {
             p.pause.tutorial = matches!(kind, MatchKind::Tutorial);
         }
-        let spectator = if spectating && !driven && sh.ui.is_some() { Some(SpectatorHost::new(sh)?) } else { None };
         // A match menu installs the picker's pictures on the shared list.
         // Bind the selected revisions last. They also carry HUD-only icons.
         #[cfg(feature = "custom-fighters")]
@@ -1369,6 +1370,16 @@ impl MatchLoop {
         {
             ui.list.lab_portraits = packages.portraits();
         }
+        let spectator = if spectating && !driven && sh.ui.is_some() {
+            Some(SpectatorHost::new(
+                sh,
+                map.clone(),
+                #[cfg(feature = "custom-fighters")]
+                &packages,
+            )?)
+        } else {
+            None
+        };
         let waves_end = matches!(kind, MatchKind::Waves { .. }) && replay.is_none();
         let gauntlet = matches!(kind, MatchKind::Gauntlet) && replay.is_none() && !driven;
         let rumble = MatchRumble::new(&sh.devices);
@@ -2277,8 +2288,8 @@ impl MatchLoop {
     pub fn frame(&mut self, sh: &mut Shell, f: &Frame) -> Result<Option<MatchEnd>> {
         // BPI_EnableGameInput (PFGPlayerController 137366): game-only input and bShowMouseCursor false. The OS cursor
         // is hidden during a match. The pause menu, Lab menu and Move List draw the game's own cursor.
-        // Lab Tools controls cursor visibility through the whole frame.
-        if self.sandbox.is_none() {
+        // Lab Tools and the spectator controls manage the cursor while open.
+        if self.sandbox.is_none() && (self.spectator.is_none() || self.phase != Phase::Playing) {
             sh.window.set_cursor_hidden(true);
         }
         // (a scripted run's keys, buttons and pad reach the match's devices as the window's would: before the chat's
@@ -2316,7 +2327,7 @@ impl MatchLoop {
         if self.pause.is_some() && self.pause_frame(sh, f) {
             return self.over(sh);
         }
-        if self.spectator.is_some() && self.spectator_frame(sh) {
+        if self.spectator.is_some() && self.spectator_frame(sh, f) {
             return self.over(sh);
         }
         let was_sandbox = self.sandbox.is_some();
@@ -2337,6 +2348,9 @@ impl MatchLoop {
         // (a key pressed in the match is not the menus' press)
         sh.window.take_menu_keys();
         if sh.window.take_blur() {
+            if let Some(host) = &mut self.spectator {
+                host.controls.suspend();
+            }
             // every pad's effects stopped and its motors off when the window loses the keyboard
             self.rumble.stop_all(&mut sh.devices);
         }
@@ -2762,15 +2776,31 @@ impl MatchLoop {
         Ok(())
     }
 
-    /// A spectator's leave label's frame, painted into `menu_list`; the label goes at the match's end. True when its
-    /// leave fade ended: the level is left.
-    fn spectator_frame(&mut self, sh: &mut Shell) -> bool {
-        let Some(host) = &mut self.spectator else { return false };
+    /// Spectators only read the local match. Their controls send no fighter input.
+    fn spectator_frame(&mut self, sh: &mut Shell, frame: &Frame) -> bool {
+        let Some(mut host) = self.spectator.take() else { return false };
         if std::mem::take(&mut self.spectator_over) {
             host.remove(sh);
         }
-        let leave = host.frame(sh, self.real);
+        let progress = match &self.ticks {
+            Ticks::Online(o) => o.catching_up(),
+            _ => None,
+        };
+        let controls_at_top = sh.settings.ui.hud_position_bottom;
+        host.controls.versus_card = self.ui.as_ref().is_some_and(|u| u.hud.countdown_covers_edge(controls_at_top));
+        if host.active() && progress.is_none() {
+            self.update_watch_players(&mut host.players);
+        }
+        let chat = self.chat.as_ref().is_some_and(MatchChat::is_open);
+        // Input precedes the match clock update. Use this frame's time for camera motion,
+        // especially when a long frame and a short one alternate.
+        let dt = if self.fixed() { STEP } else { frame.dt.clamp(0., MAX_DT) };
+        let now = if self.started { self.real + dt } else { self.real };
+        let leave = host.frame(sh, now, chat, progress, &self.world, &self.usernames);
+        self.spectator = Some(host);
         if let Some(u) = sh.ui.as_mut() {
+            #[cfg(feature = "custom-fighters")]
+            self.menu_list.lab_portraits.clone_from(&u.list.lab_portraits);
             self.menu_list.elements = std::mem::take(&mut u.list.elements);
         }
         leave

@@ -698,7 +698,7 @@ mod tests {
             let mut rows = ReplaysState { wanted: true, ..Default::default() };
             list::Pending::default().serve(&mut rows, &data, true);
             assert_eq!(rows.rows.len(), 1);
-            assert_eq!(rows.rows[0].mod_problem.as_deref(), Some(message));
+            assert_eq!(rows.rows[0].mod_problem.as_ref().unwrap().message(), message);
             assert!(!rows.rows[0].playable);
             assert_eq!(play::for_menu(&path, "c0", &data).unwrap_err(), message);
         };

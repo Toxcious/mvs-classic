@@ -988,6 +988,13 @@ impl Bundle {
                 }
                 b.add_custom_maps(std::slice::from_ref(layout));
             }
+            // The public lobby search uses the HUD's magnifying glass in the menu.
+            const SEARCH: &str = "/Game/Panda_Main/UI/Assets/Icons/ui_icons_search.ui_icons_search";
+            if store.kind("texture").is_ok_and(|pack| pack.has(SEARCH)) {
+                b.textures
+                    .entry("ui_icons_search".into())
+                    .or_insert_with(|| TextureInfo { path: Some(SEARCH.into()), ..TextureInfo::default() });
+            }
             // Sandbox uses UI_IGv3_State icons. Their textures by themselves are packed masks.
             if let Ok(pack) = store.kind("material") {
                 for state in [

@@ -80,6 +80,8 @@ pub struct UiShared {
     pub bindings: Bindings,
     /// The window's pointer as the menu screens share it.
     pub pointer: Pointer,
+    /// Camera shortcuts and the spectator display preference last used this session.
+    pub watch: mvs_ui::spectator::Preferences,
 }
 
 /// The parts every screen runs on.
@@ -1089,5 +1091,6 @@ fn ui_shared(renderer: &Renderer, settings: &Settings) -> Result<UiShared> {
         timer: GpuTimer::new(gpu, 2)?,
         bindings: Bindings::load(&defaults, settings.input.bindings.as_ref()),
         pointer: Pointer::default(),
+        watch: Default::default(),
     })
 }

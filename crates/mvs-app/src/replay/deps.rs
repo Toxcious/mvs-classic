@@ -7,6 +7,7 @@ use mvs_protocol::agreement::{RuleRef, valid_rules};
 use mvs_protocol::fighters::is_fighter_key;
 use mvs_sim::World;
 use mvs_ui::menu::custom_text;
+use mvs_ui::menu::replays::ReplayProblem;
 use serde::{Deserialize, Serialize};
 
 use super::file::{FORMAT, Header};
@@ -101,15 +102,19 @@ pub(super) fn validate(h: &Header) -> Result<(), String> {
 /// One directory read. A hundred recordings of the same rule hash its files once.
 /// Each refresh starts fresh, and Watch always verifies the full copy independently.
 #[derive(Default)]
-pub(super) struct Availability(std::collections::BTreeMap<Vec<u8>, Result<(), String>>);
+pub(super) struct Availability(std::collections::BTreeMap<Vec<u8>, Result<(), ReplayProblem>>);
 
 impl Availability {
-    fn once(&mut self, key: impl Serialize, check: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    fn once(
+        &mut self,
+        key: impl Serialize,
+        check: impl FnOnce() -> Result<(), ReplayProblem>,
+    ) -> Result<(), ReplayProblem> {
         let key = serde_json::to_vec(&key).map_err(|_| custom_text::REPLAY_MOD_INVALID)?;
         self.0.entry(key).or_insert_with(check).clone()
     }
 
-    pub(super) fn available(&mut self, h: &Header, data: &Path) -> Result<(), String> {
+    pub(super) fn available(&mut self, h: &Header, data: &Path) -> Result<(), ReplayProblem> {
         validate(h)?;
         let d = &h.dependencies;
         if !d.fighters.is_empty() {
@@ -124,7 +129,7 @@ impl Availability {
             self.once(("rules", &d.rules), || crate::rules::replay::available(data, &d.rules))?;
         }
         self.once(("stage", h.format, &h.stage, &h.map, &h.stage_package), || {
-            super::stage::check(h, false, Some(data)).map(|_| ())
+            super::stage::check(h, false, Some(data)).map(|_| ()).map_err(ReplayProblem::Stage)
         })
     }
 }

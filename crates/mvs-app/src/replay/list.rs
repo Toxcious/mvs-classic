@@ -81,7 +81,7 @@ fn commands(state: &mut ReplaysState, data: &Path, mut open: impl FnMut(&Path, O
 }
 
 /// The replays of `folder` as the screen's rows, newest first (by the header's date, then by name); a file whose
-/// header does not read is a row of its own, greyed, its date from its name. None in a folder that is not there.
+/// header does not read gets a file error row, its date from its name. None in a folder that is not there.
 pub fn entries(folder: &Path) -> Vec<ReplayRow> {
     entries_in(folder, &mvs_settings::data_dir(None))
 }
@@ -143,7 +143,7 @@ fn row_in(path: &Path, h: &Header, data: &Path, checked: &mut super::deps::Avail
     }
 }
 
-/// The row of a file whose header does not read: greyed, its date `date` (the file name's, UTC).
+/// The row of a file whose header does not read. Only the name can supply a date.
 fn unread_row(path: &Path, date: String) -> ReplayRow {
     ReplayRow {
         path: path.to_string_lossy().into_owned(),

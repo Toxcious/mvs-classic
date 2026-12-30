@@ -40,7 +40,8 @@ const TREE_OF: [(&str, &str); 3] = [
 
 /// The screens of the port's own that make their widgets in code: CreateWidget of the name makes a full-screen
 /// canvas with the name's controller on it, which builds the rest.
-const OWN_TREES: [&str; 2] = [super::screens::stage_select::CLASS, super::screens::spectator_hotkeys::CLASS];
+const OWN_TREES: [&str; 3] =
+    [super::screens::stage_select::CLASS, super::screens::spectator_hotkeys::CLASS, super::waves::result::CLASS];
 
 /// A controller in the view: in place, or taken out for a call (with the calls deferred for it meanwhile).
 enum Slot {

@@ -45,6 +45,11 @@ through `MenuScreen`, `Hud`, `element::Ui` and the launcher's `Model` / `Action`
     `hud/replay_bar.rs` draws saved matches' playback controls using the timeline and
     device prompts in `hud/replay_ui.rs`.
 11. `launcher/mod.rs`: the launcher's `Model` (what to show), `Action` (what the player chose), `LauncherUi`.
+12. `menu/lineup.rs` lays out the fighter and perk cards shared by spectators, late joins and
+    player lineups that outgrow the standard pre-match scene.
+13. `spectator.rs` handles local camera cuts, shortcuts and visibility. The controls in
+    `menu/screens/spectator_hotkeys/` share their placement with pointer hit testing.
+    `hud/split.rs` projects match markers into the two camera views.
 
 Controller Setup lives in `menu/widgets/preferences/setup.rs`. Its diagram uses the painted transform
 of a Slate Image to draw a mesh, like the colour picker. `controllers::Device.model` selects the physical

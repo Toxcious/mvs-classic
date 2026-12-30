@@ -444,9 +444,17 @@ fn head(c: &mut Canvas, r: [f32; 4], eyebrow: &str, extra: Option<&str>, title: 
 
 /// Keep the reason beside the failing control, with an icon as well as a colour cue.
 fn notice(c: &mut Canvas, x: f32, y: f32, wd: f32, text: &str, t: Tone) -> f32 {
-    let col = if t == Tone::Bad { hex(0xff7986, 1.) } else { hex(0xffd25a, 1.) };
     let lines = c.lines(Face::Medium, 14., wd - 61., text);
     let h = lines.len() as f32 * 20. + 22.;
+    notice_background(c, x, y, wd, h, t);
+    for (i, line) in lines.iter().enumerate() {
+        c.text_cut(Face::Medium, 14., x + 44., y + 11. + i as f32 * 20., 20., line, WHITE, wd - 58.);
+    }
+    h
+}
+
+fn notice_background(c: &mut Canvas, x: f32, y: f32, wd: f32, h: f32, t: Tone) {
+    let col = if t == Tone::Bad { hex(0xff7986, 1.) } else { hex(0xffd25a, 1.) };
     let r = [x, y, wd, h];
     let bg = c.linear(
         &[(0., if t == Tone::Bad { hex(0x432440, 1.) } else { hex(0x39314a, 1.) }), (1., hex(0x1e2b51, 1.))],
@@ -456,10 +464,6 @@ fn notice(c: &mut Canvas, x: f32, y: f32, wd: f32, text: &str, t: Tone) -> f32 {
     c.rect(r, bg, 6.);
     c.solid([x, y, 4., h], col, 2.);
     mark(c, [x + 24., y + 21.], t);
-    for (i, line) in lines.iter().enumerate() {
-        c.text_cut(Face::Medium, 14., x + 44., y + 11. + i as f32 * 20., 20., line, WHITE, wd - 58.);
-    }
-    h
 }
 
 /// A note (.note: 13px, its tone) wrapped to `wd` at `y`; its height with its 10px margin.

@@ -161,7 +161,7 @@ fn rows(view: &MenuView, d: &EndOfGame, order: &[usize]) -> Vec<Row> {
 
 // Full portraits have different amounts of transparent space above the head.
 // Centre the upper body in a short strip, or show the full pose in a duel.
-fn portrait(key: &str) -> Option<(&'static str, f64, f64, f64)> {
+pub(crate) fn portrait(key: &str) -> Option<(&'static str, f64, f64, f64)> {
     Some(match key {
         "batman" => ("Batman", 0.60, 0.10, 2.38),
         "velma" => ("Velma", 0.49, 0.12, 2.35),

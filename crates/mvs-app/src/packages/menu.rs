@@ -141,12 +141,21 @@ pub(super) fn variant_menu(
     Some(info)
 }
 
-pub(crate) fn menu_view(data: &Path, lab: bool, ui: &mut crate::app::UiShared, view: &mut MenuView) -> PreviewVoices {
-    let Some(menu) = ui.menu.menu.as_ref() else { return PreviewVoices::default() };
-    let plan = Plan::installed(data, lab).unwrap_or_default();
-    ui.list.lab_portraits = plan.portraits();
+impl Plan {
+    /// A spectator joining a match needs only the already selected fighters and their pinned pictures.
+    pub(crate) fn fill_menu_rows(&self, ui: &crate::app::UiShared, view: &mut MenuView) {
+        if let Some(menu) = ui.menu.menu.as_ref() {
+            set_rows(self, menu, ui, view, true);
+        }
+    }
+}
+
+fn set_rows(plan: &Plan, menu: &MenuData, ui: &crate::app::UiShared, view: &mut MenuView, selected_only: bool) {
     let mut rows = Vec::new();
     for (mut row, h) in plan.roster().into_iter().zip(&plan.1.rows) {
+        if selected_only && !plan.contains(&h.id) {
+            continue;
+        }
         let slug = h.id.clone();
         let available = |key: &str| ui.list.lab_portraits.contains_key(key);
         row.collections_portrait = available(&slug).then(|| slug.clone());
@@ -174,6 +183,11 @@ pub(crate) fn menu_view(data: &Path, lab: bool, ui: &mut crate::app::UiShared, v
             skins,
             ..Default::default()
         };
+        // A missing move list can trigger a read of the fighter's source. Only the picker needs those rows.
+        if selected_only {
+            rows.push((row, info));
+            continue;
+        }
         let custom = |i: &Info, fallback: &str| CustomInfo {
             id: i.id.clone(),
             name: i.name.clone(),
@@ -191,6 +205,13 @@ pub(crate) fn menu_view(data: &Path, lab: bool, ui: &mut crate::app::UiShared, v
         rows.push((row, info));
     }
     view.set_packages(rows);
+}
+
+pub(crate) fn menu_view(data: &Path, lab: bool, ui: &mut crate::app::UiShared, view: &mut MenuView) -> PreviewVoices {
+    let Some(menu) = ui.menu.menu.as_ref() else { return PreviewVoices::default() };
+    let plan = Plan::installed(data, lab).unwrap_or_default();
+    ui.list.lab_portraits = plan.portraits();
+    set_rows(&plan, menu, ui, view, false);
     let voices = PreviewVoices::default();
     let previews = voices.clone();
     mvs_render::menuscene::package::catalog(std::sync::Arc::new(move |store, key, skin| {

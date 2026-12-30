@@ -2,7 +2,8 @@
 //! import made of it (`mvs_pak::mods::ModReport`), as the page draws them. The app keeps the list and the folder
 //! watch; `rows` words what the report says.
 
-use mvs_pak::mods::{ModFailure, ModLeftOut, ModList, ModReport, display_name};
+use indexmap::{IndexMap, IndexSet};
+use mvs_pak::mods::{ModFailure, ModInfo, ModLeftOut, ModList, ModReport, display_name};
 
 use super::{Note, words as w};
 
@@ -41,7 +42,7 @@ pub struct ModRow {
     pub failures: Vec<ModFailure>,
     /// Its parts that do not load, left out of what it changes, and why.
     pub left_out: Vec<ModLeftOut>,
-    /// Its clashes with other mods, worded: the one that wins named first.
+    /// What the enabled mods below this one override.
     pub clashes: Vec<String>,
 }
 
@@ -83,19 +84,20 @@ pub struct ModFile {
 }
 
 /// The list's rows: each mod of `list` with its facts of `files` and what `report` says of it. A mod counts as
-/// applied when the report names its file with the bytes it has now; a mod that loses a file to a mod below it,
-/// and the one that wins, both carry the clash.
+/// applied when the report names its file with the bytes it has now.
 pub fn rows(list: &ModList, files: &[ModFile], report: Option<&ModReport>) -> Vec<ModRow> {
     let info = |file: &str| report.and_then(|r| r.mods.iter().find(|m| m.file.eq_ignore_ascii_case(file)));
-    let name_of = |file: &str| display_name(file);
-    list.mods
+    let mut enabled = Vec::new();
+    let mut rows: Vec<_> = list
+        .mods
         .iter()
-        .map(|e| {
+        .enumerate()
+        .map(|(i, e)| {
             let f = files.iter().find(|f| f.file.eq_ignore_ascii_case(&e.file));
             let bytes = f.map_or(0, |f| f.bytes);
             let mut row = ModRow {
                 file: e.file.clone(),
-                name: name_of(&e.file),
+                name: display_name(&e.file),
                 on: e.on,
                 size: w::size(bytes),
                 ..ModRow::default()
@@ -119,52 +121,70 @@ pub fn rows(list: &ModList, files: &[ModFile], report: Option<&ModReport>) -> Ve
             row.gameplay = m.gameplay.clone();
             row.failures = m.failures.clone();
             row.left_out = m.left_out.clone();
-            // (its losses to mods below it: by winner, the parts of the paths it loses)
-            let mut losses: Vec<(String, Vec<String>)> = Vec::new();
-            for (path, winner) in &m.overridden {
-                let part = part_of(&m.files, path);
-                match losses.iter_mut().find(|(wf, _)| wf.eq_ignore_ascii_case(winner)) {
-                    Some((_, parts)) => push_new(parts, part),
-                    None => losses.push((winner.clone(), vec![part])),
-                }
-            }
-            let target = (m.changes.len() == 1).then(|| m.changes[0].name.as_str());
-            for (winner, parts) in losses {
-                let what = w::whose(target, &parts.join(", "));
-                row.clashes.push(w::wins_over(&name_of(&winner), &row.name, &what));
-            }
-            // (its wins over mods above it)
-            if let Some(r) = report {
-                for other in r.mods.iter().filter(|o| !o.file.eq_ignore_ascii_case(leaf)) {
-                    let mut parts = Vec::new();
-                    for (path, winner) in &other.overridden {
-                        if winner.eq_ignore_ascii_case(leaf) {
-                            push_new(&mut parts, part_of(&other.files, path));
-                        }
-                    }
-                    if !parts.is_empty() {
-                        let target = (other.changes.len() == 1).then(|| other.changes[0].name.as_str());
-                        let what = w::whose(target, &parts.join(", "));
-                        row.clashes.push(w::wins_over(&row.name, &name_of(&other.file), &what));
-                    }
-                }
+            if list.use_mods && row.on && row.refused.is_none() {
+                enabled.push((i, m));
             }
             row
         })
-        .collect()
+        .collect();
+    if let Some(report) = report
+        && enabled.len() > 1
+    {
+        clashes(&mut rows, report, &enabled);
+    }
+    rows
 }
 
-/// The part a file of a mod is (`files`' entry for `path`), else the word for a file.
-fn part_of(files: &[(String, String)], path: &str) -> String {
-    files
+/// The last import tells us which files overlap. A drag or a switch can change their winner before the next import.
+fn clashes(rows: &mut [ModRow], report: &ModReport, enabled: &[(usize, &ModInfo)]) {
+    let mut shared: IndexMap<_, Vec<_>> = report
+        .mods
         .iter()
-        .find(|(p, _)| p.eq_ignore_ascii_case(path))
-        .map_or_else(|| "files".to_owned(), |(_, part)| part.clone())
-}
-
-fn push_new(list: &mut Vec<String>, s: String) {
-    if !list.contains(&s) {
-        list.push(s);
+        .flat_map(|m| m.overridden.iter().map(|(path, _)| (path.to_ascii_lowercase(), Vec::new())))
+        .collect();
+    if shared.is_empty() {
+        return;
+    }
+    for &(i, m) in enabled {
+        for (path, part) in &m.files {
+            if part != "gameplay"
+                && let Some(owners) = shared.get_mut(&path.to_ascii_lowercase())
+            {
+                owners.push((i, part.as_str()));
+            }
+        }
+    }
+    let mut losses = vec![IndexMap::<usize, IndexSet<&str>>::new(); rows.len()];
+    for owners in shared.values() {
+        let Some((&(winner, part), others)) = owners.split_last() else { continue };
+        let part = match part {
+            "other" | "unused" | "unchanged" | "" => w::SHARED_FILES,
+            _ => part,
+        };
+        for &(i, _) in others {
+            if i != winner {
+                losses[i].entry(winner).or_default().insert(part);
+            }
+        }
+    }
+    // Only the applied order can tell us whether this mod still contributes other changes.
+    let applied = enabled.len() == rows.iter().filter(|row| row.on).count()
+        && enabled.iter().map(|(_, m)| &m.file).eq(report.mods.iter().map(|m| &m.file));
+    for &(i, m) in enabled {
+        for (&winner, parts) in &losses[i] {
+            let parts = parts.iter().copied().collect::<Vec<_>>().join(", ");
+            let text = w::overridden_by(&rows[winner].name, &parts);
+            rows[i].clashes.push(text);
+        }
+        if applied
+            && !m.changes.is_empty()
+            && m.failures.is_empty()
+            && m.left_out.is_empty()
+            && let Some(text) = rows[i].clashes.last_mut()
+        {
+            text.push(' ');
+            text.push_str(w::OTHER_CHANGES);
+        }
     }
 }
 
@@ -220,9 +240,9 @@ mod tests {
         assert_eq!(r[0].refused.as_deref(), Some(w::MOD_2024));
     }
 
-    /// Two mods that replace the same thing: both marked, the winner named on each.
+    /// A drag changes which row carries the warning before the next import.
     #[test]
-    fn a_clash_marks_both_mods() {
+    fn a_clash_follows_the_current_order_and_switches() {
         let l = list(&["buffww_P.pak", "Link_P.pak"]);
         let files = [file("buffww_P.pak", 10), file("Link_P.pak", 20)];
         let ww = || vec![ModTarget { key: "wonder_woman".into(), name: "Wonder Woman".into(), parts: vec![] }];
@@ -246,9 +266,20 @@ mod tests {
             ],
         };
         let r = rows(&l, &files, Some(&report));
-        let said = "Link wins over buffww: Wonder Woman's model";
-        assert_eq!(r[0].clashes, [said]);
-        assert_eq!(r[1].clashes, [said]);
+        assert_eq!(r[0].clashes.len(), 1);
+        assert!(r[0].clashes[0].contains("Link") && r[0].clashes[0].contains("model"));
+        assert!(r[0].clashes[0].ends_with(w::OTHER_CHANGES));
+        assert!(!r[1].marked());
+        let mut moved = l.clone();
+        moved.mods.swap(0, 1);
+        let r = rows(&moved, &files, Some(&report));
+        assert!(r[0].clashes[0].contains("buffww") && !r[0].clashes[0].contains(w::OTHER_CHANGES));
+        assert!(!r[1].marked());
+        moved.mods[1].on = false;
+        assert!(rows(&moved, &files, Some(&report)).iter().all(|r| !r.marked()));
+        let mut changed = files.clone();
+        changed[1].bytes += 1;
+        assert!(rows(&l, &changed, Some(&report)).iter().all(|r| !r.marked()));
         assert_eq!(on_count(&l), 2);
         assert_eq!(on_count(&ModList { use_mods: false, ..l }), 0);
     }

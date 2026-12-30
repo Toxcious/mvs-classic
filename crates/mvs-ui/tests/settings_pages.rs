@@ -14,6 +14,7 @@ use mvs_ui::menu::local_play_match::{Device, local_player_devices, set_local_pla
 use mvs_ui::menu::prefs::{DisplayInfo, WindowInfo};
 use mvs_ui::menu::widgets::controls::buttons::ToggleSwitch;
 use mvs_ui::menu::widgets::controls::input_binding::{InputBinding, InputBindingSet};
+use mvs_ui::menu::widgets::controls::input_label::break_apart_mappings;
 use mvs_ui::menu::widgets::preferences_graphics::PreferencesGraphics;
 use mvs_ui::menu::widgets::preferences_interface::PreferencesInterface;
 use mvs_ui::menu::widgets::section_bar::SectionBar;
@@ -522,6 +523,56 @@ fn a_rebound_pad_slot_shows_its_new_button_and_the_settings_keep_it() {
 }
 
 #[test]
+fn an_empty_alternate_accepts_a_click_and_the_wrong_device_does_not_end_capture() {
+    let Some(mut c) = Controls::modal(Bindings::new(&input_defaults())) else { return };
+    let jump = c.row("Jump");
+    let click = |c: &mut Controls, parent, name: &str| {
+        let tree = c.s.view.tree();
+        let p = tree.painted(tree.find_in(parent, name)).expect("visible control");
+        let x = p.transform[4] + p.transform[0] * p.size[0] * 0.5;
+        let y = p.transform[5] + p.transform[3] * p.size[1] * 0.5;
+        for event in [
+            MenuInput::MouseMove { x, y },
+            MenuInput::MouseButton { button: 0, down: true },
+            MenuInput::MouseButton { button: 0, down: false },
+        ] {
+            c.frames(8, &[event], None);
+        }
+    };
+    let alternate = c.s.view.tree().find_in(jump, "Gamepad2");
+    click(&mut c, alternate, "EmptyBinding");
+    let caption = |c: &Controls| {
+        let tree = c.s.view.tree();
+        tree.widget(tree.find_in(alternate, "BindingCaption")).text.clone()
+    };
+    assert!(!c.s.view.manager.handle_input);
+    assert!(c.shown(jump, "UI_InputLabel_GP1", "buttonIcon").is_some());
+    let waiting = caption(&c);
+    setup_picture(&mut c, "binding-listening.png");
+    let key = |key| MenuInput::Key { key, down: true, repeat: false, player: 0, keyboard: 0 };
+    c.frames(1, &[key("K")], None);
+    assert!(!c.s.view.manager.handle_input);
+    assert_ne!(caption(&c), waiting);
+    c.frames(2, &[key("Escape")], None);
+    assert!(c.s.view.manager.handle_input);
+    assert!(c.e.prefs.input.bindings.is_none());
+    let tree = c.s.view.tree();
+    assert!(tree.painted(tree.find_in(alternate, "EmptyBinding")).is_some());
+
+    // Cancel with the mouse on a keyboard row. A click anywhere else on the row would bind the button.
+    let bar = tree.find_in(c.panel, "mainMenuSectionBar");
+    c.s.with_cx(&mut c.e.run(), |cx| {
+        cx.visit::<SectionBar, _>(bar, |b, cx| b.button_clicked(cx, "controls_keyboard", true))
+    });
+    c.frames(15, &[], None);
+    c.listen(jump, 3);
+    setup_picture(&mut c, "binding-keyboard.png");
+    click(&mut c, jump, "CancelBinding");
+    assert!(c.s.view.manager.handle_input);
+    assert!(c.e.prefs.input.bindings.is_none());
+}
+
+#[test]
 fn a_controller_change_refreshes_both_bindings_without_changing_the_action() {
     use mvs_ui::controllers::{Style, set_styles};
     let mut defaults = input_defaults();
@@ -550,6 +601,10 @@ fn a_controller_change_refreshes_both_bindings_without_changing_the_action() {
     c.frames(10, &[], Some(MenuPad::default()));
     let icon = |c: &Controls, label| c.shown(attack, label, "buttonIcon").and_then(|w| w.tex.clone());
     let saved = c.e.prefs.input.bindings.clone();
+    let restored = Bindings::load(&defaults, saved.as_ref());
+    let pad = break_apart_mappings(restored.action_mapping("Attack", 0));
+    assert_eq!(pad.g1.as_deref(), Some("Gamepad_FaceButton_Left"));
+    assert_eq!(pad.g2.as_deref(), Some("Gamepad_RightTrigger"));
     for (style, name) in
         [(Style::Ps4, "PS-Icon-SQUARE"), (Style::Nintendo, "XB-Icon-Y"), (Style::Ps5, "PS-Icon-SQUARE")]
     {
@@ -599,6 +654,23 @@ fn a_rebound_key_slot_shows_its_new_key_and_takes_it_from_the_action_that_had_it
     // Attack's slot shows the key, Jump's slot is empty
     assert_eq!(key(&c, attack), Some(name(&c, "SpaceBar")));
     assert_eq!(key(&c, jump), None);
+
+    // Alternate sorts before Primary. It must stay in the second column through a
+    // replacement of the first column and after the settings are loaded again.
+    for (slot, pressed, primary) in [(3, "B", "SpaceBar"), (2, "Z", "Z")] {
+        c.listen(attack, slot);
+        for down in [true, false] {
+            c.frames(3, &[MenuInput::Key { key: pressed, down, repeat: false, player: 0, keyboard: 0 }], None);
+        }
+        assert_eq!(key(&c, attack), Some(name(&c, primary)));
+        assert_eq!(c.shown(attack, "UI_InputLabel_KB2", "keyLabel").unwrap().text, name(&c, "B"));
+        let restored = Bindings::load(&input_defaults(), c.e.prefs.input.bindings.as_ref());
+        let keys = break_apart_mappings(restored.action_mapping("Attack", 0));
+        assert_eq!(keys.k1.as_deref(), Some(primary));
+        assert_eq!(keys.k2.as_deref(), Some("B"));
+        assert_eq!(restored.actions_of(primary, 0), ["Attack"]);
+        assert_eq!(restored.actions_of("B", 0), ["Attack"]);
+    }
 }
 
 /// The centre of the `nth` shown widget whose path holds `has` and ends in `end`, as the last frame drew it.

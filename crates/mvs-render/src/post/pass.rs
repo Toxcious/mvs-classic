@@ -176,11 +176,16 @@ pub(super) struct Quad {
 
 impl Quad {
     pub fn new(gpu: &Gpu) -> Result<Quad> {
-        let corners: [[f32; 2]; 6] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        Self::from_corners(gpu, [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]].map(|p| (p, p)))
+    }
+
+    pub fn from_corners(gpu: &Gpu, vertices: [([f32; 2], [f32; 2]); 4]) -> Result<Quad> {
+        let indices = [0, 1, 2, 1, 3, 2];
+        let corners = indices.map(|i| vertices[i].0);
         let bytes = |v: Vec<f32>| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
         let unit = bytes(corners.iter().flat_map(|c| [c[0], c[1], 0.0, 1.0]).collect());
         let clip = bytes(corners.iter().flat_map(|c| [c[0] * 2.0 - 1.0, 1.0 - c[1] * 2.0, 0.0, 1.0]).collect());
-        let uv = bytes(corners.iter().flatten().copied().collect());
+        let uv = bytes(indices.into_iter().flat_map(|i| vertices[i].1).collect());
         let vb =
             |b: &[u8]| gpu.buffer(&BufDesc { kind: BufKind::Vertex, size: b.len() as u32, dynamic: false }, Some(b));
         Ok(Quad { unit: vb(&unit)?, clip: vb(&clip)?, uv: vb(&uv)? })

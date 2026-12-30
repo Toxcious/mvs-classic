@@ -242,6 +242,17 @@ after its last shot: `.shots/shot-300.png`, the frame at tick 300 (5 s). `--out`
 `--shape ffa8` (or `4v4`, `2v2v2`) makes it a match of that many players and teams (a big match's HUD),
 `--seed <n>` changes the World's seed, `--size 1920x1080` the window, `--shot-results <s>` takes the results screen,
 `--replay <match>` plays a recorded trace match. `cargo dev run --help` lists all.
+
+Use `--spectate-test --foreground --sound` to watch bots locally in a visible window.
+Without the last two flags the demo runs hidden and muted. With `--input-script` the script operates the
+spectator controls from frame zero. Use `--shot-frames` to save a camera cut or a menu.
+For example, send `Digit4` for the split view, `KeyR` for the match camera and `Tab` to hide
+or recall the controls. Automatic hiding is optional under Display. Send `Digit9` to detach
+the camera, hold `KeyW` to fly forward and drag to turn. Select it again to start at the
+current match view. In a menu script,
+`spectatePreMatch` takes the lineup shape, phase
+and role, for example `["4v4", "reveal", "guest"]`.
+
 The results screen of any player count without playing the match: `--results-test teams:8/4` (or `ffa:6`,
 `teams:6`; `teams:8/4@3,2,1` gives the order the other teams went out, `#all` makes the others humans with toast
 buttons, `!5` presses player 5's) opens it at once on a made-up end, the fighters `--fighters`', with

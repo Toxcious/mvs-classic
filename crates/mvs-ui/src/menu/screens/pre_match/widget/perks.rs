@@ -49,6 +49,11 @@ impl PreMatch {
         if self.state != CHOOSING_PERKS || self.kicked {
             return;
         }
+        // The editor can still be open if the server confirmed our fighter at the deadline.
+        if self.cards.is_some() {
+            set_vis(cx, "perksBGDimmer", Vis::Collapsed);
+            self.card_phase(cx, true);
+        }
         let eq = self.equipper(cx);
         if !cx.view.visible_in_hierarchy(eq) {
             let fighter = self.me().character.as_ref().and_then(|c| c.fighter.clone());
@@ -141,11 +146,9 @@ impl PreMatch {
     pub(super) fn toggle_perks_equipper(&mut self, cx: &mut Cx<'_>, show: bool) {
         let eq = self.equipper(cx);
         let v = if show { Vis::Visible } else { Vis::Collapsed };
-        set_vis(cx, "perksBGDimmer", v);
+        // The large lineup already dims the scene. The editor's dimmer would cover the other players.
+        set_vis(cx, "perksBGDimmer", if self.cards.is_some() { Vis::Collapsed } else { v });
         wd(cx, eq).vis = v;
-        if let Some(r) = &mut self.cards {
-            r.beside_page(cx, show);
-        }
         if show {
             cx.visit::<PerksEquipper, _>(eq, |e, cx| e.enter(cx, -1));
         }
@@ -227,7 +230,12 @@ impl PreMatch {
         self.sels[at].perks = ids;
         let lo = self.loadout(cx, 0);
         self.fill_loadout(cx, lo, at, true);
-        self.reveal_card(cx, at);
+        if self.state == PERKS_CONFIRMED
+            && let Some(row) = &self.cards
+        {
+            // A server deadline can accept an earlier preview than our last edit.
+            row.loadout(cx, at, &self.sels[at].perks);
+        }
     }
 
     pub(super) fn lock_mine(&mut self, cx: &mut Cx<'_>, ids: Vec<Option<String>>) {
@@ -273,8 +281,12 @@ impl PreMatch {
             let lo = self.loadout(cx, w as usize);
             cx.visit::<PerksLoadout, _>(lo, |l, cx| l.set_status(cx, true, false));
         }
-        if let Some(lo) = self.cards.as_ref().and_then(|r| r.loadout(a)) {
-            cx.visit::<PerksLoadout, _>(lo, |l, cx| l.set_status(cx, true, false));
+        if let Some(row) = &self.cards {
+            row.ready(cx, a, true);
+            if self.state == PERKS_CONFIRMED {
+                let n = self.sels.iter().filter(|s| s.perks_locked && self.team_of(s) != SPECTATOR_TEAM).count();
+                row.waiting(cx, n);
+            }
         }
         if self.ally() == Some(a) {
             let lo = self.loadout(cx, 4);
@@ -350,6 +362,9 @@ impl PreMatch {
         let si = Self::state_info(cx);
         let t = cx.view.game_text(TEXT_MATCH_STARTING).to_string();
         cx.visit::<PMStateInfo, _>(si, |s, cx| s.set_info(cx, &t, 0.0, false, 10.0, true, ""));
+        if let Some(row) = &self.cards {
+            row.title(cx, &t);
+        }
         cx.post("ui_menu_title_ready");
         self.calls.push(PreMatchCall::Announcer(AnnouncerLine::Outro));
         let me = cx.w;

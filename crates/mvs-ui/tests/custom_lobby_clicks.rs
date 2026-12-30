@@ -299,6 +299,36 @@ impl Lobby {
         assert!(self.up("socialInvite"));
     }
 
+    fn select_spectator(&mut self) {
+        use mvs_ui::menu::online::OnlinePlayer;
+        let grid = self.find("customGame", "SpectatorHorizontalBox");
+        let t = self.screen.view.tree();
+        let add = t.find_in(t.widget(grid).children[1], "Button_AddPlayer");
+        self.click(add);
+        assert!(self.up("socialInvite"));
+        let icons = mvs_ui::menu::hydra::cosmetics_in(&self.env.bundle);
+        self.screen.view.session.online.listed = ["Summer", "Comet", "Pixie", "Dash"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| OnlinePlayer {
+                id: name.into(),
+                name: name.into(),
+                present: true,
+                icon: icons
+                    .as_ref()
+                    .and_then(|c| c.profile_icon.get(i))
+                    .map(|item| mvs_ui::menu::lobby::loadout::asset_name(&item.path).to_owned())
+                    .unwrap_or_default(),
+                ..Default::default()
+            })
+            .collect();
+        self.frames(30, &[]);
+        let list = self.find("socialInvite", "UI_SocialList_friends");
+        let t = self.screen.view.tree();
+        let row = t.widget(t.find_in(list, "container")).children[1];
+        self.click(t.find_in(row, "WatchCheck"));
+    }
+
     fn home(mut env: Env) -> Lobby {
         env.prefs.profile.name = "Tester".into();
         let view = MenuView::new(env.bundle.clone(), env.text.clone(), view_size());
@@ -353,6 +383,37 @@ fn the_lobby_invite_button_sends_the_selected_player_the_room_code() {
     let grant = ClientMessage::LobbyInvite { id: "guest".into(), spectator: false };
     assert!(cmds.contains(&OnlineCmd::Send(Box::new(grant))), "{cmds:?}");
     assert!(cmds.contains(&OnlineCmd::Invite { to: "guest".into() }), "{cmds:?}");
+}
+
+/// A spectator seat opens a distinct picker. A roster refresh must keep its selection on the same account
+/// and the resulting invitation must specify a spectator seat.
+#[test]
+fn an_invitation_to_watch_keeps_the_selected_spectator_through_a_refresh() {
+    use mvs_ui::menu::custom_text::seats;
+    let Some(mut l) = Lobby::new(env()) else { return };
+    l.screen.view.session.online.events =
+        vec![lobby_of("spec1", vec![vec![spectator(1)], vec![spectator(2)]], vec![me()], &[])];
+    l.frames(20, &[]);
+    assert!(l.shown("Btn_StartMatch") && !l.start_on());
+    l.select_spectator();
+    l.screen.view.session.online.listed.swap(0, 1);
+    l.frames(10, &[]);
+    let send = l.find("socialInvite", "buttonInvite");
+    let t = l.screen.view.tree();
+    assert_eq!(t.widget(l.find("socialInvite", "TextBlock_219")).text, seats::INVITE_TO_WATCH);
+    assert_eq!(t.widget(t.find_in(send, "label")).text, seats::invite(1));
+    assert!(l.takes_clicks(send));
+    l.click(send);
+    l.frames(20, &[]);
+    assert!(!l.up("socialInvite"));
+    let cmds = l.screen.view.take_online_cmds();
+    let grant = ClientMessage::LobbyInvite { id: "Comet".into(), spectator: true };
+    assert!(cmds.contains(&OnlineCmd::Send(Box::new(grant))), "{cmds:?}");
+    assert!(cmds.contains(&OnlineCmd::Invite { to: "Comet".into() }), "{cmds:?}");
+    l.screen.view.session.online.events =
+        vec![lobby_of("spec1", vec![vec![spectator(1)], vec![me()]], vec![spectator(2)], &[])];
+    l.frames(20, &[]);
+    assert!(l.shown("Btn_StartMatch") && l.start_on());
 }
 
 #[test]
@@ -2758,7 +2819,7 @@ fn the_leader_sees_who_is_not_ready() {
 /// The online lobby's layouts drawn to PNGs for a look (`LOBBY_LOOK=<folder>` cargo test --test all
 /// custom_lobby_clicks::
 /// -- --ignored draw_the_lobby_layouts): two, three and four teams and Free For All as the leader sees them, and
-/// three teams as a member and as a spectator do.
+/// three teams as a member and as a spectator do, a spectator invitation and a Winner Stays On countdown with chat.
 #[test]
 #[ignore]
 fn draw_the_lobby_layouts() {
@@ -2806,4 +2867,35 @@ fn draw_the_lobby_layouts() {
         l.frames(1, &[]);
         draw(&mut l, &format!("{dir}/{name}.png"));
     }
+    l.select_spectator();
+    l.out = ElementList::default();
+    l.frames(1, &[]);
+    draw(&mut l, &format!("{dir}/invite.png"));
+    l.click(l.find("socialInvite", "buttonCancel"));
+    l.frames(20, &[]);
+
+    let mut stop = state("rob", vec![vec![rob()], vec![human("mid", "Nova")]], vec![me(), long()], versus);
+    if let OnlineEvent::Server(msg) = &mut stop
+        && let ServerMessage::LobbyState { data, .. } = &mut **msg
+    {
+        data.options.rotation = true;
+        data.stop =
+            Some(mvs_protocol::lobby_rules::RotationStop { pair: vec!["rob".into(), "mid".into()], ms: 10_000 });
+    }
+    let chat = |from: &str, text: &str| {
+        OnlineEvent::Server(Box::new(ServerMessage::Chat {
+            from: from.into(),
+            to: mvs_protocol::messages::ChatTo::Lobby,
+            text: text.into(),
+        }))
+    };
+    l.screen.view.session.online.events = vec![stop, chat("rob", "gg"), chat("mid", "that was close!")];
+    l.frames(90, &[MenuInput::MouseMove { x: 1880.0, y: 600.0 }]);
+    l.out = ElementList::default();
+    l.frames(1, &[]);
+    draw(&mut l, &format!("{dir}/rotation.png"));
+    assert!(l.shown("LobbyChat") && !l.start_on());
+    let t = l.screen.view.tree();
+    let label = t.find_in(l.find("customGame", "Btn_StartMatch"), "label");
+    assert_eq!(t.widget(label).text, mvs_ui::menu::custom_text::next_game_in(9));
 }

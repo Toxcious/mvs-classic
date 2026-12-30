@@ -226,14 +226,14 @@ fn watch_checks_the_exact_stage_and_still_opens_hidden_moonbridge() {
         let err = watch(&bad).unwrap_err();
         let row = &list::entries(&dir)[0];
         assert!(!row.playable && !row.map_gone);
-        let problem = row.mod_problem.as_ref().unwrap();
-        assert!(err.contains(problem) && problem.contains(id));
+        let problem = row.mod_problem.as_ref().unwrap().message();
+        assert!(err.contains(&problem) && problem.contains(id));
         let expected = if id == "off" {
             mvs_ui::menu::custom_text::replay_stage_disabled(id)
         } else {
             mvs_ui::menu::custom_text::replay_stage_missing(id, &bad.header.stage_package.as_ref().unwrap().digest)
         };
-        assert_eq!(problem, &expected);
+        assert_eq!(problem, expected);
     }
     fs::write(&path, replay.to_bytes()).unwrap();
     assert!(list::entries(&dir)[0].playable);

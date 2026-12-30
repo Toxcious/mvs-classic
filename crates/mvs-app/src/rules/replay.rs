@@ -3,7 +3,8 @@
 use super::{ActiveRules, Catalog, Check, Definition, Entry, RuleRef, active, read};
 use crate::mod_cache;
 use mvs_protocol::agreement::valid_rules;
-use mvs_ui::menu::custom_text::{REPLAY_RULE_INVALID, replay_rule_missing};
+use mvs_ui::menu::custom_text::REPLAY_RULE_INVALID;
+use mvs_ui::menu::replays::ReplayProblem;
 use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
@@ -67,16 +68,16 @@ fn archive(data: &Path, entries: &[Entry]) {
 }
 
 /// The replay browser verifies approval, contents and settings without compiling guests.
-pub(crate) fn available(data: &Path, refs: &[RuleRef]) -> Result<(), String> {
+pub(crate) fn available(data: &Path, refs: &[RuleRef]) -> Result<(), ReplayProblem> {
     definitions(data, refs, false).map(|_| ())
 }
 
 /// Bind fresh state for a new playback. Rewind and highlights use the usual world snapshots.
 pub(crate) fn resolve(data: &Path, refs: &[RuleRef]) -> Result<ActiveRules, String> {
-    ActiveRules::new(definitions(data, refs, true)?)
+    ActiveRules::new(definitions(data, refs, true).map_err(|e| e.message())?)
 }
 
-fn definitions(data: &Path, refs: &[RuleRef], play: bool) -> Result<Vec<Arc<Definition>>, String> {
+fn definitions(data: &Path, refs: &[RuleRef], play: bool) -> Result<Vec<Arc<Definition>>, ReplayProblem> {
     // Check bounds, spelling and unique ID order before using any part of a replay in a path.
     if !valid_rules(refs) {
         return Err(REPLAY_RULE_INVALID.into());
@@ -101,8 +102,14 @@ fn definitions(data: &Path, refs: &[RuleRef], play: bool) -> Result<Vec<Arc<Defi
     Ok(out)
 }
 
-fn cached(data: &Path, rule: &RuleRef, play: bool) -> Result<Entry, String> {
-    let missing = || replay_rule_missing(&rule.id, &rule.revision);
+fn cached(data: &Path, rule: &RuleRef, play: bool) -> Result<Entry, ReplayProblem> {
+    let missing = || ReplayProblem::Rule {
+        id: rule.id.clone(),
+        revision: rule.revision.clone(),
+        disabled: active().find(&rule.id).is_some_and(|e| {
+            !e.enabled && e.error.is_none() && e.revision == rule.revision && e.default_settings == rule.settings
+        }),
+    };
     let path = mod_cache::lookup(data, "rule", &rule.id, &rule.revision).ok_or_else(missing)?;
     let owner = read::owner(&path).map_err(|_| missing())?;
     let (mut entry, source) = read::entry(&path, owner, true);

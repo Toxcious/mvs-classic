@@ -256,6 +256,7 @@ pub fn make(class: &str) -> Option<Make> {
         "UI_LAB_Panel" => Some(super::screens::lab::LabPanel::make as Make),
         "UI_LAB_MapInfo" => Some(super::screens::lab::LabMapInfo::make as Make),
         "StageSelect" => Some(super::screens::stage_select::StageSelect::make as Make),
+        super::waves::result::CLASS => Some(super::waves::result::make as Make),
         "UI_LAB_PlayerPanel" => Some(super::screens::lab::LabPlayerPanel::make as Make),
         "UI_LAB_PlayerPanel_Character" => Some(super::screens::lab::LabPlayerPanelCharacter::make as Make),
         "UI_LAB_PlayerPanel_Perks" => Some(super::screens::lab::LabPlayerPanelPerks::make as Make),

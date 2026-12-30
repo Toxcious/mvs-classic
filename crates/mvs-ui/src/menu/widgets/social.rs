@@ -33,6 +33,8 @@ use crate::menu::view::MenuView;
 use crate::slate::{HAlign, Margin, VAlign, Vis, WidgetId};
 use mvs_protocol::online::QueueMode;
 
+mod watch;
+
 /// The online service is signed in (online.ts connected).
 fn online_connected(cx: &Cx<'_>) -> bool {
     cx.view.session.online.connected
@@ -1790,15 +1792,17 @@ const IM_SELECTED: u32 = 4;
 /// are collapsed. Deviation: the build lists friends in three lists and says so in its titles and its empty line
 /// (the port has no friends); the players met recently are not listed here.
 /// Unverified: who can be invited is native (CanInvitePlayer); here everyone listed who is not busy and not in the
-/// lobby (set_excluded). Not ported: the cap of 15 rows, the offline list's pages.
+/// lobby (configure). Not ported: the cap of 15 rows, the offline list's pages.
 #[derive(Debug, Default)]
 pub struct SocialInviteModal {
     base: ModalBase,
     /// The players chosen when Invite is clicked.
     pub selections_made_event: Event<Vec<SocialPlayerData>>,
     shown: bool,
-    /// The lobby's members (set_excluded): not listed.
+    /// The lobby's members: not listed.
     excluded: Vec<String>,
+    /// The selection count in the header of an invitation from a spectator seat.
+    watch_count: Option<WidgetId>,
     listed_at: f64,
     /// The online list as the rows were last drawn from (OnFriendOnline / OnFriendOffline).
     seen: OnlineSeen,
@@ -1822,9 +1826,12 @@ impl SocialInviteModal {
         v
     }
 
-    /// The ids not to list (the lobby's members), the list drawn again when it is up.
-    pub fn set_excluded(&mut self, cx: &mut Cx<'_>, ids: Vec<String>) {
+    /// The lobby's members and the seat from which this picker was opened.
+    pub fn configure(&mut self, cx: &mut Cx<'_>, ids: Vec<String>, spectator: bool) {
         self.excluded = ids;
+        if spectator {
+            self.watch_count = Some(watch::picker(cx));
+        }
         if self.shown {
             self.refresh(cx);
         }
@@ -1860,6 +1867,9 @@ impl SocialInviteModal {
                 r.enable_context_menu = false;
                 r.shows_selected_state = true;
                 r.toggle_selected_state = true;
+                if self.watch_count.is_some() {
+                    watch::row(cx);
+                }
                 let h = Handler { owner: me, id: IM_SELECTED };
                 r.selected_event.remove(h);
                 r.selected_event.add(h);
@@ -1925,11 +1935,16 @@ impl SocialInviteModal {
         let b = find(cx, "buttonInvite");
         let i = cx.view.tree().find_in(b, "UI_Interactor");
         set_interactable(cx, i, n > 0);
-        // Unverified: the labels are the oracle's literal strings, not a localized line of the build.
-        let label = match n {
-            0 => "Invite Players".to_string(),
-            1 => "Invite Player".to_string(),
-            n => format!("Invite {n} Players"),
+        let label = if let Some(count) = self.watch_count {
+            wd(cx, count).text = crate::menu::custom_text::seats::selected(n);
+            crate::menu::custom_text::seats::invite(n)
+        } else {
+            // Unverified: the labels are the oracle's literal strings, not a localized line of the build.
+            match n {
+                0 => "Invite Players".to_string(),
+                1 => "Invite Player".to_string(),
+                n => format!("Invite {n} Players"),
+            }
         };
         cx.visit::<ButtonMain, _>(b, |b, cx| b.set_label(cx, &label));
     }

@@ -263,6 +263,19 @@ impl PerkTooltipData {
     fn is_stacked(&self) -> bool {
         self.equipped && self.ally_equipped
     }
+
+    /// UI_Perks_Item UpdateTooltip @800. Reveal cards open the same tip from their own slots.
+    pub(crate) fn params(self) -> TooltipParams {
+        TooltipParams {
+            tooltip: String::new(),
+            cls: Some("UI_TooltipPerk_v2".into()),
+            show: true,
+            offset: [50.0, 50.0],
+            delay: 0.0,
+            placement: 12,
+            data: Some(Rc::new(self)),
+        }
+    }
 }
 
 /// A WBP_TextTag's text and backing colour (its own PreConstruct / Construct write them from the instance).
@@ -584,15 +597,7 @@ impl PerkItem {
     fn update_tooltip(&mut self, cx: &mut Cx<'_>) {
         let i = Self::interactor(cx, cx.w);
         let p = match self.tooltip_data().filter(|_| self.shows_tooltip) {
-            Some(d) => TooltipParams {
-                tooltip: String::new(),
-                cls: Some("UI_TooltipPerk_v2".into()),
-                show: true,
-                offset: [50.0, 50.0],
-                delay: 0.0,
-                placement: 12,
-                data: Some(Rc::new(d)),
-            },
+            Some(d) => d.params(),
             None => TooltipParams { cls: Some("UI_Tooltip".into()), ..no_tooltip() },
         };
         set_tooltip(cx, i, p);

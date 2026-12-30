@@ -2,6 +2,39 @@
 
 use super::*;
 
+/// The same GPU draw for a scenery widget on transparent black or a full HUD preview on a solid background.
+pub(super) fn pixels(
+    fonts: &mut Fonts,
+    list: &ElementList,
+    [w, h]: [u32; 2],
+    clear: [u8; 4],
+    time: f64,
+) -> Option<Vec<u8>> {
+    use mvs_d3d::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
+    use mvs_render::gpu::{Gpu, Subresource, TexDesc, TexKind, TexViews};
+
+    let Ok(gpu) = Gpu::new(None, false) else {
+        eprintln!("no GPU: skipped");
+        return None;
+    };
+    let store = mvs_store::Store::open(mvs_store::dev_store_dir()).unwrap();
+    let assets = mvs_render::Assets::open(store, &gpu).unwrap();
+    let mut ui = crate::element::Ui::new(&gpu, &assets).unwrap();
+    ui.time = Some(time);
+    let background = clear.repeat((w * h) as usize);
+    let desc = TexDesc {
+        kind: TexKind::D2,
+        size: [w, h, 1],
+        mips: 1,
+        format: DXGI_FORMAT_R8G8B8A8_UNORM,
+        views: TexViews { srv: true, rtv: true, ..Default::default() },
+    };
+    let data = Subresource { data: &background, row_pitch: w * 4, slice_pitch: 0 };
+    let target = gpu.texture(&desc, &[data]).unwrap();
+    ui.draw(&gpu, &assets, fonts, list, &target).unwrap();
+    Some(gpu.read_texture(&target).unwrap())
+}
+
 fn setup(mode: u8, teams: &[u8], bots: &[bool]) -> HudSetup {
     HudSetup {
         mode,
@@ -868,6 +901,25 @@ fn projection() {
     assert_eq!(project(&cam, [200.0, 100.0], [0.0, 0.0, 0.0]), Some([100.0, 50.0]));
     assert_eq!(project(&cam, [200.0, 100.0], [50.0, 50.0, 0.0]), Some([150.0, 25.0]));
     assert_eq!(project(&cam, [200.0, 100.0], [0.0, 0.0, -200.0]), None);
+
+    // Fly past the fighter. Its tag must disappear as the camera crosses its plane.
+    let single = split::Views::new(&cam, None, [200, 100]);
+    assert!(single.for_player(0, [0., 0., 0.]).is_some());
+    assert!(single.for_player(0, cam.origin).is_none());
+    assert!(single.for_player(0, [0., 0., -200.]).is_none());
+
+    // Both lenses see the same point during a close fight. Each tracked fighter's label must
+    // remain in their own panel. A marker near only one fighter must never cross the cut.
+    let views = split::Views::new(&cam, Some(&cam), [200, 100]);
+    let at = [0.0; 3];
+    let x = |k| project(views.for_player(k, at).unwrap(), [200., 100.], at).unwrap()[0];
+    assert!((x(0) - 55.).abs() < 1e-6);
+    assert!((x(1) - 145.).abs() < 1e-6);
+    let right = Camera { origin: [200., 0., -100.], ..cam.clone() };
+    let views = split::Views::new(&cam, Some(&right), [200, 100]);
+    assert!(views.project([100., 0., 0.]).is_none());
+    assert!((views.project([200., 0., 0.]).unwrap()[0] - 145.).abs() < 1e-6);
+    assert!(views.project([0., 0., -200.]).is_none());
 }
 
 /// Finn's own texts from Game.locres: Speed Up x{n} with the boot and the focus colour, High Five!! at once, Going
@@ -911,7 +963,7 @@ fn two_v_one_scoreboard_and_countdown() {
     let Some(h) = mvs_sim_trace::harness::fresh(&ms, 1) else { return };
     let bundle = Bundle::load(&store, "hud").expect("the hud bundle");
     let text = GameText::load(&store).expect("the game text");
-    let hud = Hud::new(&bundle, &text, &h.w, &setup(2, &[0, 1, 0], &[false, true, true])).expect("the HUD");
+    let mut hud = Hud::new(&bundle, &text, &h.w, &setup(2, &[0, 1, 0], &[false, true, true])).expect("the HUD");
     assert!((0..3).all(|i| hud.scoreboard.slot_parts(i).is_some()), "the three players' slots");
     assert!(hud.scoreboard.slot_parts(3).is_none(), "no fourth slot");
     let numbers = |hud: &Hud| {
@@ -922,6 +974,13 @@ fn two_v_one_scoreboard_and_countdown() {
         })
     };
     assert_eq!(numbers(&hud), ["2", "1"]);
+    // Both edges start covered. Only the top edge carries the small countdown.
+    assert!(hud.countdown_covers_edge(false) && hud.countdown_covers_edge(true));
+    hud.start_card(1.);
+    hud.countdown.as_mut().unwrap().tick(3.5, false, &mut hud.sounds);
+    assert!(hud.countdown_covers_edge(false));
+    hud.countdown.as_mut().unwrap().tick(4., false, &mut hud.sounds);
+    assert!(!hud.countdown_covers_edge(false) && hud.countdown_covers_edge(true));
     // A full 2v2 keeps all four slots and "2" on both sides.
     let ms = MatchSetup { players: vec![player(0), player(1), player(0), player(1)], ..ms };
     let Some(h) = mvs_sim_trace::harness::fresh(&ms, 1) else { return };

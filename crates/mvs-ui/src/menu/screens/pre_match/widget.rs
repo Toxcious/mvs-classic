@@ -18,18 +18,20 @@ use mvs_render::menuscene::{PreMatchSkinData, SeqCmd};
 use mvs_settings::Settings;
 use serde_json::json;
 
-use super::card_plan::Grouping;
-use super::card_row::{CardPlayer, CardRow, card_color};
+use super::card_row::{CardRow, card_color};
 use super::child_widgets::{
     InputLabelSet, PMConfirm, PMEditEmotes, PMGameplayTips, PMModeLabel, PMPlayerInfo, PMSkinSelector, PMStateInfo,
 };
 use super::child_widgets::{ROW_DEFAULT, ROW_REMATCH};
+use super::header::Labels;
 use super::setup::{AnnouncerLine, Exit, PreMatchCall, spec_of};
 use super::setup::{PreMatchPlayer, PreMatchSetup, SPECTATOR_TEAM, is_big, many_teams};
 use crate::bundle::{RosterEntry, SkinInfo};
 use crate::menu::arcade::BOT_ID;
 use crate::menu::controller::{Controller, Cx, Handler};
 use crate::menu::custom_text;
+use crate::menu::custom_text::large;
+use crate::menu::lineup::Player;
 use crate::menu::lobby::PreMatchPick;
 use crate::menu::lobby::loadout::{BadgeRef, local_badges, picked_skin, same_skin_name};
 use crate::menu::manager::{DialogParams, Manager, TransitionParams};
@@ -1089,6 +1091,9 @@ impl PreMatch {
         }
         let b = Self::back_to_lobby_w(cx);
         wd(cx, b).vis = if custom_leader { Vis::Visible } else { Vis::Collapsed };
+        if self.solo() {
+            cx.visit::<ButtonSecondary, _>(b, |b, cx| b.init(cx, custom_text::waves::HOME));
+        }
         let bi = interactor_of(cx, b);
         set_interactable(cx, bi, custom_leader);
         // PM@12511 Player Infos reset; PM@11922 MapPlayersToWidgets(RematchPlayerData, false)
@@ -1441,9 +1446,7 @@ impl PreMatch {
             }
             PERKS_CONFIRMED => {
                 // (a big match: the row over the whole width again)
-                if let Some(r) = &mut self.cards {
-                    r.beside_page(cx, false);
-                }
+                self.card_phase(cx, false);
                 // PM@39691: "Waiting for Other Players" (wrapped: not free for all), InputContainer Collapsed, the
                 // local loadout's Enter, and in 2v2 the ally preview's Exit Ally Header and ShiftAllyPerkPosition
                 let wrap = self.setup.team_style != 2 && !self.queue();
@@ -1485,13 +1488,14 @@ impl PreMatch {
                 // Refresh Loadout Stacks PM@37098 (2v2). Unverified: the build runs it before the reveal's other
                 // branches; here after the fill above, which stands for the native OnPerksDetermined.
                 self.refresh_loadout_stacks(cx);
-                // (a big match: every other card of the row)
-                let row: Vec<usize> =
-                    self.cards.as_ref().map(|r| r.loadouts().into_iter().map(|x| x.0).collect()).unwrap_or_default();
-                for a in row {
-                    if !self.is_me(a) {
-                        self.reveal_card(cx, a);
-                    }
+                // The reveal is the first time other players' choices can appear on the lineup.
+                if let Some(row) = &mut self.cards {
+                    let players = self.sels.iter().enumerate().filter_map(|(i, s)| {
+                        let p = &self.setup.players[s.player];
+                        let fighter = s.character.as_ref().and_then(|c| c.fighter.as_deref());
+                        (p.team != SPECTATOR_TEAM).then_some((i, p.team, fighter, s.perks.as_slice()))
+                    });
+                    row.reveal_perks(cx, &t, players, self.setup.team_style == 2);
                 }
                 // (the port's solo layout: no other card to reveal; a 2v2 side of one: none for the missing player)
                 let others = if self.solo() { Vec::new() } else { self.layout().revealed() };
@@ -1621,9 +1625,7 @@ impl PreMatch {
             });
         }
         if reveal && let Some(r) = &self.cards {
-            for (_, lo) in r.loadouts() {
-                cx.visit::<PerksLoadout, _>(lo, |l, cx| l.update_context(cx, guid, 0));
-            }
+            r.update_context(cx, guid);
         }
         // PM@92081-92120 and PM@93029-93068: the nav (as its main context) and the social panel
         if let Some(n) = self.nav.filter(|&n| !cx.view.is_destroyed(n)) {
@@ -2389,6 +2391,9 @@ impl Controller for PreMatch {
         m.on_submit2.remove_owner(me);
         m.on_submit3.remove_owner(me);
         m.on_cancel.remove_owner(me);
+        if let Some(row) = &self.cards {
+            row.release(cx);
+        }
         for owner in std::mem::take(&mut self.held) {
             cx.view.release_pictures(&owner);
         }
@@ -2409,6 +2414,13 @@ impl Controller for PreMatch {
     fn tick(&mut self, cx: &mut Cx<'_>, _dt: f64) {
         self.fill(cx);
         self.take_online(cx);
+        if let Some(row) = &mut self.cards {
+            if self.state == CHOOSING_PERKS {
+                let eq = find(cx, "UI_Perks_Equipper_P0");
+                row.picker(cx, eq, self.setup.me);
+            }
+            row.inspect(cx);
+        }
         // the points the level sent are placed once the program has projected them
         if self.checkmarks_dirty {
             self.apply_player_info_locations(cx);
@@ -2537,7 +2549,9 @@ impl Controller for PreMatch {
             // HandlePerkSelected / HandlePerksSelected tell the team-mates the perks being chosen
             // (handle_perks_selected).
             H_EQ_ENTERED => {
-                set_vis(cx, "perksBGDimmer", Vis::Visible);
+                if self.cards.is_none() {
+                    set_vis(cx, "perksBGDimmer", Vis::Visible);
+                }
                 let si = Self::state_info(cx);
                 let g = cx.view.tree().find_in(si, "GameModeInfo");
                 wd(cx, g).vis = Vis::Hidden;
@@ -2814,7 +2828,7 @@ mod tests {
 
     /// A custom Versus lobby's match of 3 or 4 teams (the port's own), of 3 to 8 players: the row of cards whatever
     /// the count (the scene's line-up has two sides), only the local player with a Player Info, the cards grouped by
-    /// team in team order (the local player's first) with the end of each team marked. Free For All of four and two
+    /// team in team order (the local player's first). Free For All of four and two
     /// teams of four keep theirs; two teams of four a side are grouped the same way.
     #[test]
     fn more_teams_take_the_row_of_cards_grouped_by_team() {
@@ -2831,18 +2845,11 @@ mod tests {
             assert!(widgets[1..].iter().all(|&w| w == -1), "{teams:?}: {widgets:?}");
             let order = face_off::card_order(&s, &sels);
             assert_eq!(order.len(), teams.len(), "a card per player");
-            let by_team: Vec<u8> = order.iter().map(|&(a, _)| teams[a]).collect();
+            let by_team: Vec<u8> = order.iter().map(|&a| teams[a]).collect();
             assert!(by_team.windows(2).all(|w| w[0] <= w[1]), "{teams:?}: grouped {by_team:?}");
-            let ends: Vec<bool> = order.iter().map(|&(_, e)| e).collect();
-            let want: Vec<bool> =
-                (0..by_team.len()).map(|i| by_team.get(i + 1).is_some_and(|&n| n != by_team[i])).collect();
-            assert_eq!(ends, want);
         }
         assert_eq!(
-            face_off::card_order(&of(&[0, 1, 2, 0, 1, 2]), &build_sels(&of(&[0, 1, 2, 0, 1, 2]), &[], &mut || 0.5))
-                .iter()
-                .map(|&(a, _)| a)
-                .collect::<Vec<_>>(),
+            face_off::card_order(&of(&[0, 1, 2, 0, 1, 2]), &build_sels(&of(&[0, 1, 2, 0, 1, 2]), &[], &mut || 0.5)),
             vec![0, 3, 1, 4, 2, 5]
         );
         // Two teams and Free For All are not more teams; two teams of four are grouped by side, the local one first.
@@ -2851,18 +2858,16 @@ mod tests {
         assert!(!many_teams(&ffa) && !is_big(&ffa));
         let big = of(&[0, 1, 0, 1, 0, 1, 0, 1]);
         let order = face_off::card_order(&big, &build_sels(&big, &[], &mut || 0.5));
-        assert_eq!(
-            order.iter().map(|&(a, e)| (a, e)).collect::<Vec<_>>(),
-            [0, 2, 4, 6, 1, 3, 5, 7].iter().enumerate().map(|(i, &a)| (a, i == 3)).collect::<Vec<_>>()
-        );
+        assert_eq!(order, [0, 2, 4, 6, 1, 3, 5, 7]);
         let mut theirs = of(&[0, 1, 0, 1, 0, 1]);
         theirs.me = 1;
         let order = face_off::card_order(&theirs, &build_sels(&theirs, &[], &mut || 0.5));
-        assert_eq!(order.iter().map(|&(a, _)| a).collect::<Vec<_>>(), vec![1, 3, 5, 0, 2, 4]);
-        // Free for all of eight: player order, no team's end
-        let ffa = setup(2, (0..8).map(|i| player(&format!("p{i}"), i, i != 0, None)).collect());
+        assert_eq!(order, [1, 3, 5, 0, 2, 4]);
+        // Free for all of eight: player order, including team 4. A spectator has its own sentinel.
+        let mut ffa = setup(2, (0..8).map(|i| player(&format!("p{i}"), i, i != 0, None)).collect());
+        ffa.players.push(player("spec", SPECTATOR_TEAM, false, None));
         let order = face_off::card_order(&ffa, &build_sels(&ffa, &[], &mut || 0.5));
-        assert_eq!(order, (0..8).map(|a| (a, false)).collect::<Vec<_>>());
+        assert_eq!(order, (0..8).collect::<Vec<_>>());
     }
 
     #[test]
@@ -2879,11 +2884,7 @@ mod tests {
                 for (i, sel) in sels.iter().enumerate() {
                     assert_eq!(sel.widget, if i == me { 0 } else { -1 });
                 }
-                let expected = if me == 1 {
-                    [(1, true), (0, false), (2, false), (3, false)]
-                } else {
-                    [(0, false), (2, false), (3, true), (1, false)]
-                };
+                let expected = if me == 1 { [1, 0, 2, 3] } else { [0, 2, 3, 1] };
                 assert_eq!(face_off::card_order(&s, &sels), expected);
             }
         }

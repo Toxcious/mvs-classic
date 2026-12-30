@@ -188,58 +188,62 @@ impl PreMatch {
         cx.view.delay(0.0, Handler { owner: me, id: D_TO_PERKS });
     }
 
-    /// (the port's own big matches) The face-off past four players: the cards (`card_row`), every player's
-    /// portrait, name and card grouped by team, in place of the level's line-up; two teams' VS between them.
-    /// Deviation: the build's screen has four places and sends the level PlayersFound, whose sequence shows the
-    /// four fighters and their banners; here the local fighter the character select put up leaves the scene (no
-    /// fighter or banner under the cards), and the screen goes on as the sequence's ShowVS would: the mode label,
-    /// then the perks after its Delay(2.0) PM@87518.
+    /// Deviation: for lineups outside the scene's four points use the same cards as the spectators.
+    /// Keep the scene transition and its two-second wait for the perk editor (ShowVS PM@87518).
     pub(super) fn big_face_off(&mut self, cx: &mut Cx<'_>) {
-        let by_place = self.setup.team_style == 2;
-        let by_team = !by_place && many_teams(&self.setup);
+        let ffa = self.setup.team_style == 2;
+        let by_team = !ffa && many_teams(&self.setup);
         let mine = self.team_of(self.me());
-        let team = |a: usize| self.setup.players[self.sels[a].player].team;
-        let order = card_order(&self.setup, &self.sels);
-        let shown: Vec<usize> = order.iter().map(|&(a, _)| a).collect();
-        let names: Vec<String> = shown
+        let shown = card_order(&self.setup, &self.sels);
+        let players: Vec<Player> = shown
             .iter()
             .map(|&a| {
-                let p = &self.setup.players[self.sels[a].player];
-                if p.username.is_empty() { cx.view.game_text(TEXT_BOT_NAME).to_string() } else { p.username.clone() }
+                let s = &self.sels[a];
+                let p = &self.setup.players[s.player];
+                let name = if p.username.is_empty() {
+                    cx.view.game_text(TEXT_BOT_NAME).to_owned()
+                } else {
+                    p.username.clone()
+                };
+                Player {
+                    sel: a,
+                    team: p.team,
+                    name,
+                    color: card_color(cx, by_team, mine, p.team),
+                    bot: p.is_bot,
+                    local: self.is_me(a),
+                    level: self.selection_of(cx, a).and_then(|l| l.level).map(|l| l as u32),
+                }
             })
             .collect();
-        let colors: Vec<_> = shown.iter().map(|&a| card_color(cx, by_place, by_team, mine, team(a))).collect();
-        let players: Vec<CardPlayer<'_>> = shown
-            .iter()
-            .enumerate()
-            .map(|(i, &a)| CardPlayer {
-                sel: a,
-                name: &names[i],
-                character: self.sels[a].character.as_ref(),
-                color: colors[i],
-                team_end: order[i].1,
-            })
-            .collect();
-        let grouping = if self.setup.team_style == 2 {
-            Grouping::FreeForAll
-        } else if many_teams(&self.setup) {
-            Grouping::Teams
-        } else {
-            Grouping::Versus
-        };
         let under = find(cx, LOADOUTS[1]);
-        let ml = Self::mode_label_w(cx);
-        let vs = (grouping == Grouping::Versus).then_some(ml);
-        let row = CardRow::new(cx, under, grouping, &players, vs);
-        row.show(cx, true);
-        for (a, lo) in row.loadouts() {
-            self.fill_loadout(cx, lo, a, false);
-            cx.visit::<PerksLoadout, _>(lo, |l, cx| {
-                // at once, not after Update Character Info's 0.2 s: the cards come up whole (they showed the
-                // widget's placeholder text until then)
-                l.show_character_info(cx);
-                l.toggle_perks_display(cx, false);
-            });
+        let state = Self::state_info(cx);
+        let mode = if cx.view.controller_ref::<PMStateInfo>(state).is_some_and(|s| s.modded) {
+            custom_text::MODDED_MODE
+        } else {
+            custom_text::REPLAY_CUSTOM
+        };
+        let map = self
+            .setup
+            .map
+            .as_deref()
+            .and_then(|m| cx.view.map(m))
+            .map(|m| m.data.display_name.clone())
+            .unwrap_or_default();
+        // Keep the stage's own label, including custom and experimental tags.
+        let stage = cx.view.tree().find_in(state, "NextUpLabel");
+        let mut stage = cx.view.tree().widget(stage).text.trim_end_matches(':').to_owned();
+        let tag = cx.view.tree().find_in(state, "UI_PM_Experimental");
+        if cx.view.tree().widget(tag).shown() {
+            let name = cx.view.tree().find_in(tag, "ExperimentalLabel");
+            let label = &cx.view.tree().widget(name).text;
+            stage = format!("{stage}   /   {label}");
+        }
+        let labels = Labels { spectator: false, mode, stage: &stage, map: &map };
+        let mut row = CardRow::new(cx, under, state, &players, labels, ffa);
+        for &a in &shown {
+            let s = &self.sels[a];
+            row.pick(cx, a, s.character.as_ref().and_then(|c| c.fighter.as_deref()), &s.skin);
         }
         self.hold_perk_pictures(cx, &shown);
         // the entrance: the fighter select darkens, the scene cuts under the dark (`big_face_off_cut`), the cards
@@ -256,24 +260,13 @@ impl PreMatch {
         cx.view.delay(CardRow::CUT_S, Handler { owner: me, id: D_CARDS_CUT });
     }
 
-    /// (the port's own big matches) The cards' entrance has darkened the fighter select: the local fighter leaves
-    /// the scene, the level drops the slants (`SeqCmd::CardView`), the mode label comes in (two teams' VS between
-    /// the sides, `CardRow` places it; not free for all's or more teams' over the cards), and the perks follow
-    /// after ShowVS's Delay(2.0) PM@87518.
+    /// Drop the preview under the darkened scene. The cards already draw their own VS for two teams.
     pub(super) fn big_face_off_cut(&mut self, cx: &mut Cx<'_>) {
         if self.cards.is_none() {
             return;
         }
-        let versus = self.setup.team_style != 2 && !many_teams(&self.setup);
         let ml = Self::mode_label_w(cx);
-        cx.visit::<PMModeLabel, _>(ml, |m, cx| {
-            m.enter(cx);
-            if versus {
-                set_vis(cx, "FFAText", Vis::Collapsed);
-            } else {
-                set_vis_all(cx, &["UI_DetailedText_VS_PM", "FFAText"], Vis::Collapsed);
-            }
-        });
+        wd(cx, ml).vis = Vis::Collapsed;
         cx.scene(SceneCmd::Preview { slot: 0, spec: None });
         if self.level {
             cx.scene(SceneCmd::Sequence(SeqCmd::CardView));
@@ -282,11 +275,23 @@ impl PreMatch {
         cx.view.delay(2.0, Handler { owner: me, id: D_TO_PERKS });
     }
 
-    /// (the port's own big matches) A row card's perks shown: the player's lock.
-    pub(super) fn reveal_card(&mut self, cx: &mut Cx<'_>, a: usize) {
-        let Some(lo) = self.cards.as_ref().and_then(|r| r.loadout(a)) else { return };
-        self.fill_loadout(cx, lo, a, true);
-        cx.visit::<PerksLoadout, _>(lo, |l, cx| l.enter(cx));
+    /// Readiness can arrive while a different client is still seeing the face-off.
+    pub(super) fn card_phase(&mut self, cx: &mut Cx<'_>, picking: bool) {
+        let Some(row) = &mut self.cards else { return };
+        let title = if picking { cx.view.game_text(TEXT_SELECT_PERKS) } else { large::WAITING }.to_owned();
+        row.perk_phase(cx, picking, &title);
+        let mut ready = 0;
+        for (i, s) in self.sels.iter().enumerate() {
+            if self.setup.players[s.player].team == SPECTATOR_TEAM {
+                continue;
+            }
+            ready += usize::from(s.perks_locked);
+            row.ready(cx, i, s.perks_locked);
+        }
+        if !picking {
+            row.waiting(cx, ready);
+            row.loadout(cx, self.setup.me, &self.sels[self.setup.me].perks);
+        }
     }
 
     /// bannerSlugOf: the local player's equipped banner, another's as the server handed it
@@ -462,8 +467,8 @@ impl PreMatch {
 
 /// (the port's own big matches) The cards: the selections of every player but a spectator; in free for all in player
 /// order, else each team's together, the local player's team first (the build's 2v2 puts it on the left), then
-/// the others in team order, with whether the next card is another team's.
-pub(super) fn card_order(setup: &PreMatchSetup, sels: &[Sel]) -> Vec<(usize, bool)> {
+/// the others in team order.
+pub(super) fn card_order(setup: &PreMatchSetup, sels: &[Sel]) -> Vec<usize> {
     let team = |a: usize| setup.players[sels[a].player].team;
     let teams = setup.team_style != 2;
     let mine = setup.players.get(setup.me).map(|p| p.team);
@@ -471,7 +476,5 @@ pub(super) fn card_order(setup: &PreMatchSetup, sels: &[Sel]) -> Vec<(usize, boo
     if teams {
         shown.sort_by_key(|&a| (Some(team(a)) != mine, team(a), a));
     }
-    (0..shown.len())
-        .map(|i| (shown[i], teams && shown.get(i + 1).is_some_and(|&b| team(b) != team(shown[i]))))
-        .collect()
+    shown
 }

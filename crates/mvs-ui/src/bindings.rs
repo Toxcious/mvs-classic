@@ -57,11 +57,6 @@ fn filtered(keys: &[String], player: Option<usize>) -> Vec<String> {
     keys.iter().filter(|k| player == Some(0) || is_gamepad_key(k)).cloned().collect()
 }
 
-/// FName::LexicalLess: no case.
-fn lexical(a: &str, b: &str) -> std::cmp::Ordering {
-    a.to_lowercase().cmp(&b.to_lowercase())
-}
-
 /// The runtime bindings: per binding set (the "-P<n>" suffix) each key's actions, in the mappings' order.
 #[derive(Clone, Debug, Default)]
 pub struct Bindings {
@@ -163,6 +158,18 @@ impl Bindings {
         self.reindex();
     }
 
+    /// Replace a bound slot in place. Like RemoveActionMapping followed by AddUnique,
+    /// choosing the other slot's key leaves the action with one copy of that key.
+    pub(crate) fn replace_action_mapping(&mut self, name: &str, old: &str, key: &str) {
+        let keys = self.runtime.entry(name.to_owned()).or_default();
+        let slot = keys.iter().position(|k| k == old).unwrap_or(keys.len());
+        keys.retain(|k| k != old);
+        if !keys.iter().any(|k| k == key) {
+            keys.insert(slot, key.to_owned());
+        }
+        self.reindex();
+    }
+
     /// RemoveActionMapping: every equal entry.
     pub fn remove_action_mapping(&mut self, name: &str, key: &str) {
         if let Some(keys) = self.runtime.get_mut(name) {
@@ -171,11 +178,11 @@ impl Bindings {
         }
     }
 
-    /// SaveKeyMappings sorts ActionMappings (action name, then key name) before it writes the ini; the ini itself is
-    /// not kept (LoadInputBindings replaces every "-P" mapping at start-up).
+    /// Deviation: SaveKeyMappings sorts by name. Group by device instead so the binding
+    /// clicked as Alternate stays there even when its key sorts before the primary.
     pub fn save_key_mappings(&mut self) {
         for keys in self.runtime.values_mut() {
-            keys.sort_by(|a, b| lexical(a, b));
+            keys.sort_by_key(|key| !is_gamepad_key(key));
         }
         self.reindex();
     }
@@ -200,14 +207,15 @@ impl Bindings {
         out
     }
 
-    /// SaveInputBindings: InputBindingsSaveGame PopulateFromRuntime (GetActionMappingByName per "-P" name): the
-    /// mappings the settings file keeps.
+    /// Deviation: PopulateFromRuntime reads GetActionMappingByName last key first.
+    /// Keep keyboard before pad in the save, without reversing either device's pair.
     pub fn save_input_bindings(&self) -> IndexMap<String, Vec<String>> {
         self.runtime
-            .keys()
-            .map(|name| {
-                let keys: Vec<String> = self.mapping_by_name(name).map(str::to_owned).collect();
-                (name.clone(), filtered(&keys, player_of(name)))
+            .iter()
+            .map(|(name, keys)| {
+                let mut keys = filtered(keys, player_of(name));
+                keys.sort_by_key(|k| is_gamepad_key(k));
+                (name.clone(), keys)
             })
             .collect()
     }
@@ -287,7 +295,6 @@ mod tests {
         assert_eq!(b.actions_of("L", 0), ["Attack"]);
         assert!(b.actions_of("J", 0).is_empty());
         let saved = b.save_input_bindings();
-        // (sorted: Gamepad_FaceButton_Left before L; the save is GetActionMappingByName's, last first)
         assert_eq!(saved["Attack-P0"], ["L", "Gamepad_FaceButton_Left"]);
         let c = Bindings::load(&defaults(), Some(&saved));
         assert_eq!(c.actions_of("L", 0), ["Attack"]);

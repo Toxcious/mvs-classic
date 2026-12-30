@@ -1,16 +1,5 @@
-//! (the port's own) The custom game browser (modal id `customGames`, from the
-//! PLAY screen's Join Lobby card and the home screen's CUSTOM GAMES). The build lists no custom lobbies (its custom
-//! games are joined by invitation), so the screen is drawn on the trees of build screens it looks like: the lobby
-//! screen's page (WBP_CustomGame: its header, the team area's scroll box as the list, its bottom row of buttons; the
-//! settings column and the teams left out). The orange button makes a new lobby. The look is the Replays screen's
-//! (list_look.rs): the header with its accent strip on a navy banner of its own, rows on a card of the lobby's first
-//! map's picture.
-//!
-//! The public lobbies of the backends: a search is `OnlineCmd::Browse` and its answer the next frames' `OnlineView.browse`
-//! (the program clears it when it runs the command); a row is UI_MatchHistoryEntry's on its card (the host's icon, the
-//! lobby's name, its mode and maps, the players and the backend's tag), and joins as a pasted code does (the carry's
-//! pending join, then the custom game page).
-//! A search with no lobby shows the port's own line (`status_line`), whatever the reason; the reason goes to the log.
+//! Classic's public custom games browser. WBP_CustomGame supplies the header, scroll area and buttons.
+//! UI_MatchHistoryEntry holds each room. Joining a row follows the same path as entering its code.
 
 use std::any::Any;
 
@@ -28,10 +17,10 @@ use super::nav::{GlobalNav, live};
 use super::social::SocialPanel;
 use crate::bundle::Rgba;
 use crate::menu::controller::{Controller, Cx, Handler};
-use crate::menu::custom_text;
+use crate::menu::custom_text::{self, browser as words};
 use crate::menu::hydra::picture_name;
-use crate::menu::list_look::{self, ACCENT, BODY_FACE, CREAM, CREAM_DIM, STATUS_FACE};
-use crate::menu::list_look::{add, block, fit, label, lean_row, mark_card, row_card, set, sized};
+use crate::menu::list_look::{self, ACCENT, BODY_FACE, CREAM, CREAM_DIM, TITLE_FACE};
+use crate::menu::list_look::{add, block, fit, label, lean_row, mark_card, plain, row_card, set, sized};
 use crate::menu::lobby;
 use crate::menu::manager::{Manager, Modal};
 use crate::menu::online::{BrowseAnswer, BrowseNote, BrowsedGame, OnlineCmd, OnlineLine};
@@ -41,6 +30,7 @@ use crate::menu::pictures::map_pictures;
 use crate::menu::view::MenuView;
 use crate::slate::{HAlign, Justify, Margin, VAlign, Vis, WidgetId};
 use mvs_net::backend::BackendKind;
+use mvs_net::service::api::BrowseWhy;
 use mvs_protocol::lobby_listing::ListingState;
 use mvs_protocol::lobby_rules::LobbyStyle;
 
@@ -48,7 +38,6 @@ use mvs_protocol::lobby_rules::LobbyStyle;
 mod texts {
     pub const TITLE: &str = "32F116FE401FD7FA44F89C8092021B79"; // CUSTOM GAMES
     pub const SEARCHING: &str = "EB42CDE54D3512A10657468E2200EF9D"; // Searching
-    pub const IN_GAME: &str = "1DC94E7D4A7CF17468D703A175F5D949"; // in game
     pub const JOIN_CODE: &str = "D55C2EE74ADE85593595F5AA556BEDB2"; // Join Lobby (the code box's title)
     /// The history row's Free For All mode name (ETeamStyle's; the lobby's Versus is the port's own word).
     pub const MODE_FFA: &str = "0ABB0A3F43B89BD6A9FB1E8029AF6935";
@@ -62,25 +51,24 @@ const AUTO_REFRESH_S: f64 = 5.0;
 const HEADER_MORE: f64 = 40.0;
 const SEARCH_REST_S: f64 = 2.0;
 /// A row: its height, the strip on its left, the room inside its edges, the gap under it.
-const ROW_H: f64 = 150.0;
+const ROW_H: f64 = 154.0;
 const STRIP_W: f64 = 10.0;
 const ROW_PAD: f64 = 26.0;
-const ROW_GAP: f64 = 14.0;
+const ROW_GAP: f64 = 19.0;
 /// The host's icon (the tree's portrait, square).
 const ICON: f64 = 104.0;
-/// The right-hand column (the players and the backend's tag).
-const RIGHT_W: f64 = 260.0;
+const SEATS_W: f64 = 172.0;
+const RIGHT_W: f64 = 400.0;
+const END_PAD: f64 = 20.0;
 /// A row's focus frame is this much bigger on each side than its card; the room the list leaves for it.
 const FOCUS_OUT: f64 = 8.0;
 const FOCUS_ROOM: f64 = 25.0;
 /// Between the mode and the map (spaces, the user's choice).
 const MODE_SEP: &str = "     ";
 const NAME_FONT: f64 = 46.0;
-const MODE_FONT: f64 = 26.0;
-const RIGHT_FONT: f64 = 48.0;
-const TAG_FONT: f64 = 22.0;
-/// A row that cannot be joined.
-const FADED: f64 = 0.45;
+const MODE_FONT: f64 = 23.0;
+const STATUS_FONT: f64 = 30.0;
+const TAG_FONT: f64 = 19.0;
 /// The strip of a row that cannot be joined (a joinable one's is the accent).
 const DIM_STRIP: Rgba = [0.3, 0.33, 0.38, 1.0];
 /// REFRESH's word: DT_ModifierGlossary row 17's name (the Refresh modifier), the build's only plain "Refresh".
@@ -99,17 +87,9 @@ const LEFT_OUT: [&str; 7] = [
 ];
 /// The buttons are the page's BACK's size, TOP_W wide.
 const TOP_W: f64 = 400.0;
-/// Deviation: the port's own words (the build has no such strings): the code box's button and the orange button that
-/// makes a lobby.
-const CODE_TEXT: &str = "ENTER ROOM CODE";
-const CREATE_TEXT: &str = "CREATE LOBBY";
-/// The gap between the list's foot and CREATE LOBBY's row: the last row never runs under the button.
-const BUTTON_GAP: f64 = 40.0;
-/// The list's share of the page's column (the tree's).
+/// Leave five complete rows and room for the last focus outline above the footer.
+const BUTTON_GAP: f64 = 80.0;
 const LIST_FILL: f64 = 3.0;
-/// The list's lines while there are no rows: the status in the header's face, a hint under it.
-const STATUS_FONT: f64 = 40.0;
-const HINT_FONT: f64 = 28.0;
 
 /// The online line (online_line.rs), while something is wrong: bottom left of the page under the header's icon, its
 /// foot level with CREATE LOBBY's.
@@ -148,45 +128,294 @@ struct Row {
     name_text: WidgetId,
     mode_text: WidgetId,
     right_text: WidgetId,
+    arrow: WidgetId,
     tag_text: WidgetId,
     /// The shade over the card's picture.
     shade: WidgetId,
 }
 
-/// Whether a lobby can be joined now, and the right-hand text that says so (rowState).
-fn row_state(cx: &Cx<'_>, g: &BrowsedGame) -> (bool, String) {
-    let l = &g.listing;
-    if l.compat != cx.view.session.online.compat {
-        return (false, l.app.clone());
-    }
-    if l.state == ListingState::Match {
-        return (false, cx.view.game_text(texts::IN_GAME).to_string());
-    }
-    let full = l.players >= l.slots || g.members >= g.max;
-    (!full, format!("{}/{}", l.players, l.slots))
+/// A lobby's player slots and the backend's member limit both have to allow a join.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Availability {
+    Open,
+    Full,
+    Playing,
+    Incompatible,
 }
 
-/// The status line of an answer without lobbies: its reason's words (worded in online_text.rs)
-/// with the first letter upper-cased (`toLocaleUpperCase`); '' when the answer has no reason.
-fn browse_line(why: &BrowseNote) -> String {
-    let text = crate::menu::online_text::browse_text(why);
-    let mut cs = text.chars();
-    match cs.next() {
-        Some(c) => c.to_uppercase().chain(cs).collect(),
-        None => text,
+impl Availability {
+    fn of(g: &BrowsedGame, compat: &str) -> Self {
+        let l = &g.listing;
+        if l.compat != compat {
+            Self::Incompatible
+        } else if l.state == ListingState::Match {
+            Self::Playing
+        } else if l.players >= l.slots || g.members >= g.max {
+            Self::Full
+        } else {
+            Self::Open
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Open => words::OPEN,
+            Self::Full => words::FULL,
+            Self::Playing => words::IN_MATCH,
+            Self::Incompatible => words::MISMATCH,
+        }
     }
 }
 
-/// The list's line for an answer without lobbies: the port's own line only; a reason (`browse_line`) goes to the
-/// log.
-// Deviation: not the build's Game string "None" {0D4B15CE} when a search finds no lobby, nor the search's reason; the
-// beta has no custom game browser, so the line is the port's own and the reason is not shown.
-fn status_line(why: &BrowseNote) -> String {
-    let line = browse_line(why);
-    if !line.is_empty() {
-        eprintln!("menu: custom games: {line}");
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Page {
+    Searching,
+    Empty,
+    Failed(&'static str),
+    Rooms { open: usize, partial: bool },
+}
+
+impl Page {
+    fn answer(why: &BrowseNote, rows: &[Row]) -> Self {
+        if !rows.is_empty() {
+            let open = rows.iter().filter(|r| r.joinable).count();
+            return Self::Rooms { open, partial: !matches!(why, BrowseNote::Net(BrowseWhy::All)) };
+        }
+        match why {
+            BrowseNote::Net(BrowseWhy::All) => Self::Empty,
+            BrowseNote::NoAnswer => Self::Failed(words::TIMEOUT),
+            BrowseNote::NoApp | BrowseNote::Net(BrowseWhy::Offline { .. }) => Self::Failed(words::OFFLINE),
+            BrowseNote::Net(_) => Self::Failed(words::RETRY),
+        }
     }
-    custom_text::BROWSE_EMPTY.to_string()
+
+    fn footer(self) -> &'static str {
+        match self {
+            Self::Rooms { partial: false, .. } => words::AUTO_REFRESH,
+            Self::Rooms { partial: true, .. } => words::PARTIAL,
+            Self::Failed(_) => words::AUTO_RETRY,
+            _ => "",
+        }
+    }
+}
+
+fn picture(cx: &mut Cx<'_>, tex: &str, w: f64, h: f64) -> WidgetId {
+    let image = plain(cx, "Image", tex);
+    set(cx, image, |x| {
+        x.tex = Some(tex.into());
+        x.brush_w = w;
+        x.brush_h = h;
+        x.color = [1.0; 4];
+        x.brush_tint = [1.0; 4];
+        x.v_align = VAlign::Center;
+        x.h_align = HAlign::Center;
+    });
+    image
+}
+
+/// The same fixed widths in the heading and in each room. The name takes the extra space on wide screens.
+fn column(cx: &mut Cx<'_>, parent: WidgetId, child: WidgetId, width: f64) -> WidgetId {
+    let cell = sized(cx, "LobbyColumn", width, f64::NAN);
+    set(cx, cell, |x| x.v_align = VAlign::Center);
+    set(cx, child, |x| {
+        x.h_align = HAlign::Center;
+        x.v_align = VAlign::Center;
+    });
+    add(cx, cell, child);
+    add(cx, parent, cell);
+    cell
+}
+
+const TREE: &str = "MapBG_TreeFort";
+const TROPHY: &str = "MapBG_TrophyRoom";
+const SKY: &str = "MapBG_M011";
+const CAVE: &str = "MapBG_Batcave";
+const MUTED: Rgba = [0.40, 0.53, 0.62, 1.0];
+const MAP_SHADE: Rgba = [0.002, 0.008, 0.028, 0.25];
+
+/// The menu's LeftMask fades out halfway across the image. Start its mirror under the seat count
+/// so the lightest stages still have a dark field behind both right-hand columns.
+fn row_contrast(cx: &mut Cx<'_>, card: WidgetId) {
+    let ink = [0.002, 0.008, 0.028, 0.91];
+    for (right, width) in [(false, 236.0), (true, SEATS_W + RIGHT_W + END_PAD)] {
+        let line = plain(cx, "HorizontalBox", "LobbyContrast");
+        let edge = sized(cx, "LobbyEnd", width, 1.0);
+        let fill = block(cx, "LobbyInk", ink);
+        add(cx, edge, fill);
+        add(cx, line, edge);
+        let fade = picture(cx, "MI_GradientMask_Vertical_LtoR", 1.0, 1.0);
+        set(cx, fade, |x| {
+            x.fill = 1.0;
+            x.h_align = HAlign::Fill;
+            x.v_align = VAlign::Fill;
+            x.color = ink;
+            if right {
+                x.transform.scale[0] = -1.0;
+                x.pad.l = 640.0;
+            }
+        });
+        MenuView::add_child(cx, line, fade, right.then_some(0));
+        add(cx, card, line);
+    }
+}
+
+#[derive(Debug)]
+struct PageWidgets {
+    heading: WidgetId,
+    count: WidgetId,
+    footer: WidgetId,
+    foot_text: WidgetId,
+    hint: WidgetId,
+    frame: WidgetId,
+    stage: WidgetId,
+    icon: WidgetId,
+}
+
+impl PageWidgets {
+    fn new(cx: &mut Cx<'_>) -> Self {
+        let accent = palette_entry(cx, ACCENT);
+        let heading = plain(cx, "HorizontalBox", "PublicLobbies");
+        let text = label(cx, "LobbyListTitle", TITLE_FACE, 24.0, CREAM);
+        set(cx, text, |x| {
+            x.text = words::PUBLIC.into();
+            x.v_align = VAlign::Center;
+            x.pad.l = 10.0;
+        });
+        add(cx, heading, text);
+        let count = label(cx, "OpenLobbies", TITLE_FACE, 24.0, accent);
+        set(cx, count, |x| {
+            x.pad.l = 16.0;
+            x.v_align = VAlign::Center;
+        });
+        add(cx, heading, count);
+        let spacer = sized(cx, "LobbyRule", 1.0, 3.0);
+        set(cx, spacer, |x| {
+            x.fill = 1.0;
+            x.v_align = VAlign::Center;
+            x.pad = Margin { l: 32.0, r: 32.0, ..Margin::default() };
+        });
+        let rule = block(cx, "LobbyRuleFill", [0.04, 0.06, 0.1, 1.0]);
+        add(cx, spacer, rule);
+        add(cx, heading, spacer);
+        for (caption, width) in [(words::SEATS, SEATS_W), (words::STATUS, RIGHT_W)] {
+            let label = label(cx, "LobbyHeading", TITLE_FACE, 24.0, MUTED);
+            wd(cx, label).text = caption.into();
+            column(cx, heading, label, width);
+        }
+        let header = sized(cx, "LobbyListHeading", f64::NAN, 68.0);
+        wd(cx, heading).pad.r = END_PAD;
+        add(cx, header, heading);
+        let parent = find(cx, "VerticalBox_0");
+        MenuView::add_child(cx, parent, header, Some(0));
+
+        let footer = plain(cx, "HorizontalBox", "RefreshNote");
+        let spin = picture(cx, "ui_icons_spinner", 32.0, 32.0);
+        wd(cx, spin).opacity = 0.72;
+        add(cx, footer, spin);
+        let foot_text = label(cx, "RefreshText", BODY_FACE, 26.0, MUTED);
+        set(cx, foot_text, |x| {
+            x.pad.l = 16.0;
+            x.v_align = VAlign::Center;
+        });
+        add(cx, footer, foot_text);
+        set(cx, footer, |x| {
+            x.h_align = HAlign::Left;
+            x.v_align = VAlign::Bottom;
+            x.pad = Margin { l: 214.0, b: 64.0, ..Margin::default() };
+        });
+        let overlay = find(cx, "Overlay_128");
+        add(cx, overlay, footer);
+
+        let area = find(cx, "Overlay_87");
+        let title = find(cx, "ErrorInfoText");
+        set(cx, title, |x| {
+            x.typeface = Some("Norms-ExtraBoldItalic".into());
+            x.font_size = 61.0;
+            x.color = CREAM;
+            x.shadow_color = [0.003, 0.005, 0.017, 1.0];
+            x.shadow_offset = [0.0, 6.0];
+            x.letter_spacing = -30.0;
+            x.justify = Justify::Center;
+            x.h_align = HAlign::Center;
+            x.v_align = VAlign::Center;
+            x.transform.translation[1] = 145.0;
+        });
+        let hint = label(cx, "CustomGamesEmptyHint", BODY_FACE, 31.0, [0.69, 0.77, 0.84, 1.0]);
+        set(cx, hint, |x| {
+            x.justify = Justify::Center;
+            x.h_align = HAlign::Center;
+            x.v_align = VAlign::Center;
+            x.transform.translation[1] = 240.0;
+        });
+        add(cx, area, hint);
+
+        let art = plain(cx, "Overlay", "LobbySearchArt");
+        set(cx, art, |x| {
+            x.h_align = HAlign::Center;
+            x.v_align = VAlign::Center;
+            x.transform.translation[1] = -110.0;
+        });
+        for (map, side) in [(TREE, -1.0), (TROPHY, 1.0)] {
+            let (card, _) = map_card(cx, art, map, 376.0, 214.0, 5.0);
+            set(cx, card, |x| {
+                x.transform.translation = [290.0 * side, 24.0];
+                x.transform.angle = 8.0 * side;
+                x.opacity = 0.7;
+            });
+        }
+        let (frame, stage) = map_card(cx, art, SKY, 476.0, 278.0, 8.0);
+        let icon = picture(cx, "ui_icons_search", 178.0, 178.0);
+        add(cx, art, icon);
+        MenuView::add_child(cx, area, art, Some(0));
+        Self { heading: header, count, footer, foot_text, hint, frame, stage, icon }
+    }
+
+    fn show(&self, cx: &mut Cx<'_>, page: Page) {
+        let list = matches!(page, Page::Rooms { .. });
+        let area = find(cx, "Overlay_87");
+        let scroll = CustomGameBrowser::scroll(cx);
+        wd(cx, self.heading).vis = if list { Vis::HitTestInvisible } else { Vis::Collapsed };
+        wd(cx, scroll).vis = if list { Vis::Visible } else { Vis::Collapsed };
+        wd(cx, area).vis = if list { Vis::Collapsed } else { Vis::HitTestInvisible };
+        wd(cx, area).fill = if list { 0.0 } else { LIST_FILL };
+        wd(cx, self.foot_text).text = page.footer().into();
+        let (title, hint) = match page {
+            Page::Rooms { open, .. } => {
+                wd(cx, self.count).text = words::open_count(open);
+                return;
+            }
+            Page::Searching => (cx.view.game_text(texts::SEARCHING).to_string(), ""),
+            Page::Empty => (words::EMPTY.to_string(), words::EMPTY_ACTION),
+            Page::Failed(hint) => (words::FAILED.to_string(), hint),
+        };
+        let t = find(cx, "ErrorInfoText");
+        wd(cx, t).text = title;
+        wd(cx, self.hint).text = hint.into();
+        let failed = matches!(page, Page::Failed(_));
+        wd(cx, self.frame).brush_color = if failed { [1.0, 0.59, 0.017, 1.0] } else { CREAM };
+        wd(cx, self.stage).tex = Some(if failed { CAVE } else { SKY }.into());
+        set(cx, self.icon, |x| {
+            x.tex = Some(if failed { "ui_icons_warning" } else { "ui_icons_search" }.into());
+            x.transform.scale = [if failed { 0.9 } else { 1.0 }; 2];
+        });
+    }
+}
+
+fn map_card(cx: &mut Cx<'_>, art: WidgetId, map: &str, w: f64, h: f64, border: f64) -> (WidgetId, WidgetId) {
+    let card = block(cx, "MapFrame", [0.13, 0.47, 0.60, 1.0]);
+    set(cx, card, |x| {
+        x.h_align = HAlign::Center;
+        x.v_align = VAlign::Center;
+        x.transform.shear = [-list_look::ROW_SLANT, 0.0];
+    });
+    let image = picture(cx, map, w - 2.0 * border, h - 2.0 * border);
+    set(cx, image, |x| {
+        x.pad = Margin { l: border, t: border, r: border, b: border };
+        x.color = [0.19, 0.25, 0.39, 1.0];
+    });
+    add(cx, card, image);
+    add(cx, art, card);
+    (card, image)
 }
 
 #[derive(Debug)]
@@ -204,8 +433,9 @@ pub struct CustomGameBrowser {
     asked: u32,
     /// The online line, made at the first show.
     online_line: Option<LineWidget>,
-    /// The empty list's hint.
-    hint: Option<WidgetId>,
+    page: Page,
+    widgets: Option<PageWidgets>,
+    focus_retry: bool,
 }
 
 impl CustomGameBrowser {
@@ -221,7 +451,9 @@ impl CustomGameBrowser {
             focused_code: String::new(),
             asked: 0,
             online_line: None,
-            hint: None,
+            page: Page::Searching,
+            widgets: None,
+            focus_retry: false,
         })
     }
 
@@ -245,6 +477,9 @@ impl CustomGameBrowser {
         let mut props = cx.view.tree().props(back).clone();
         if let serde_json::Value::Object(o) = &mut props {
             o.insert("buttonLabel".into(), json!({ "CultureInvariantString": label }));
+            if click == H_REFRESH {
+                o.insert("icon".into(), json!("ui_icons_spinner"));
+            }
             for (k, v) in o.clone() {
                 cx.view.tree_mut().set_prop(w, &k, v);
             }
@@ -266,76 +501,63 @@ impl CustomGameBrowser {
         w
     }
 
-    /// The list's lines while it has no rows (the lobby page's error line, a hint under it while `hint`), in the list's
-    /// place: '' hides them.
-    fn status(&mut self, cx: &mut Cx<'_>, line: &str, hint: bool) {
-        let t = find(cx, "ErrorInfoText");
-        set(cx, t, |w| {
-            w.typeface = Some(STATUS_FACE.to_string());
-            w.font_size = STATUS_FONT;
-            w.color = CREAM;
-            w.justify = Justify::Center;
-            w.h_align = HAlign::Center;
-            w.v_align = VAlign::Center;
-            w.text = line.to_string();
-            w.vis = if line.is_empty() { Vis::Collapsed } else { Vis::HitTestInvisible };
-        });
-        if self.hint.is_none()
-            && let Some(parent) = cx.view.tree().widget(t).parent
-        {
-            let h = label(cx, "CustomGamesEmptyHint", BODY_FACE, HINT_FONT, CREAM_DIM);
-            set(cx, h, |x| {
-                x.text = custom_text::BROWSE_EMPTY_HINT.to_string();
-                x.justify = Justify::Center;
-                x.h_align = HAlign::Center;
-                x.v_align = VAlign::Center;
-                x.pad = Margin { t: STATUS_FONT * 2.6, ..Margin::default() };
-            });
-            add(cx, parent, h);
-            self.hint = Some(h);
-        }
-        if let Some(h) = self.hint {
-            let on = hint && !line.is_empty();
-            set(cx, h, |x| x.vis = if on { Vis::HitTestInvisible } else { Vis::Collapsed });
-        }
-        // (the lines take the list's share of the column while they show)
-        let b = find(cx, "Overlay_87");
-        set(cx, b, |x| x.fill = if line.is_empty() { 0.0 } else { LIST_FILL });
-        let s = Self::scroll(cx);
-        set(cx, s, |x| x.vis = if line.is_empty() { Vis::Visible } else { Vis::Collapsed });
+    fn status(&mut self, cx: &mut Cx<'_>, page: Page) {
+        self.page = page;
+        self.widgets.get_or_insert_with(|| PageWidgets::new(cx)).show(cx, page);
     }
 
-    /// One search, unless one is out or the last one is younger than SEARCH_REST_S; the next automatic one is set
-    /// from its answer.
-    fn search(&mut self, cx: &mut Cx<'_>) {
+    /// Keep the last answer in place during automatic searches. A manual retry gets immediate feedback.
+    fn search(&mut self, cx: &mut Cx<'_>, manual: bool) {
         let now = cx.now();
         if !self.shown || self.searching || now - self.searched_at < SEARCH_REST_S {
             return;
         }
         self.searching = true;
+        self.searched_at = now;
         if let Some(r) = self.refresh_button {
             let i = Self::button_interactor(cx, r);
             interactor::set_interactable(cx, i, false);
         }
-        if self.rows.is_empty() {
-            let searching = cx.view.game_text(texts::SEARCHING).to_string();
-            self.status(cx, &searching, false);
+        if self.rows.is_empty() && (manual || self.asked == 0) {
+            self.status(cx, Page::Searching);
+            cx.view.hold_pictures(PICTURES, [TREE, TROPHY, SKY]);
         }
         self.asked += 1;
+        // A click or auto-refresh runs before this frame's tick. The hub receives Browse after
+        // the frame, so its previous answer must not finish the new request in take_answer.
+        cx.view.session.online.browse = None;
         cx.online(OnlineCmd::Browse);
     }
 
-    /// The answer of the search out: drawn, then the rest of the REFRESH button and the next automatic search.
+    fn allow_refresh(&self, cx: &mut Cx<'_>) {
+        if let Some(r) = self.refresh_button {
+            let i = Self::button_interactor(cx, r);
+            interactor::set_interactable(cx, i, true);
+            if self.focus_retry && cx.view.manager.get_current_context(0) == self.base.context {
+                let focus = cx.view.manager.get_currently_focused(0);
+                let create = Self::button_interactor(cx, find(cx, "Btn_StartMatch"));
+                if focus.is_none() || focus == Some(create) {
+                    set_focused(cx, i, false);
+                }
+            }
+        }
+    }
+
     fn take_answer(&mut self, cx: &mut Cx<'_>) {
         if !self.shown || !self.searching {
             return;
         }
-        let Some(a) = cx.view.session.online.browse.clone() else { return };
+        let Some(a) = cx.view.session.online.browse.take() else { return };
         self.searching = false;
-        self.searched_at = cx.now();
         self.draw(cx, &a);
         let me = cx.w;
-        cx.view.delay(SEARCH_REST_S, Handler { owner: me, id: R_REST });
+        // A timeout has already outlasted the two-second rate limit.
+        let rest = SEARCH_REST_S - (cx.now() - self.searched_at);
+        if rest > 0.0 {
+            cx.view.delay(rest, Handler { owner: me, id: R_REST });
+        } else {
+            self.allow_refresh(cx);
+        }
         cx.view.delay(AUTO_REFRESH_S, Handler { owner: me, id: R_AUTO + self.asked });
     }
 
@@ -347,30 +569,27 @@ impl CustomGameBrowser {
         for r in std::mem::take(&mut self.rows) {
             MenuView::discard(cx, r.entry);
         }
-        let mut states: Vec<(&BrowsedGame, bool, String)> = a
-            .games
-            .iter()
-            .map(|g| {
-                let (j, right) = row_state(cx, g);
-                (g, j, right)
-            })
-            .collect();
+        let mut states: Vec<_> =
+            a.games.iter().map(|g| (g, Availability::of(g, &cx.view.session.online.compat))).collect();
         // joinable first, then the more humans, then the name (Unverified: localeCompare as a case-folded compare)
         states.sort_by(|x, y| {
-            y.1.cmp(&x.1).then(y.0.listing.humans.cmp(&x.0.listing.humans)).then_with(|| {
-                x.0.listing
-                    .title
-                    .as_ref()
-                    .unwrap_or(&x.0.listing.name)
-                    .to_lowercase()
-                    .cmp(&y.0.listing.title.as_ref().unwrap_or(&y.0.listing.name).to_lowercase())
-            })
+            (y.1 == Availability::Open)
+                .cmp(&(x.1 == Availability::Open))
+                .then(y.0.listing.humans.cmp(&x.0.listing.humans))
+                .then_with(|| {
+                    x.0.listing
+                        .title
+                        .as_ref()
+                        .unwrap_or(&x.0.listing.name)
+                        .to_lowercase()
+                        .cmp(&y.0.listing.title.as_ref().unwrap_or(&y.0.listing.name).to_lowercase())
+                })
         });
         let mut pictures: Vec<String> = Vec::new();
         let mut maps: Vec<&str> = Vec::new();
         let accent = palette_entry(cx, ACCENT);
-        for (i, (g, joinable, right)) in states.iter().enumerate() {
-            let (row, portrait) = self.add_row(cx, i, g, *joinable, right, accent);
+        for (i, (g, availability)) in states.into_iter().enumerate() {
+            let (row, portrait) = self.add_row(cx, i, g, availability, accent);
             self.rows.push(row);
             pictures.extend(portrait);
             if let Some(m) = g.listing.maps.first().filter(|m| !m.is_empty()) {
@@ -379,14 +598,33 @@ impl CustomGameBrowser {
         }
         // (the portraits' and maps' pictures, held while the screen is up)
         pictures.extend(map_pictures(cx.view, &maps).into_iter().flatten());
-        cx.view.hold_pictures(PICTURES, pictures.iter().map(String::as_str));
-        if !self.rows.is_empty() {
-            self.status(cx, "", false);
-        } else {
-            self.status(cx, &status_line(&a.why), true);
+        let page = Page::answer(&a.why, &self.rows);
+        if self.rows.is_empty() {
+            let front = if page == Page::Empty { SKY } else { CAVE };
+            pictures.extend([TREE, TROPHY, front].map(String::from));
         }
+        cx.view.hold_pictures(PICTURES, pictures.iter().map(String::as_str));
+        if !matches!(a.why, BrowseNote::Net(BrowseWhy::All)) {
+            eprintln!("menu: custom games: {}", crate::menu::online_text::browse_text(&a.why));
+        }
+        let create = Self::button_interactor(cx, find(cx, "Btn_StartMatch"));
+        let refresh = self.refresh_button.map(|b| Self::button_interactor(cx, b));
+        let can_refocus = cx.view.manager.get_current_context(0) == self.base.context;
+        // Don't interrupt someone typing a room code, or pull focus off their choice on every automatic retry.
+        self.focus_retry = can_refocus
+            && matches!(page, Page::Failed(_))
+            && !matches!(self.page, Page::Failed(_))
+            && (had_row_focus || focused.is_none() || focused == Some(create) || focused == refresh);
+        let became_empty = page == Page::Empty && self.page != Page::Empty;
+        self.status(cx, page);
         let ctx = self.base.context.clone();
         self.update_context(cx, &ctx);
+        if !can_refocus {
+            return;
+        }
+        if became_empty && (focused == refresh || focused.is_none()) {
+            set_focused(cx, create, false);
+        }
         if !had_row_focus {
             return;
         }
@@ -396,7 +634,7 @@ impl CustomGameBrowser {
             .find(|r| r.code == self.focused_code && r.joinable)
             .or_else(|| self.rows.iter().find(|r| r.joinable))
             .map(|r| r.interactor);
-        let target = again.unwrap_or_else(|| Self::button_interactor(cx, find(cx, "Btn_StartMatch")));
+        let target = again.unwrap_or(create);
         set_focused(cx, target, false);
     }
 
@@ -407,10 +645,10 @@ impl CustomGameBrowser {
         cx: &mut Cx<'_>,
         index: usize,
         g: &BrowsedGame,
-        joinable: bool,
-        right: &str,
+        availability: Availability,
         accent: Rgba,
     ) -> (Row, Option<String>) {
+        let joinable = availability == Availability::Open;
         let l = &g.listing;
         let w = MenuView::create(cx, "UI_MatchHistoryEntry");
         let tree = cx.view.tree();
@@ -432,6 +670,12 @@ impl CustomGameBrowser {
         let map = l.maps.first().and_then(|m| cx.view.map(m));
         let tex = map.as_ref().map(|m| m.data.texture.clone()).filter(|t| !t.is_empty());
         let (card, shade) = row_card(cx, frame, "LobbyCard", tex);
+
+        row_contrast(cx, card);
+        wd(cx, shade).brush_color = if joinable { MAP_SHADE } else { list_look::SHADE };
+        if !joinable {
+            wd(cx, card).opacity = 0.58;
+        }
 
         // the strip first in the row: the accent, a row that cannot be joined dim
         let strip = sized(cx, "LobbyStrip", STRIP_W, ROW_H);
@@ -472,7 +716,7 @@ impl CustomGameBrowser {
         set(cx, name_text, |x| {
             x.text = l.title.clone().unwrap_or_else(|| l.name.clone());
             x.font_size = NAME_FONT;
-            x.color = CREAM;
+            x.color = if joinable { CREAM } else { MUTED };
         });
         // (a long name shrinks to the column's width)
         let fitted = fit(cx, name_text);
@@ -489,50 +733,77 @@ impl CustomGameBrowser {
         set(cx, mode_text, |x| {
             x.text = line.join(MODE_SEP);
             x.font_size = MODE_FONT;
-            x.color = CREAM_DIM;
+            x.color = if joinable { CREAM_DIM } else { MUTED };
         });
 
-        // the players (or why the lobby cannot be joined) over the backend's tag, at the right
-        let right_box = sized(cx, "LobbyRight", RIGHT_W, f64::NAN);
-        set(cx, right_box, |x| {
-            x.v_align = VAlign::Center;
-            x.pad = Margin { l: ROW_PAD, t: 0.0, r: ROW_PAD, b: 0.0 };
-        });
-        add(cx, hb, right_box);
-        cx.view.tree_mut().insert(right_box, right_col, None);
+        let fitted = fit(cx, mode_text);
+        cx.view.tree_mut().insert(text_col, fitted, None);
+
+        // Keep the seat count visible even when the room cannot be entered.
+        let seats = label(cx, "LobbySeats", TITLE_FACE, NAME_FONT, if joinable { CREAM } else { MUTED });
+        wd(cx, seats).text = format!("{}/{}", l.players, l.slots);
+        let seats_box = column(cx, hb, seats, SEATS_W);
+
+        let right_box = column(cx, hb, right_col, RIGHT_W);
+        wd(cx, right_box).pad.r = END_PAD;
         set(cx, right_col, |x| {
             x.vis = Vis::HitTestInvisible;
-            x.h_align = HAlign::Right;
-            x.v_align = VAlign::Center;
             x.pad = Margin::default();
         });
-        cx.view.tree_mut().insert(right_col, right_text, Some(0));
+        let status = plain(cx, "HorizontalBox", "LobbyStatus");
+        wd(cx, status).h_align = HAlign::Center;
+        MenuView::add_child(cx, right_col, status, Some(0));
+        if !joinable {
+            let lock = picture(cx, "ui_icons_locked", 36.0, 36.0);
+            wd(cx, lock).pad.r = 12.0;
+            wd(cx, lock).opacity = 0.75;
+            add(cx, status, lock);
+        }
+        cx.view.tree_mut().insert(status, right_text, None);
         set(cx, right_text, |x| {
-            x.text = right.to_string();
-            x.font_size = RIGHT_FONT;
-            x.color = CREAM;
-            x.h_align = HAlign::Right;
-            x.justify = Justify::Right;
+            x.text = availability.label().into();
+            x.typeface = Some(TITLE_FACE.into());
+            x.font_size = STATUS_FONT;
+            x.color = if joinable { accent } else { [0.66, 0.74, 0.79, 1.0] };
+            x.v_align = VAlign::Center;
+            x.justify = Justify::Center;
         });
-        // the backend's tag: Spectate_VictoryTextHeader, the small line the history row has over its result
-        let tag = g.backend.map(|b| match b {
-            BackendKind::Relay => custom_text::BACKEND_RELAY,
-            BackendKind::Epic => custom_text::BACKEND_EPIC,
-            BackendKind::Lan => custom_text::BACKEND_LAN,
-        });
-        cx.view.tree_mut().insert(right_col, tag_text, None);
+        let arrow = picture(cx, "ui_icons_arrowdouble", 36.0, 36.0);
+        wd(cx, arrow).pad.l = 12.0;
+        wd(cx, arrow).vis = Vis::Collapsed;
+        add(cx, status, arrow);
+
+        let mut tag = g
+            .backend
+            .map(|b| match b {
+                BackendKind::Relay => custom_text::BACKEND_RELAY,
+                BackendKind::Epic => custom_text::BACKEND_EPIC,
+                BackendKind::Lan => custom_text::BACKEND_LAN,
+            })
+            .unwrap_or_default()
+            .to_string();
+        if availability == Availability::Incompatible && !l.app.is_empty() {
+            if !tag.is_empty() {
+                tag.push_str("  •  ");
+            }
+            tag.push_str(&l.app);
+        }
         set(cx, tag_text, |x| {
-            x.text = tag.unwrap_or_default().to_string();
+            x.text = tag;
             x.upper = true;
+            x.typeface = Some(TITLE_FACE.into());
             x.font_size = TAG_FONT;
-            x.color = accent;
-            x.h_align = HAlign::Right;
-            x.justify = Justify::Right;
-            x.vis = if tag.is_some() { Vis::HitTestInvisible } else { Vis::Collapsed };
+            x.color = MUTED;
+            x.h_align = HAlign::Center;
+            x.justify = Justify::Center;
+            x.pad = Margin::default();
+            x.vis = if x.text.is_empty() { Vis::Collapsed } else { Vis::HitTestInvisible };
         });
+        let tag_fit = fit(cx, tag_text);
+        wd(cx, tag_text).h_align = HAlign::Center;
+        cx.view.tree_mut().insert(right_col, tag_fit, None);
         set(cx, hb, |x| x.pad = Margin::default());
-        // (the card and the row lean as the focus frame does; the icon and the words lean back upright)
-        lean_row(cx, &[card, hb], &[icon_box, text_col, right_box]);
+        lean_row(cx, &[card, hb], &[icon_box, text_col, seats_box, right_box]);
 
         set(cx, focus, |x| x.pad = Margin { l: -FOCUS_OUT, t: -FOCUS_OUT, r: -FOCUS_OUT, b: -FOCUS_OUT });
         let scroll = Self::scroll(cx);
@@ -546,7 +817,7 @@ impl CustomGameBrowser {
         set(cx, w, |x| x.pad = Margin { l: FOCUS_ROOM, t: FOCUS_OUT, r: FOCUS_ROOM, b: ROW_GAP });
         if !joinable {
             interactor::set_interactable(cx, interactor, false);
-            set(cx, w, |x| x.opacity = FADED);
+            wd(cx, icon_box).opacity = 0.72;
         }
         let row = Row {
             code: g.code.clone(),
@@ -556,6 +827,7 @@ impl CustomGameBrowser {
             name_text,
             mode_text,
             right_text,
+            arrow,
             tag_text,
             shade,
         };
@@ -566,13 +838,22 @@ impl CustomGameBrowser {
     /// the words in their own colours either way (the entry's focus turns them orange).
     fn mark(&self, cx: &mut Cx<'_>, i: usize, on: bool) {
         let Some(r) = self.rows.get(i) else { return };
+        if !r.joinable {
+            return;
+        }
         let (name, mode, right, tag, shade) = (r.name_text, r.mode_text, r.right_text, r.tag_text, r.shade);
         let accent = palette_entry(cx, ACCENT);
         set(cx, name, |x| x.color = CREAM);
         set(cx, mode, |x| x.color = CREAM_DIM);
-        set(cx, right, |x| x.color = CREAM);
-        set(cx, tag, |x| x.color = accent);
+        set(cx, right, |x| {
+            x.color = if on { CREAM } else { accent };
+            x.text = if on { words::JOIN } else { words::OPEN }.into();
+            x.font_size = if on { 34.0 } else { STATUS_FONT };
+        });
+        wd(cx, r.arrow).vis = if on { Vis::HitTestInvisible } else { Vis::Collapsed };
+        set(cx, tag, |x| x.color = MUTED);
         mark_card(cx, shade, on);
+        wd(cx, shade).brush_color = if on { [0.01, 0.12, 0.26, 0.14] } else { MAP_SHADE };
     }
 
     /// A row's lobby joined as a pasted code is (the lobby screen opens on the carry's pending join).
@@ -617,6 +898,10 @@ impl CustomGameBrowser {
         // (online with nothing wrong shows nothing: the line is there only for a problem or a wait)
         let line = online.can_join.then(|| online.line.clone()).filter(|l| *l != OnlineLine::Online);
         l.show(cx, line.as_ref());
+        if let Some(widgets) = &self.widgets {
+            let show = line.is_none() && !self.page.footer().is_empty();
+            wd(cx, widgets.footer).vis = if show { Vis::HitTestInvisible } else { Vis::Collapsed };
+        }
     }
 
     /// CREATE LOBBY: a new lobby, as the home screen's CUSTOM GAME opened it (its select sound).
@@ -642,7 +927,7 @@ impl Modal for CustomGameBrowser {
     fn post_show(&mut self, cx: &mut Cx<'_>, _instructions: &str, _extra_data: &str) {
         self.shown = true;
         let create = find(cx, "Btn_StartMatch");
-        cx.visit::<ButtonMain, _>(create, |b, cx| b.set_label(cx, CREATE_TEXT));
+        cx.visit::<ButtonMain, _>(create, |b, cx| b.set_label(cx, custom_text::CREATE_LOBBY));
         let ci = Self::button_interactor(cx, create);
         interactor::set_interactable(cx, ci, true);
         // (CREATE LOBBY at the row's right, where it stood beside BACK; the row BUTTON_GAP under the list)
@@ -663,21 +948,24 @@ impl Modal for CustomGameBrowser {
             let label =
                 cx.view.glossary(REFRESH_TABLE).get(REFRESH_ROW).map(|r| r.name.to_uppercase()).unwrap_or_default();
             self.refresh_button = Some(self.add_top_button(cx, "buttonRefresh", &label, TOP_BUTTONS_PAD.r, H_REFRESH));
-            self.code_button =
-                Some(self.add_top_button(cx, "buttonRoomCode", CODE_TEXT, TOP_BUTTONS_PAD.r + TOP_W + TOP_GAP, H_CODE));
+            self.code_button = Some(self.add_top_button(
+                cx,
+                "buttonRoomCode",
+                custom_text::ENTER_ROOM_CODE,
+                TOP_BUTTONS_PAD.r + TOP_W + TOP_GAP,
+                H_CODE,
+            ));
             list_look::header_colors(cx, list_look::NAVY_BANNER);
         }
         if self.online_line.is_none() {
             let overlay = find(cx, "Overlay_128");
             self.online_line = Some(LineWidget::make(cx, overlay, None, LINE_PLACE));
         }
-        self.online_line_follows(cx);
-        let searching = cx.view.game_text(texts::SEARCHING).to_string();
-        self.status(cx, &searching, false);
         let guid = cx.view.manager.new_guid();
         self.update_context(cx, &guid);
         interactor::set_focused(cx, ci, false);
-        self.search(cx);
+        self.search(cx, false);
+        self.online_line_follows(cx);
     }
 
     fn pre_dismiss(&mut self, cx: &mut Cx<'_>) {
@@ -715,6 +1003,8 @@ impl Controller for CustomGameBrowser {
         let title = cx.view.game_text(texts::TITLE).to_string();
         list_look::header(cx, &title);
         list_look::header_taller(cx, HEADER_MORE);
+        let page = find(cx, "VerticalBox_101");
+        wd(cx, page).offsets.t = 268.0;
         let me = cx.w;
         let create = find(cx, "Btn_StartMatch");
         cx.visit::<ButtonMain, _>(create, |b, _| b.on_click.add(Handler { owner: me, id: H_CREATE }));
@@ -747,20 +1037,17 @@ impl Controller for CustomGameBrowser {
     }
 
     fn resume(&mut self, cx: &mut Cx<'_>, id: u32) {
-        if id == R_REST
-            && let Some(r) = self.refresh_button
-        {
-            let i = Self::button_interactor(cx, r);
-            interactor::set_interactable(cx, i, true);
+        if id == R_REST && !self.searching {
+            self.allow_refresh(cx);
         } else if id >= R_AUTO && id - R_AUTO == self.asked {
-            self.search(cx);
+            self.search(cx, false);
         }
     }
 
     fn handle(&mut self, cx: &mut Cx<'_>, id: u32, arg: &dyn Any) {
         match id {
             H_CREATE => self.create_lobby(cx),
-            H_REFRESH => self.search(cx),
+            H_REFRESH => self.search(cx, true),
             H_CODE => self.show_join_box(cx),
             H_BOX_CODE => {
                 if let Some(code) = arg.downcast_ref::<String>() {
@@ -791,7 +1078,9 @@ impl Controller for CustomGameBrowser {
                 self.mark(cx, (id - H_ROW_UNFOCUS) as usize, false);
             }
             id if (H_ROW_CLICK..H_ROW_CLICK + 0x1_0000).contains(&id) => {
-                if let Some(code) = self.rows.get((id - H_ROW_CLICK) as usize).map(|r| r.code.clone()) {
+                if let Some(code) =
+                    self.rows.get((id - H_ROW_CLICK) as usize).filter(|r| r.joinable).map(|r| r.code.clone())
+                {
                     self.join(cx, &code);
                 }
             }
@@ -816,11 +1105,12 @@ impl Controller for CustomGameBrowser {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mvs_net::service::api::BrowseWhy;
 
     #[test]
-    fn an_empty_answer_shows_only_the_ports_line() {
-        assert_eq!(status_line(&BrowseNote::Net(BrowseWhy::All)), custom_text::BROWSE_EMPTY);
-        assert_eq!(status_line(&BrowseNote::NoApp), custom_text::BROWSE_EMPTY);
+    fn only_a_successful_search_can_report_no_public_lobbies() {
+        assert_eq!(Page::answer(&BrowseNote::Net(BrowseWhy::All), &[]), Page::Empty);
+        assert!(matches!(Page::answer(&BrowseNote::NoApp, &[]), Page::Failed(_)));
+        assert_eq!(Page::answer(&BrowseNote::NoAnswer, &[]), Page::Failed(words::TIMEOUT));
+        assert!(matches!(Page::answer(&BrowseNote::Net(BrowseWhy::Failed { backends: vec![] }), &[]), Page::Failed(_)));
     }
 }

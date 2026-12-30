@@ -172,7 +172,25 @@ fn servers(
     }
     row_words(c, [x + PAD, ry, right - 22. - x - PAD], w::EOS_LABEL, w::EPIC_ROW, o.eos);
     y += rows as f32 * ROW;
-    if o.eos {
+    if o.eos && o.epic_now.tone == Tone::Bad {
+        let help = match (one_left && !o.servers.is_empty(), !o.test.is_empty()) {
+            (true, false) => w::EPIC_TRY_SERVER,
+            (true, true) => w::EPIC_ENABLE_SERVER,
+            (false, false) => w::EPIC_TRY_TEST,
+            (false, true) => w::EPIC_SEE_DETAILS,
+        };
+        let title = &o.epic_now.text;
+        let tx = x + 44. + c.width(Face::Semi, 15., 0., title) + 10.;
+        if classic() && tx + c.width(Face::Body, 15., 0., help) <= x + wd - 14. {
+            y += 12.;
+            notice_background(c, x, y, wd, 42., Tone::Bad);
+            c.text(Face::Semi, 15., x + 44., y, 42., title, WHITE);
+            c.text(Face::Body, 15., tx, y, 42., help, WHITE);
+            y += 42.;
+        } else {
+            y += note(c, x, y, wd, &format!("{title} {help}"), Tone::Bad);
+        }
+    } else if o.eos {
         y = note_line(c, &o.epic_now, x, y, wd);
     }
     if one_left {

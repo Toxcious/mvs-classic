@@ -7,6 +7,8 @@
 //! (`Settings::input.bindings`), which the next match's devices load; the input preferences are written into
 //! `Settings::input` (`menu::prefs`), which the next match's set-up and devices read.
 
+mod layout;
+
 use std::any::Any;
 use std::collections::HashSet;
 
@@ -20,10 +22,11 @@ use super::{find, prop, prop_bool, prop_str, wd};
 use crate::bindings::{LAB_TOOLS_ACTION, is_gamepad_key, mapping_name};
 use crate::bundle::Rgba;
 use crate::menu::controller::{Controller, Cx, Event, Handler, InputCapture};
+use crate::menu::custom_text::controls as words;
 use crate::menu::manager::{DialogParams, Manager, NULL_GUID};
 use crate::menu::prefs::{self, InputBool};
 use crate::menu::screens::lab_selectors::run_on;
-use crate::menu::scroll::{scroll_list, set_scrollbar_padding};
+use crate::menu::scroll::{ScrollDestination, scroll_into_view, scroll_list, set_scrollbar_padding};
 use crate::menu::view::MenuView;
 use crate::menu::widgets::common::text;
 use crate::slate::{HAlign, Margin, VAlign, Vis, WidgetId};
@@ -41,12 +44,12 @@ enum Slot {
     K2,
 }
 
-/// (slot, button, label, throbber)
+/// (slot, button, label, overlay)
 const BIND_SLOTS: [(Slot, &str, &str, &str); 4] = [
-    (Slot::G1, "UI_Gamepad_1", "UI_InputLabel_GP1", "listeningG1"),
-    (Slot::G2, "UI_Gamepad_2", "UI_InputLabel_GP2", "listeningG2"),
-    (Slot::K1, "UI_Keyboard_1", "UI_InputLabel_KB1", "listeningK1"),
-    (Slot::K2, "UI_Keyboard_2", "UI_InputLabel_KB2", "listeningK2"),
+    (Slot::G1, "UI_Gamepad_1", "UI_InputLabel_GP1", "Gamepad1"),
+    (Slot::G2, "UI_Gamepad_2", "UI_InputLabel_GP2", "Gamepad2"),
+    (Slot::K1, "UI_Keyboard_1", "UI_InputLabel_KB1", "Keyboard1"),
+    (Slot::K2, "UI_Keyboard_2", "UI_InputLabel_KB2", "Keyboard2"),
 ];
 const BIND_BUTTON: Rgba = [0.194618, 0.571125, 0.552012, 1.0];
 const BIND_TINT_GP: Rgba = [0.191202, 0.571125, 0.552012, 1.0];
@@ -78,8 +81,7 @@ fn is_reserved(key: &str) -> bool {
     key == "Escape" || key.strip_prefix('F').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// A widget animation of `cx.w` played when its class has it (SaveAnim's and ErrorAnim's widgets are absent from
-/// the cooked tree: the animation plays with nothing to show).
+/// A widget animation of `cx.w` played when its class has it.
 fn play_own(cx: &mut Cx<'_>, name: &str, speed: f64, restore: bool) {
     let class = cx.view.tree().user_class(cx.w).map(str::to_string).unwrap_or_default();
     if cx.view.anim_length(&class, name) > 0.0 {
@@ -104,6 +106,9 @@ pub struct InputBinding {
     pub is_keyboard: bool,
     pub pause_saving: bool,
     listening_slot: Option<Slot>,
+    focused: bool,
+    warning_until: Option<f64>,
+    scroll_after_expand: Option<WidgetId>,
     /// The player who owns the button. A Local Play keyboard can edit player 0's bindings for another player.
     capture_player: i32,
     listen_timer: f64,
@@ -152,7 +157,7 @@ impl InputBinding {
             tint: BIND_TINT_GP,
             text_size: 14.0,
             key_size: 16.0,
-            icon_size: [28.0, 28.0],
+            icon_size: [34.0, 34.0],
             custom_icon: None,
         };
         for (slot, _, label, _) in BIND_SLOTS {
@@ -179,13 +184,18 @@ impl InputBinding {
     }
 
     fn start_listening(&mut self, cx: &mut Cx<'_>, index: usize) {
-        let (slot, button, _, _) = BIND_SLOTS[index];
+        if self.listening_slot.is_some() {
+            return;
+        }
+        let (slot, button, _, cell) = BIND_SLOTS[index];
         let i = ButtonSecondary::interactor(cx, find(cx, button));
         self.capture_player = cx.view.manager.interactor(i).map_or(self.player_index as i32, |s| s.player_index);
+        self.scroll_after_expand = cx.view.manager.interactor(i).and_then(|s| s.scroll_box);
         self.listen_timer = cx.now();
         self.listening_slot = Some(slot);
         cx.view.manager.handle_input = false;
         cx.view.set_user_focus(cx.w);
+        layout::listen(cx, cell, self.is_keyboard, !self.is_keyboard && self.capture_player > 0);
         self.update_appearance(cx);
         let me = cx.w;
         cx.emit(self, |c: &InputBinding| &c.started_listening, &me);
@@ -193,19 +203,26 @@ impl InputBinding {
 
     pub fn stop_listening(&mut self, cx: &mut Cx<'_>) {
         cx.view.manager.handle_input = true;
-        self.listening_slot = None;
+        if self.listening_slot.take().is_some() {
+            layout::stop(cx);
+        }
+        self.warning_until = None;
+        self.scroll_after_expand = None;
         self.update_appearance(cx);
     }
 
     fn update_appearance(&mut self, cx: &mut Cx<'_>) {
         let slots = self.slots(cx);
-        for (slot, _, label, throbber) in BIND_SLOTS {
+        layout::emphasis(cx, self.focused, self.listening_slot.is_some());
+        for (slot, button, label, cell) in BIND_SLOTS {
             let listening = self.listening_slot == Some(slot);
-            let t = find(cx, throbber);
-            wd(cx, t).vis = if listening { Vis::HitTestInvisible } else { Vis::Hidden };
+            let bound = slot_key(&slots, slot).is_some();
+            let empty = cx.view.tree().find_in(find(cx, cell), "EmptyBinding");
+            wd(cx, empty).vis = if bound || listening { Vis::Collapsed } else { Vis::HitTestInvisible };
+            let b = find(cx, button);
+            wd(cx, b).opacity = if self.listening_slot.is_some() { 0. } else { 1. };
             let l = find(cx, label);
-            wd(cx, l).vis =
-                if slot_key(&slots, slot).is_some() && !listening { Vis::HitTestInvisible } else { Vis::Collapsed };
+            wd(cx, l).vis = if bound && !listening { Vis::HitTestInvisible } else { Vis::Collapsed };
         }
         let (gp, kb) = if self.is_keyboard {
             (Vis::Collapsed, Vis::SelfHitTestInvisible)
@@ -224,18 +241,13 @@ impl InputBinding {
         }
     }
 
-    fn row_visuals(cx: &mut Cx<'_>, focused: bool) {
-        let title = find(cx, "ActionTitle");
-        let t = wd(cx, title);
-        t.opacity = if focused { 1.0 } else { 0.65 };
-        t.font_size = if focused { 20.0 } else { 18.0 };
-        t.letter_spacing = 0.0;
-        let b = find(cx, "HoverBacking");
-        wd(cx, b).color = if focused { HOVER_BACKING } else { CLEAR };
+    fn row_visuals(&mut self, cx: &mut Cx<'_>, focused: bool) {
+        self.focused = focused;
+        layout::emphasis(cx, focused, self.listening_slot.is_some());
     }
 
     /// The focused pair of slots shows its buttons; ResetStyle runs on all four.
-    fn button_focus(cx: &mut Cx<'_>, pair: [&str; 2], focused: bool) {
+    fn button_focus(&mut self, cx: &mut Cx<'_>, pair: [&str; 2], focused: bool) {
         for name in pair {
             let b = find(cx, name);
             cx.view.tree_mut().set_prop(b, "HideButton", json!(!focused));
@@ -243,20 +255,22 @@ impl InputBinding {
         for b in Self::buttons(cx) {
             cx.visit::<ButtonSecondary, _>(b, |b, cx| b.reset_style(cx, Some(BIND_BUTTON)));
         }
-        Self::row_visuals(cx, focused);
+        self.row_visuals(cx, focused);
     }
 
     /// UI_Functions TimeIntervalCheck(0.1): the press that started the listening is not the new key.
-    fn interval_ready(&mut self, cx: &Cx<'_>) -> bool {
-        let d = cx.now() - self.listen_timer;
-        if (0.0..0.1).contains(&d) {
-            return false;
-        }
-        self.listen_timer = cx.now();
-        true
+    fn interval_ready(&self, cx: &Cx<'_>) -> bool {
+        !(0.0..0.1).contains(&(cx.now() - self.listen_timer))
     }
 
     fn process_input(&mut self, cx: &mut Cx<'_>, key: &str) {
+        // Deviation: keep listening for the requested device instead of dropping the capture silently.
+        if key != "Escape" && is_gamepad_key(key) == self.is_keyboard {
+            let caption = find(cx, "BindingCaption");
+            wd(cx, caption).text = if self.is_keyboard { words::USE_KEYS } else { words::USE_PAD }.into();
+            self.warning_until = Some(cx.now() + 1.5);
+            return;
+        }
         if let Some(slot) = self.listening_slot
             // Escape cancels capture without reporting a reserved-key error.
             && key != "Escape"
@@ -280,11 +294,7 @@ impl InputBinding {
         })
     }
 
-    /// A key of the other device is dropped without a message.
     fn is_key_allowed(&self, cx: &mut Cx<'_>, key: &str) -> bool {
-        if STICK_KEYS.contains(&key) || is_gamepad_key(key) == self.is_keyboard {
-            return false;
-        }
         if self.is_key_taken(cx, key) {
             Self::show_error_message(cx, "Already taken by another player");
             return false;
@@ -301,7 +311,7 @@ impl InputBinding {
         true
     }
 
-    /// Player 0's keyboard key leaves this action of every player first.
+    /// Player 0's keyboard key leaves this action of every other player first.
     pub fn update_key(&mut self, cx: &mut Cx<'_>, old: Option<&str>, key: Option<&str>) {
         let action = Self::action_name(cx);
         let name = mapping_name(&action, self.player_index);
@@ -309,17 +319,15 @@ impl InputBinding {
             && self.player_index == 0
             && !is_gamepad_key(k)
         {
-            for p in 0..4 {
+            for p in 1..4 {
                 cx.bindings.remove_action_mapping(&mapping_name(&action, p), k);
             }
         }
-        if let Some(o) = old {
-            cx.bindings.remove_action_mapping(&name, o);
-        }
-        if let Some(k) = key
-            && k != "None"
-        {
-            cx.bindings.add_action_mapping(&name, k);
+        match (old, key.filter(|k| *k != "None")) {
+            (Some(old), Some(key)) => cx.bindings.replace_action_mapping(&name, old, key),
+            (Some(old), None) => cx.bindings.remove_action_mapping(&name, old),
+            (None, Some(key)) => cx.bindings.add_action_mapping(&name, key),
+            (None, None) => {}
         }
         let immediate = cx.view.tree().props(cx.w).get("Immediate Save").and_then(Value::as_bool).unwrap_or(true);
         if immediate {
@@ -365,7 +373,8 @@ impl InputBinding {
             }
         }
         let defaults = cx.bindings.input_defaults_for_player(self.player_index, legacy);
-        let d = break_apart_mappings(defaults.get(&action).map(|v| v.iter().map(String::as_str)).into_iter().flatten());
+        // The preset is already in slot order, unlike GetActionMappingByName.
+        let d = break_apart_mappings(defaults.get(&action).into_iter().flatten().rev().map(String::as_str));
         let (a, b) = if keyboard { (d.k1, d.k2) } else { (d.g1, d.g2) };
         self.update_key(cx, None, a.as_deref());
         self.update_key(cx, None, b.as_deref());
@@ -380,6 +389,7 @@ impl InputBinding {
 
 impl Controller for InputBinding {
     fn on_initialized(&mut self, cx: &mut Cx<'_>) {
+        layout::row(cx);
         let me = cx.w;
         let buttons = Self::buttons(cx);
         for (i, &b) in buttons.iter().enumerate() {
@@ -421,6 +431,18 @@ impl Controller for InputBinding {
     fn tick(&mut self, cx: &mut Cx<'_>, _dt: f64) {
         if self.listening_slot.is_some() {
             cx.view.set_user_focus(cx.w);
+            if self.warning_until.is_some_and(|until| cx.now() >= until) {
+                self.warning_until = None;
+                let caption = find(cx, "BindingCaption");
+                wd(cx, caption).text = if self.is_keyboard { words::PRESS_KEY } else { words::PRESS_BUTTON }.into();
+            }
+            // Wait for Slate to arrange the taller row before checking whether it fits at the fold.
+            if let Some(sb) = self.scroll_after_expand
+                && cx.view.tree().arranged(cx.w)[3] > 120.
+            {
+                self.scroll_after_expand = None;
+                scroll_into_view(cx.view.tree_mut(), sb, cx.w, true, ScrollDestination::IntoView, 0.);
+            }
         }
     }
 
@@ -428,10 +450,10 @@ impl Controller for InputBinding {
         let pair = |i: u32| if i < 2 { ["UI_Gamepad_1", "UI_Gamepad_2"] } else { ["UI_Keyboard_1", "UI_Keyboard_2"] };
         match id {
             n if (B_CLICK..B_CLICK + 4).contains(&n) => self.start_listening(cx, (n - B_CLICK) as usize),
-            n if (B_FOCUS..B_FOCUS + 4).contains(&n) => Self::button_focus(cx, pair(n - B_FOCUS), true),
-            n if (B_UNFOCUS..B_UNFOCUS + 4).contains(&n) => Self::button_focus(cx, pair(n - B_UNFOCUS), false),
-            B_ROW_FOCUS => Self::row_visuals(cx, true),
-            B_ROW_UNFOCUS => Self::row_visuals(cx, false),
+            n if (B_FOCUS..B_FOCUS + 4).contains(&n) => self.button_focus(cx, pair(n - B_FOCUS), true),
+            n if (B_UNFOCUS..B_UNFOCUS + 4).contains(&n) => self.button_focus(cx, pair(n - B_UNFOCUS), false),
+            B_ROW_FOCUS => self.row_visuals(cx, true),
+            B_ROW_UNFOCUS => self.row_visuals(cx, false),
             _ => {}
         }
     }
@@ -455,7 +477,7 @@ impl InputCapture for InputBinding {
     }
 
     fn on_preview_key_down(&mut self, cx: &mut Cx<'_>, key: &str) -> bool {
-        if STICK_KEYS.contains(&key) || self.listening_slot.is_none() || !self.interval_ready(cx) {
+        if STICK_KEYS.contains(&key) || self.listening_slot.is_none() || (key != "Escape" && !self.interval_ready(cx)) {
             return false;
         }
         self.process_input(cx, key);
@@ -464,7 +486,16 @@ impl InputCapture for InputBinding {
 
     /// OnMouseButtonDown / OnMouseWheel.
     fn process_mouse_event(&mut self, cx: &mut Cx<'_>, key: &str) -> bool {
-        if self.listening_slot.is_some() && self.interval_ready(cx) {
+        if self.listening_slot.is_none() {
+            return false;
+        }
+        // A click on Cancel exits, even on a keyboard row where a click elsewhere binds the mouse button.
+        if key == "LeftMouseButton"
+            && let Some([x, y]) = cx.view.mouse
+            && crate::slate::hit_test(cx.view.tree(), find(cx, "CancelBinding"), x, y).is_some()
+        {
+            self.stop_listening(cx);
+        } else if self.interval_ready(cx) {
             self.process_input(cx, key);
         }
         true
@@ -754,6 +785,7 @@ impl InputBindingSet {
 
 impl Controller for InputBindingSet {
     fn on_initialized(&mut self, cx: &mut Cx<'_>) {
+        layout::headings(cx);
         let me = cx.w;
         let [legacy, def] = Self::presets(cx);
         cx.visit::<ButtonSecondary, _>(def, |b, _| b.on_click.add(Handler { owner: me, id: S_DEFAULT }));
@@ -1263,15 +1295,15 @@ impl Controller for PreferencesControls {
         });
         let steam = find(cx, "steamControllerInfoContainer");
         wd(cx, steam).vis = Vis::Collapsed;
-        // ToggleTopBar @2363: shown when IsSteamAvailable (false) OR the Title is not empty; the rows' padding top
-        // 220 shown, 160 hidden (@2538-2924); SetScrollbarPadding(0, 255 shown, 185 hidden, 20, 80) (@2965-3322)
+        // ToggleTopBar @2363: shown when IsSteamAvailable (false) OR the Title is not empty.
+        // Deviation: use the space above presets in Settings for the new column headings.
         let top_bar = !text(cx.view.tree().props(cx.w).get("Title")).is_empty();
         let hb = find(cx, "HorizontalBox_0");
         wd(cx, hb).vis = if top_bar { Vis::SelfHitTestInvisible } else { Vis::Collapsed };
         let inputs = find(cx, "inputs");
-        wd(cx, inputs).pad = Margin { l: 0.0, t: if top_bar { 220.0 } else { 160.0 }, r: 20.0, b: 0.0 };
+        wd(cx, inputs).pad = Margin { l: 0.0, t: if top_bar { 220.0 } else { 65.0 }, r: 20.0, b: 0.0 };
         let sb = Self::scrollbox(cx);
-        let pad = Margin { l: 0.0, t: if top_bar { 255.0 } else { 185.0 }, r: 20.0, b: 80.0 };
+        let pad = Margin { l: 0.0, t: if top_bar { 255.0 } else { 95.0 }, r: 20.0, b: 80.0 };
         set_scrollbar_padding(cx.view.tree_mut(), sb, pad);
         // SetupScrolling @523
         Self::set(cx, |s, cx| s.set_scroll_box(cx, sb));

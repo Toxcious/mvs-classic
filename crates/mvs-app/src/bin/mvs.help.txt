@@ -16,8 +16,7 @@ mvs [--data <dir>] [--store <dir>] [--size 1920x1080] [--full-screen] [--adapter
   [--film-preview <file>]   (dev, with `--play-replay`: the film played in the window in a loop, its file read
                              again each pass; `--foreground --sound` to see and hear it)
   [--hazards]   (dev: the command line's match with stage hazards on: a custom map's tide)
-  [--spectate-test]   (dev: the command line's match of bots, watched by this game: a spectator's leave label
-                       and view)
+  [--spectate-test]   (dev: add --foreground --sound to watch bots, or use --input-script for automated controls)
   [--test-3d]   (dev: with `--play` too: the 3D movement feel test, see docs/development.md)
   [--ko-cam [--ko-cam-shot <tick>]]   (dev: with `--play` too: the KO cam in any local match, its lobby option or
                        not; `--ko-cam-shot` writes its frame that many ticks of its re-run after the ring-out

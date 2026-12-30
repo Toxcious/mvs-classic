@@ -438,6 +438,7 @@ fn main() -> Result<(), String> {
             |m| {
                 m.screen = Screen::Home;
                 m.home.play_problem = Some(mvs_ui::launcher::PlayProblem::Rebuild(w::BUILD_MEMORY.into()));
+                m.home.status.1 = w::CURRENT_READY.into();
                 m.build.diagnostics = true;
             },
             none,
@@ -586,7 +587,7 @@ fn main() -> Result<(), String> {
                 for s in &mut o.servers {
                     s.on = false;
                 }
-                o.epic_now = Note::new(w::not_signed_in("EOS_InvalidAuth"), Tone::Bad);
+                o.epic_now = Note::new(w::EPIC_SIGN_IN_FAILED, Tone::Bad);
             },
             (false, Some(2), false, false),
         ),
@@ -663,6 +664,20 @@ fn main() -> Result<(), String> {
     let empty = ModsView { use_mods: true, folder: facts.folder.clone(), ..ModsView::default() };
     let mut failed_view = mods_view(&facts, false);
     failed_view.applied = Applied::Failed("the mod layer is not built yet".into());
+    let mut clash = mods_view(&facts, true);
+    if a.mods.is_none() && a.mods_report.is_none() {
+        let sample = |name: &str, size: u64| mvs_ui::launcher::mods::ModRow {
+            name: name.into(),
+            size: w::size(size),
+            on: true,
+            ..Default::default()
+        };
+        let mut colors = sample("Midnight colors", 4_184_095);
+        let cape = sample("Ember cape", 2_000_000);
+        colors.clashes.push(format!("{} {}", w::overridden_by(&cape.name, "cape texture"), w::OTHER_CHANGES));
+        clash.rows = vec![colors, cape];
+        clash.on = clash.rows.len();
+    }
     let mut replace = mods_view(&facts, false);
     let voice =
         |bytes| mvs_ui::launcher::FighterName { name: w::cosmetic_copy("Voice.pak", bytes), ..Default::default() };
@@ -676,7 +691,7 @@ fn main() -> Result<(), String> {
         ("mods-empty", empty, true),
         ("mods-list", mods_view(&facts, false), true),
         ("mods-replace", replace, true),
-        ("mods-clash", mods_view(&facts, true), true),
+        ("mods-clash", clash, true),
         ("mods-failed", failed_view.clone(), true),
         ("home-mods-on", mods_view(&facts, true), false),
         ("home-mods-applying", mods_view(&facts, false), false),

@@ -1,7 +1,7 @@
-//! The online 2 vs 2 pre-match's perks (the port's own message pm.perkPreview): the perk page's slots go out while
+//! The online pre-match's perks. In 2 vs 2 (the port's own message pm.perkPreview) the perk page's slots go out while
 //! the local player picks, a team-mate's previewed slots fill the ally preview before its lock, a click on one of
 //! them equips it on the local page, and from the reveal
-//! on every player's perk slots take the local cursor (their tooltips on hover). Needs the dev store; without one
+//! on every player's perk slots take the local cursor, including large free-for-all lineups. Without the dev store
 //! each test says so and passes.
 
 use std::cell::RefCell;
@@ -66,15 +66,20 @@ fn ally_tile(s: &MenuScreen, frame: u32, name: &str) -> [f64; 2] {
 
 #[test]
 fn an_allys_previewed_perks_show_and_every_perk_is_hoverable_at_the_reveal() {
-    check_preview(0, false);
+    check_preview(0, false, 1);
 }
 
 #[test]
 fn a_local_lock_crossing_the_deadline_reveals_the_servers_accepted_perks() {
-    check_preview(3, true);
+    check_preview(3, true, 1);
 }
 
-fn check_preview(me: usize, lock_first: bool) {
+#[test]
+fn a_fifth_free_for_all_player_reveals_a_fighter_and_an_inspectable_perk() {
+    check_preview(0, false, 2);
+}
+
+fn check_preview(me: usize, lock_first: bool, team_style: u8) {
     let store = match mvs_store::Store::open(mvs_store::dev_store_dir()) {
         Ok(s) if s.version("font").is_some() && s.version("ui").is_some() => s,
         _ => {
@@ -99,19 +104,19 @@ fn check_preview(me: usize, lock_first: bool) {
     };
     let mut s = MenuScreen::new(MenuView::new(bundle, text, [1920, 1080]), &mut run);
     let mut setup = PreMatchSetup {
-        players: vec![
-            player("local", 0, false),
-            player("e1", 1, true),
-            player("ally", 0, false),
-            player("e2", 1, true),
-        ],
-        team_style: 1,
+        players: if team_style == 2 {
+            (0..5).map(|i| player(&format!("p{i}"), i, false)).collect()
+        } else {
+            vec![player("local", 0, false), player("e1", 1, true), player("ally", 0, false), player("e2", 1, true)]
+        },
+        team_style,
         me,
         leader: me == 0,
         net: Some(PreMatchNet { queue: None }),
         ..PreMatchSetup::default()
     };
     setup.players.swap(0, me);
+    let count = setup.players.len();
     let pm = pre_match::show(&mut s, &mut run, PreMatchStart { setup, lobby: None });
     pm.set_level(&mut s, false);
     let mut t = 1.0;
@@ -137,8 +142,81 @@ fn check_preview(me: usize, lock_first: bool) {
     }
     // the server's pm.all: every pick locked, on to the perks
     let pick = || NetPick { character: "shaggy".into(), skin: String::new() };
-    let ready = PreMatchEvent::PlayersReady { picks: vec![pick(); 4], map: String::new() };
+    let ready = PreMatchEvent::PlayersReady { picks: vec![pick(); count], map: String::new() };
     frame(&mut s, &mut run, vec![ready], &mut cmds);
+    if team_style == 2 {
+        // Team 4 is a fighter. A readiness signal alone must not disclose a perk.
+        let early = PreMatchEvent::ReadyPerks { account: "p4".into() };
+        frame(&mut s, &mut run, vec![early], &mut cmds);
+        for _ in 0..6 * 60 {
+            frame(&mut s, &mut run, vec![], &mut cmds);
+        }
+        assert_eq!(state(&mut s), Some(CHOOSING_PERKS));
+        let tape = s.view.tape_frame(0);
+        let fifth = || tape.roots.iter().flat_map(|r| &r.widgets).filter(|w| w.path.contains("/LineupCard#4/"));
+        assert!(fifth().any(|w| w.path.ends_with("/LineupPose/Icon") && w.tex.is_some()), "fifth pick");
+        assert_eq!(
+            fifth().filter(|w| w.path.rsplit('/').next().is_some_and(|n| n.starts_with("LineupDiamond"))).count(),
+            4
+        );
+        let choices: Vec<_> = s
+            .view
+            .bundle
+            .menu
+            .as_ref()
+            .unwrap()
+            .perks
+            .iter()
+            .filter(|(_, p)| p.category != 3 && p.icon.is_some() && !p.name.is_empty())
+            .take(2)
+            .map(|(id, p)| (id.clone(), p.name.clone()))
+            .collect();
+        assert_eq!(choices.len(), 2);
+        let mut perks = vec![vec![String::new(); 4]; count];
+        for (i, (id, _)) in choices.iter().enumerate() {
+            perks[i + 3][1] = id.clone();
+        }
+        frame(&mut s, &mut run, vec![PreMatchEvent::AllLockedPerks { perks }], &mut cmds);
+        for _ in 0..3 * 60 {
+            frame(&mut s, &mut run, vec![], &mut cmds);
+        }
+        assert_eq!(state(&mut s), Some(REVEALING_PERKS));
+        let tape = s.view.tape_frame(0);
+        // The two bottom cards sit on opposite sides of the viewport. The imported tip opens
+        // beside each diamond and moving directly to another perk must retire the previous one.
+        for (i, (_, name)) in choices.iter().enumerate() {
+            let path = format!("/LineupCard#{}/UI_Interactor", i + 3);
+            let target =
+                tape.roots.iter().flat_map(|r| &r.widgets).find(|w| w.path.ends_with(&path)).expect("a revealed perk");
+            let [a, b, c, d, e, f] = target.matrix;
+            let [x, y] = target.size.map(|v| v / 2.);
+            let (x, y) = (a * x + c * y + e, b * x + d * y + f);
+            for dx in [-3., 0.] {
+                mouse.borrow_mut().push(MenuInput::MouseMove { x: x + dx, y });
+                frame(&mut s, &mut run, vec![], &mut cmds);
+                frame(&mut s, &mut run, vec![], &mut cmds);
+            }
+            let hovered = s.view.tape_frame(0);
+            let mut widgets = hovered.roots.iter().flat_map(|r| &r.widgets);
+            let mut tips = widgets.clone().filter(|w| w.path.ends_with("/UI_TooltipPerk_v2"));
+            let tip = tips.next().expect("the same perk popover as two vs two");
+            assert!(tips.next().is_none());
+            assert!(widgets.any(|w| w.path.contains("/UI_TooltipPerk_v2/") && w.text.as_ref() == Some(name)));
+            let [a, _, _, d, left, top] = tip.matrix;
+            let right = left + a * tip.size[0];
+            let bottom = top + d * tip.size[1];
+            assert!(left >= 0. && top >= 0. && right <= 1920. && bottom <= 1080., "{tip:?}");
+            let gap = if x < 960. { left - x } else { x - right };
+            assert!((0.0..80.).contains(&gap), "the popover should sit beside the perk at {x}, got {left}..{right}");
+        }
+        mouse.borrow_mut().push(MenuInput::MouseMove { x: 24., y: 1000. });
+        frame(&mut s, &mut run, vec![], &mut cmds);
+        frame(&mut s, &mut run, vec![], &mut cmds);
+        assert!(
+            s.view.tape_frame(0).roots.iter().flat_map(|r| &r.widgets).all(|w| !w.path.ends_with("/UI_TooltipPerk_v2"))
+        );
+        return;
+    }
     // The ally saw the perk page first. Keep its three general perks across our face-off.
     let menu = s.view.bundle.menu.as_ref().expect("the menu data");
     let mut ally: Vec<String> = menu

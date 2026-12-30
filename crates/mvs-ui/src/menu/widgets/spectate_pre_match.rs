@@ -1,81 +1,286 @@
-//! UI_SpectatorPreMatch and its UI_SPM_Player cards: a spectator's pre-match, a modal over the lobby page (the build's
-//! `spectateLobby`; a spectator never loads the PreMatch level). It shows the map's picture, one card for each
-//! player (the name, the team, the previewed or locked fighter and, once every fighter is locked, the perks) and one
-//! button: Back to Lobby for the leader, Leave Lobby for a member. It picks nothing; it follows the previews, the
-//! locks and the perks the program hands it, and starts the match at once when every perk is locked.
-//!
-//! Ports `UI_SpectatorPreMatch` and `UI_SPM_Player` (UI specs 23 P.4, 55 section 3).
+//! Spectator pre-match (UI specs 23 P.4 and 55 section 3). The lobby stays underneath this modal.
+//! The spectator follows the picks, locks and final perks without voting or delaying the start.
 
 use serde::{Deserialize, Serialize};
 
-use mvs_protocol::online::PmBegin;
+use mvs_protocol::online::{PmBegin, QueuePlayer};
+use mvs_protocol::setup::FREE_FOR_ALL;
 
-use super::common::ModalBase;
+use super::common::{ModalBase, color_for_team};
 use super::controls::buttons::ButtonSecondary;
+use super::controls::interactor::{set_context, set_focused, set_interactable};
 use super::controls::{find, wd};
-use super::local_play::LPCharacterInfo;
-use super::perks::{PerksLoadout, perk_data};
+use super::perks::perk_pictures;
+use crate::element::ElementList;
 use crate::menu::controller::{Controller, Cx, Handler};
-use crate::menu::lobby::loadout::skin_by_name;
+use crate::menu::custom_text::select as words;
+use crate::menu::lineup::{Lineup, Phase, Player};
 use crate::menu::manager::{Manager, Modal, TransitionParams};
 use crate::menu::online::{NetPick, OnlineCmd, OnlineEvent, PreMatchCmd, PreMatchEvent};
-use crate::menu::view::MenuView;
-use crate::slate::{Vis, WidgetId};
+use crate::menu::screens::pre_match::header::{Header, Labels, SCALE, place};
+use crate::menu::screens::stage_select::tree::{alpha, col, panel, picture};
+use crate::slate::{HAlign, Margin, VAlign, Vis, WidgetId};
 
-/// The Game target's keys of the one button's text (spec 55 section 5).
 const KEY_LEAVE: &str = "7873C4FE44E52625406308A2708B62C6";
 const KEY_BACK: &str = "793DF9284A41B93899F411ACFDB4EA52";
-
-/// Team style 2 (free for all).
-const FREE_FOR_ALL: u8 = 2;
-
+const KEY_CHOOSING_PERKS: &str = "5378BE474CC48E59E15CA1B77A01428F";
 const B_LEAVE: u32 = 1;
+const PICTURES: &str = "spectator-perks";
 
-/// What the lobby page opens the screen with (`Manager::show_modal`'s extra data, JSON).
+/// The spectator's modal parameters from the custom game lobby.
 #[derive(Serialize, Deserialize)]
 pub struct SpectatePreMatchStart {
-    /// The pm.begin the spectator was sent.
     pub begin: PmBegin,
-    /// The local client leads the lobby (Back to Lobby, else Leave Lobby).
     pub leader: bool,
 }
 
-/// GetPlayerWidget(Index): the card of player `index` by the team style. Styles 0, 1 and 3 and the default:
-/// Team1Player1, Team2Player1, Team1Player2, Team2Player2; the free for all (2): Team1Player1, Team1Player2,
-/// Team2Player1, Team2Player2. None: a player past the four cards.
-pub fn card_name(team_style: u8, index: usize) -> Option<&'static str> {
-    const TEAMS: [&str; 4] = ["Team1Player1", "Team2Player1", "Team1Player2", "Team2Player2"];
-    const FFA: [&str; 4] = ["Team1Player1", "Team1Player2", "Team2Player1", "Team2Player2"];
-    if team_style == FREE_FOR_ALL { FFA.get(index).copied() } else { TEAMS.get(index).copied() }
+/// The last confirmed lineup without the lobby, pointer or controls. Reuse the painted elements
+/// through loading. A window resize falls back to the regular loading screen.
+#[derive(Debug)]
+pub struct Reveal {
+    size: [u32; 2],
+    list: ElementList,
+    count: usize,
 }
 
-/// The label of UI_TeamSelector.SetDisplayedTeam: the tree's "Team 1" with its number the card's TeamIndex + 1.
-/// Unverified: the build's label is a locres Format with an Index argument whose key was not found (UI_TeamSelector has
-/// no json bytecode); the tree's own text is kept and its digit rewritten.
-pub fn team_label(tree_text: &str, team: u32) -> String {
-    let head = tree_text.trim_end_matches(|c: char| c.is_ascii_digit());
-    format!("{head}{}", team + 1)
+impl Reveal {
+    fn capture(cx: &mut Cx<'_>) -> Box<Self> {
+        let mut list = ElementList::default();
+        cx.view.paint_alone(cx.fonts, &mut list, &[cx.w]);
+        Box::new(Self { size: cx.view.size(), count: list.elements.len(), list })
+    }
+
+    /// Discard last frame's FPS and ping before drawing the current ones.
+    pub fn frame(&mut self, size: [u32; 2], _source: &ElementList) -> Option<&mut ElementList> {
+        if size != self.size || self.count == 0 {
+            return None;
+        }
+        #[cfg(feature = "custom-fighters")]
+        self.list.lab_portraits.clone_from(&_source.lab_portraits);
+        self.list.elements.truncate(self.count);
+        Some(&mut self.list)
+    }
 }
 
-/// One player's card state.
-#[derive(Clone, Debug, Default)]
+/// Keep the same coordinate system as the large player lineup at any window shape.
+pub(crate) fn board(cx: &mut Cx<'_>, overlay: WidgetId) -> WidgetId {
+    let fill = |cx: &mut Cx<'_>, parent, child| {
+        let w = wd(cx, child);
+        w.h_align = HAlign::Fill;
+        w.v_align = VAlign::Fill;
+        cx.view.tree_mut().add(parent, child);
+    };
+    let night = picture(cx, "SpectatorNight", None, [1.; 2], col(0x07112f));
+    fill(cx, overlay, night);
+    let fit = panel(cx, "ScaleBox", "SpectatorFit");
+    fill(cx, overlay, fit);
+    let frame = panel(cx, "SizeBox", "SpectatorFrame");
+    let w = wd(cx, frame);
+    w.h_align = HAlign::Center;
+    w.v_align = VAlign::Center;
+    w.w_override = 1600. * SCALE;
+    w.h_override = 900. * SCALE;
+    cx.view.tree_mut().add(fit, frame);
+    let board = panel(cx, "CanvasPanel", "SpectatorBoard");
+    wd(cx, board).clip = true;
+    fill(cx, frame, board);
+    board
+}
+
+fn stage_texture(cx: &mut Cx<'_>, map: &str) -> String {
+    let tex = cx
+        .view
+        .map(map)
+        .map(|m| m.data.texture)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "UI_ModeSelect_BG_Training".to_owned());
+    cx.view.load_texture(&tex);
+    tex
+}
+
+/// Crop the stage art around the platform. Keep its middle lighter than the two ends under the text.
+pub(crate) fn stage(cx: &mut Cx<'_>, board: WidgetId, map: &str) -> WidgetId {
+    let tex = stage_texture(cx, map);
+    let stage = picture(cx, "SpectatorStage", Some(&tex), [1.; 2], [1.; 4]);
+    place(cx, board, stage, [0., -329., 1600., 1600.]);
+    let wash = picture(cx, "SpectatorTint", None, [1.; 2], alpha(col(0x101c47), 0.62));
+    place(cx, board, wash, [0., 0., 1600., 900.]);
+    for (name, tex, rect, opacity) in [
+        ("SpectatorTop", "UI_GradientMask_White_Top", [0., 0., 1600., 370.], 0.8),
+        ("SpectatorBottom", "UI_GradientMask_White", [0., 540., 1600., 360.], 0.96),
+        ("SpectatorDotsLeft", "halftone_jagged", [0., 0., 1150., 325.], 0.29),
+        ("SpectatorDotsRight", "halftone_jagged", [450., 575., 1150., 325.], 0.29),
+    ] {
+        cx.view.load_texture(tex);
+        let shade = picture(cx, name, Some(tex), [1.; 2], alpha(col(0x060f29), opacity));
+        if name == "SpectatorDotsLeft" {
+            wd(cx, shade).transform.angle = 180.;
+        }
+        place(cx, board, shade, rect);
+    }
+    stage
+}
+
+fn stage_name(cx: &Cx<'_>, map: &str) -> String {
+    cx.view.map(map).map(|m| m.data.display_name).unwrap_or_default()
+}
+
+pub(crate) fn header(cx: &mut Cx<'_>, board: WidgetId, map: &str, players: &[Player], ffa: bool) -> Header {
+    let name = stage_name(cx, map);
+    let labels = Labels { spectator: true, mode: words::SPECTATING, stage: words::STAGE, map: &name };
+    Header::new(cx, board, labels, players, ffa)
+}
+
+#[derive(Default)]
 struct Slot {
+    /// Kept in wire order, independent of which column the team occupies.
+    account: String,
     pick: Option<NetPick>,
     locked: bool,
+    ready: bool,
 }
 
-/// The modal's controller.
+impl Slot {
+    fn new((index, p): (usize, &QueuePlayer)) -> Self {
+        let known = p.bot && !p.character.is_empty();
+        Self {
+            account: if p.id.is_empty() { format!("slot{index}") } else { p.id.clone() },
+            pick: known.then(|| NetPick { character: p.character.clone(), skin: p.skin.clone() }),
+            locked: known,
+            // Only humans send ready signals. Bots use the game's automatic draw.
+            ready: p.bot,
+        }
+    }
+
+    /// A preview can be in flight when the host locks the fighter at its deadline.
+    fn apply(&mut self, pick: &NetPick, lock: bool) -> bool {
+        if self.locked && !lock {
+            return false;
+        }
+        self.locked |= lock;
+        if self.pick.as_ref() == Some(pick) {
+            return false;
+        }
+        self.pick = Some(pick.clone());
+        true
+    }
+}
+
+struct Selection {
+    map: String,
+    stage: WidgetId,
+    header: Header,
+    lineup: Lineup,
+    slots: Vec<Slot>,
+    perks: bool,
+}
+
+impl Selection {
+    fn new(cx: &mut Cx<'_>, board: WidgetId, b: &PmBegin) -> Self {
+        // Deviation: UI_SpectatorPreMatch.GetPlayerWidget assumed four players alternating between
+        // two teams. In Classic, teams can be uneven and any slot can belong to a third or fourth team.
+        let players: Vec<_> = b
+            .players
+            .iter()
+            .enumerate()
+            .map(|(sel, p)| {
+                let team = u8::try_from(p.team).unwrap_or_default();
+                Player {
+                    sel,
+                    team,
+                    name: p.name.clone(),
+                    color: color_for_team(cx, i32::from(team), None),
+                    bot: p.bot,
+                    level: None,
+                    local: false,
+                }
+            })
+            .collect();
+        let ffa = b.team_style == FREE_FOR_ALL;
+        let stage = stage(cx, board, &b.map);
+        let header = header(cx, board, &b.map, &players, ffa);
+        let lineup = Lineup::new(cx, board, &players, ffa, Phase::Fighters);
+        let slots = b.players.iter().enumerate().map(Slot::new).collect();
+        let mut s = Self { map: b.map.clone(), stage, header, lineup, slots, perks: false };
+        s.header.title(cx, words::CHOOSING_FIGHTERS, false);
+        for i in 0..s.slots.len() {
+            s.show_pick(cx, i);
+        }
+        s.progress(cx);
+        s
+    }
+
+    fn show_pick(&mut self, cx: &mut Cx<'_>, i: usize) {
+        let pick = self.slots[i].pick.as_ref().filter(|p| !p.character.is_empty());
+        self.lineup.set_pick(cx, i, pick.map(|p| p.character.as_str()), pick.map(|p| p.skin.as_str()));
+    }
+
+    fn player(&self, account: &str) -> Option<usize> {
+        self.slots.iter().position(|p| p.account == account)
+    }
+
+    fn set_pick(&mut self, cx: &mut Cx<'_>, account: &str, pick: &NetPick, lock: bool) {
+        let Some(i) = self.player(account) else { return };
+        if self.slots[i].apply(pick, lock) {
+            self.show_pick(cx, i);
+        }
+    }
+
+    fn confirmed(&mut self, cx: &mut Cx<'_>, picks: &[NetPick], map: &str) {
+        if !map.is_empty() && self.map != map {
+            self.map = map.to_owned();
+            let tex = stage_texture(cx, map);
+            wd(cx, self.stage).tex = Some(tex);
+            self.header.stage(cx, words::STAGE, &stage_name(cx, map));
+        }
+        for (i, p) in picks.iter().take(self.slots.len()).enumerate() {
+            if !p.character.is_empty() && self.slots[i].apply(p, true) {
+                self.show_pick(cx, i);
+            }
+        }
+    }
+
+    fn progress(&mut self, cx: &mut Cx<'_>) {
+        if !self.perks && !self.slots.is_empty() && self.slots.iter().all(|s| s.locked) {
+            self.perks = true;
+            self.lineup.phase(cx, Phase::Perks, false);
+            let title = cx.view.game_text(KEY_CHOOSING_PERKS).trim_end_matches(['.', '…']).to_string();
+            self.header.title(cx, &title, false);
+            let mut pictures = Vec::new();
+            for s in &self.slots {
+                for name in perk_pictures(cx.view, s.pick.as_ref().map(|p| p.character.as_str())) {
+                    if !pictures.contains(&name) {
+                        pictures.push(name);
+                    }
+                }
+            }
+            cx.view.hold_pictures(PICTURES, pictures.iter().map(String::as_str));
+        }
+        let mut count = 0;
+        for (i, slot) in self.slots.iter().enumerate() {
+            let ready = if self.perks { slot.ready } else { slot.locked };
+            self.lineup.ready(cx, i, ready);
+            count += usize::from(ready);
+        }
+        self.header.progress(cx, count, self.perks);
+    }
+
+    fn reveal(&mut self, cx: &mut Cx<'_>, perks: &[Vec<String>]) {
+        self.header.title(cx, words::PERKS, false);
+        self.header.hide_progress(cx);
+        self.lineup.phase(cx, Phase::Reveal, false);
+        for (i, p) in perks.iter().take(self.slots.len()).enumerate() {
+            let ids: Vec<_> = p.iter().take(4).map(|id| (!id.is_empty()).then(|| id.clone())).collect();
+            self.lineup.perks(cx, i, &ids);
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct SpectatorPreMatch {
     base: ModalBase,
-    begin: Option<PmBegin>,
     leader: bool,
-    /// The card of each player, by player index.
-    cards: Vec<WidgetId>,
-    slots: Vec<Slot>,
-    /// ShowPerksPanel was called for the cards (every fighter locked).
-    perks_shown: bool,
-    /// A leave or the match's start is under way.
+    selection: Option<Selection>,
     gone: bool,
 }
 
@@ -84,117 +289,8 @@ impl SpectatorPreMatch {
         Box::<SpectatorPreMatch>::default()
     }
 
-    /// The card widgets of the players: the tree's four by `card_name`, a player past them a card of its own in its
-    /// team's box. Deviation: the build's tree has four cards and the build four players; the port's big matches have
-    /// up to eight, whose extra cards are made here (team 1 in the first box, any other in the second).
-    fn build_cards(&mut self, cx: &mut Cx<'_>, b: &PmBegin) {
-        let me = cx.w;
-        for n in ["Team1Player1", "Team1Player2", "Team2Player1", "Team2Player2"] {
-            let c = find(cx, n);
-            wd(cx, c).vis = Vis::Collapsed;
-        }
-        for (i, p) in b.players.iter().enumerate() {
-            // the card's own TeamIndex (UI_SPM_Player: 0, and 1 on Team2Player1 / Team2Player2), not the player's team
-            let mut team_index = u32::from(p.team != 0);
-            let card = match card_name(b.team_style, i) {
-                Some(n) => {
-                    team_index = u32::from(n.starts_with("Team2"));
-                    find(cx, n)
-                }
-                None => {
-                    let w = MenuView::create(cx, "UI_SPM_Player");
-                    let to = find(cx, if p.team == 0 { "HB_Team1" } else { "HB_Team2" });
-                    MenuView::add_child(cx, to, w, None);
-                    w
-                }
-            };
-            self.cards.push(card);
-            wd(cx, card).vis = Vis::SelfHitTestInvisible;
-            let name = cx.view.tree().find_in(card, "Text_PlayerName");
-            wd(cx, name).text = p.name.clone();
-            // PreConstruct: UI_TeamSelector.SetDisplayedTeam(TeamIndex), without the arrows (bShowArrows false)
-            let sel = cx.view.tree().find_in(card, "UI_TeamSelector");
-            for a in ["buttonTeamPrevious", "buttonTeamNext"] {
-                let w = cx.view.tree().find_in(sel, a);
-                wd(cx, w).vis = Vis::Collapsed;
-            }
-            let label = cx.view.tree().find_in(sel, "TeamLabel");
-            let text = wd(cx, label).text.clone();
-            wd(cx, label).text = team_label(&text, team_index);
-            // SetDisplayedTeam @1024-1417: the panel tinted by Color for Team of the index
-            let tint = super::common::color_for_team(cx, i32::try_from(team_index).unwrap_or(0), None);
-            let panel = cx.view.tree().find_in(sel, "Background");
-            wd(cx, panel).brush_color = tint;
-            let loadout = cx.view.tree().find_in(card, "UI_Perks_Loadout");
-            wd(cx, loadout).vis = Vis::Collapsed;
-            // a bot's fighter is known from the begin; a human's comes with its preview and lock
-            let known = p.bot && !p.character.is_empty();
-            let slot = Slot {
-                pick: known.then(|| NetPick { character: p.character.clone(), skin: p.skin.clone() }),
-                locked: known,
-            };
-            self.slots.push(slot);
-            self.display(cx, i);
-        }
-        let _ = me;
-    }
-
-    /// DisplayCharacter(Character, Skin, bIsReady): the character info, the perks panel's fighter, the variant icon.
-    fn display(&mut self, cx: &mut Cx<'_>, i: usize) {
-        let Some(card) = self.cards.get(i).copied() else { return };
-        let slot = self.slots[i].clone();
-        let character = slot.pick.as_ref().map(|p| p.character.as_str()).filter(|c| !c.is_empty());
-        let fighter = character.and_then(|c| cx.view.fighters().get(c).cloned());
-        let entry =
-            character.and_then(|c| cx.view.local_roster().iter().find(|r| r.fighter.as_deref() == Some(c)).cloned());
-        let skin = slot
-            .pick
-            .as_ref()
-            .and_then(|p| skin_by_name(fighter.as_ref(), &p.skin).cloned())
-            .or_else(|| fighter.as_ref().and_then(|f| f.skins.iter().find(|s| s.is_default).cloned()));
-        let info = cx.view.tree().find_in(card, "UI_LP_CharacterInfo");
-        cx.visit::<LPCharacterInfo, _>(info, |c, cx| c.set_data(cx, entry.as_ref(), skin.as_ref(), slot.locked));
-        let icon = cx.view.tree().find_in(card, "Image_100");
-        if let Some(f) = &fighter {
-            let tex = skin.as_ref().map_or_else(|| f.skin.icon.clone(), |s| s.icon.clone());
-            wd(cx, icon).tex = Some(tex);
-        }
-        let loadout = cx.view.tree().find_in(card, "UI_Perks_Loadout");
-        let c = character.map(str::to_string);
-        cx.visit::<PerksLoadout, _>(loadout, |l, cx| {
-            l.set_character(cx, c.as_deref());
-            // (the character's saved perks are the local player's: the card shows the fighter's own once they come)
-            l.set_perks(cx, &[]);
-        });
-    }
-
-    /// The player of an account id.
-    fn player_of(&self, account: &str) -> Option<usize> {
-        self.begin.as_ref()?.players.iter().position(|p| !p.id.is_empty() && p.id == account)
-    }
-
-    /// AreAllCharactersLocked: the four cards' ShowPerksPanel (vis 3, Set Data(.., false)).
-    fn show_perks_when_all_locked(&mut self, cx: &mut Cx<'_>) {
-        if self.perks_shown || self.slots.is_empty() || !self.slots.iter().all(|s| s.locked) {
-            return;
-        }
-        self.perks_shown = true;
-        for i in 0..self.cards.len() {
-            let loadout = cx.view.tree().find_in(self.cards[i], "UI_Perks_Loadout");
-            wd(cx, loadout).vis = Vis::HitTestInvisible;
-        }
-    }
-
-    fn set_pick(&mut self, cx: &mut Cx<'_>, account: &str, pick: &NetPick, locked: bool) {
-        let Some(i) = self.player_of(account) else { return };
-        let slot = &mut self.slots[i];
-        slot.pick = Some(pick.clone());
-        slot.locked |= locked;
-        self.display(cx, i);
-    }
-
-    /// The news of the online pre-match, as the native PreMatchScreen's events.
     fn take_online(&mut self, cx: &mut Cx<'_>) {
+        let Some(s) = &mut self.selection else { return };
         if self.gone || cx.view.session.online.events.is_empty() {
             return;
         }
@@ -206,80 +302,58 @@ impl SpectatorPreMatch {
             .iter()
             .filter_map(|e| if let OnlineEvent::PreMatch(p) = e { Some(p.clone()) } else { None })
             .collect();
+        if events.is_empty() {
+            return;
+        }
         for e in events {
             match e {
-                PreMatchEvent::Previewed { account, pick } => self.set_pick(cx, &account, &pick, false),
-                // OnPlayerLockedCharacter: HandlePlayerData, then the perks panels when every fighter is locked
-                PreMatchEvent::Locked { account, pick } => {
-                    self.set_pick(cx, &account, &pick, true);
-                    self.show_perks_when_all_locked(cx);
-                }
-                PreMatchEvent::PlayersReady { picks, .. } => {
-                    for (i, p) in picks.iter().enumerate() {
-                        if i < self.slots.len() && !p.character.is_empty() {
-                            self.slots[i].pick = Some(p.clone());
-                            self.slots[i].locked = true;
-                            self.display(cx, i);
-                        }
+                PreMatchEvent::Previewed { account, pick } => s.set_pick(cx, &account, &pick, false),
+                PreMatchEvent::Locked { account, pick } => s.set_pick(cx, &account, &pick, true),
+                PreMatchEvent::PlayersReady { picks, map } => s.confirmed(cx, &picks, &map),
+                PreMatchEvent::ReadyPerks { account } => {
+                    if let Some(i) = s.player(&account) {
+                        s.slots[i].ready = true;
                     }
-                    self.show_perks_when_all_locked(cx);
                 }
-                PreMatchEvent::AllLockedPerks { perks } => self.all_locked_perks(cx, &perks),
-                // OnPlayerAbandonedPreMatch: the leave path
-                // (the pre-match ended for the players: the screen goes, the lobby stays)
-                PreMatchEvent::Kick(_) => self.leave(cx, false),
+                PreMatchEvent::AllLockedPerks { perks } => {
+                    s.reveal(cx, &perks);
+                    self.start(cx);
+                    return;
+                }
+                PreMatchEvent::Kick(_) => {
+                    self.leave(cx, false);
+                    return;
+                }
                 _ => {}
             }
         }
+        s.progress(cx);
     }
 
-    /// OnAllPlayersLockedPerks @2927: HandlePlayerData for all, then the match at once (no reveal, no delay).
-    fn all_locked_perks(&mut self, cx: &mut Cx<'_>, perks: &[Vec<String>]) {
-        if self.gone {
-            return;
-        }
-        self.perks_shown = false;
-        self.show_perks_when_all_locked(cx);
-        for i in 0..self.cards.len() {
-            let ids: Vec<Option<String>> = perks
-                .get(i)
-                .map(|p| p.iter().take(4).map(|x| Some(x.clone()).filter(|x| !x.is_empty())).collect())
-                .unwrap_or_default();
-            let list: Vec<_> = ids.iter().map(|id| perk_data(cx.view, id.as_deref())).collect();
-            let loadout = cx.view.tree().find_in(self.cards[i], "UI_Perks_Loadout");
-            cx.visit::<PerksLoadout, _>(loadout, |l, cx| l.set_perks(cx, &list));
-            self.slots[i].locked = true;
-            self.display_locked_only(cx, i);
-        }
+    /// OnAllPlayersLockedPerks @2927 starts travel immediately. Keep the final lineup on screen
+    /// through that transition and loading instead of adding a timer or asking the relay to wait.
+    fn start(&mut self, cx: &mut Cx<'_>) {
         self.gone = true;
-        let level =
-            self.begin.as_ref().map(|b| b.map.clone()).filter(|m| !m.is_empty()).unwrap_or_else(|| "Map".to_string());
+        let level = self
+            .selection
+            .as_ref()
+            .map(|s| s.map.clone())
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| "Map".to_string());
         Manager::unfocus_all(cx, 0);
+        let switcher = find(cx, "Switcher_Lobby");
+        wd(cx, switcher).vis = Vis::Collapsed;
+        Manager::clear_transition(cx);
+        cx.view.session.spectator_reveal = Some(Reveal::capture(cx));
         Manager::transition(
             cx,
             TransitionParams {
                 next_level: level,
                 kind: 0,
-                delay: 0.0,
-                force: false,
                 level_options: "Lobby".into(),
                 ..TransitionParams::default()
             },
         );
-    }
-
-    /// UpdatePerks(.., bLocked): the character info's ready mark, the perks left as they are.
-    fn display_locked_only(&mut self, cx: &mut Cx<'_>, i: usize) {
-        let card = self.cards[i];
-        let info = cx.view.tree().find_in(card, "UI_LP_CharacterInfo");
-        let slot = self.slots[i].clone();
-        let character = slot.pick.as_ref().map(|p| p.character.clone()).filter(|c| !c.is_empty());
-        let fighter = character.as_deref().and_then(|c| cx.view.fighters().get(c).cloned());
-        let entry = character
-            .as_deref()
-            .and_then(|c| cx.view.local_roster().iter().find(|r| r.fighter.as_deref() == Some(c)).cloned());
-        let skin = slot.pick.as_ref().and_then(|p| skin_by_name(fighter.as_ref(), &p.skin).cloned());
-        cx.visit::<LPCharacterInfo, _>(info, |c, cx| c.set_data(cx, entry.as_ref(), skin.as_ref(), true));
     }
 
     /// Button_LeaveLobby / Button_BackToLobby / OnPlayerAbandonedPreMatch: the same path for both, the main menu.
@@ -308,9 +382,10 @@ impl SpectatorPreMatch {
         for n in ["Button_LeaveLobby", "Button_BackToLobby"] {
             let b = find(cx, n);
             let i = cx.view.tree().find_in(b, "UI_Interactor");
-            super::controls::interactor::set_interactable(cx, i, false);
+            set_interactable(cx, i, false);
         }
         Manager::unfocus_all(cx, 0);
+        Manager::clear_transition(cx);
         Manager::transition(
             cx,
             TransitionParams {
@@ -324,12 +399,32 @@ impl SpectatorPreMatch {
         );
     }
 
-    /// UpdateBGTexture(MapSlug): the map's picture, else UI_ModeSelect_BG_Training; the brush takes the picture's size.
-    fn update_bg_texture(&mut self, cx: &mut Cx<'_>, map: &str) {
-        let tex = cx.view.map(map).map(|m| m.data.texture).filter(|t| !t.is_empty());
-        let bg = find(cx, "BGColor");
-        let w = wd(cx, bg);
-        w.tex = Some(tex.unwrap_or_else(|| "UI_ModeSelect_BG_Training".to_string()));
+    fn button(&mut self, cx: &mut Cx<'_>, board: WidgetId) {
+        let sw = find(cx, "Switcher_Lobby");
+        wd(cx, sw).active = i32::from(self.leader);
+        wd(cx, sw).pad = Margin::default();
+        place(cx, board, sw, [48., 818., if self.leader { 241. } else { 215. }, 50.]);
+        let me = cx.w;
+        let (name, key) = if self.leader { ("Button_BackToLobby", KEY_BACK) } else { ("Button_LeaveLobby", KEY_LEAVE) };
+        let b = find(cx, name);
+        let label = cx.view.game_text(key).to_string();
+        let leader = self.leader;
+        cx.visit::<ButtonSecondary, _>(b, |button, cx| {
+            button.init(cx, &label);
+            button.on_click.add(Handler { owner: me, id: B_LEAVE });
+            if leader {
+                let arrow = "ui_icons_backarrow";
+                cx.view.load_texture(arrow);
+                button.set_icon(cx, Some(arrow.to_owned()));
+                let size = find(cx, "IconSize");
+                wd(cx, size).w_override = 29. * SCALE;
+                wd(cx, size).h_override = 29. * SCALE;
+            }
+        });
+        self.base.context = cx.view.manager.new_guid();
+        let i = ButtonSecondary::interactor(cx, b);
+        set_context(cx, i, &self.base.context);
+        set_focused(cx, i, false);
     }
 }
 
@@ -338,34 +433,32 @@ impl Modal for SpectatorPreMatch {
         self.base.pre_show(cx, id);
     }
 
-    /// Construct @2641: the players' cards, the map's picture, the leader's or the member's button, then the screen is
-    /// up for the program (the pre-match's news follow).
     fn post_show(&mut self, cx: &mut Cx<'_>, _instructions: &str, extra_data: &str) {
         let Ok(start) = serde_json::from_str::<SpectatePreMatchStart>(extra_data) else { return };
         self.leader = start.leader;
-        let begin = start.begin;
-        self.build_cards(cx, &begin);
-        self.update_bg_texture(cx, &begin.map);
-        let sw = find(cx, "Switcher_Lobby");
-        wd(cx, sw).active = i32::from(self.leader);
-        let me = cx.w;
-        for (n, key) in [("Button_LeaveLobby", KEY_LEAVE), ("Button_BackToLobby", KEY_BACK)] {
-            let label = cx.view.game_text(key).to_string();
-            let b = find(cx, n);
-            cx.visit::<ButtonSecondary, _>(b, |b, cx| {
-                b.init(cx, &label);
-                b.on_click.add(Handler { owner: me, id: B_LEAVE });
-            });
+        let bg = find(cx, "BGColor");
+        let overlay = cx.view.tree().widget(bg).parent.expect("the spectator background is in an overlay");
+        for old in cx.view.tree().widget(overlay).children.clone() {
+            wd(cx, old).vis = Vis::Collapsed;
         }
-        self.begin = Some(begin);
+        let board = board(cx, overlay);
+        self.selection = Some(Selection::new(cx, board, &start.begin));
+        self.button(cx, board);
         cx.online(OnlineCmd::PreMatch(PreMatchCmd::ScreenUp));
     }
 
-    fn pre_dismiss(&mut self, _cx: &mut Cx<'_>) {}
+    fn pre_dismiss(&mut self, cx: &mut Cx<'_>) {
+        if let Some(s) = &self.selection {
+            s.lineup.release(cx);
+        }
+        cx.view.release_pictures(PICTURES);
+    }
+
     fn post_dismiss(&mut self, _cx: &mut Cx<'_>) {}
 
-    fn request_dismiss(&mut self, cx: &mut Cx<'_>, reason: &str, from_cancel: bool) {
-        self.base.request_dismiss(cx, reason, from_cancel);
+    fn request_dismiss(&mut self, cx: &mut Cx<'_>, _reason: &str, _from_cancel: bool) {
+        // The lobby underneath is detached, so the modal must always use the full leave path.
+        self.leave(cx, true);
     }
 
     fn get_modal_context(&self) -> String {
@@ -394,22 +487,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_cards_follow_the_team_styles_slot_order() {
-        let order = |style: u8| (0..5).map(|i| card_name(style, i)).collect::<Vec<_>>();
-        let teams = vec![Some("Team1Player1"), Some("Team2Player1"), Some("Team1Player2"), Some("Team2Player2"), None];
-        assert_eq!(order(0), teams);
-        assert_eq!(order(1), teams);
-        assert_eq!(order(3), teams);
-        assert_eq!(
-            order(2),
-            vec![Some("Team1Player1"), Some("Team1Player2"), Some("Team2Player1"), Some("Team2Player2"), None]
-        );
-    }
-
-    #[test]
-    fn the_team_label_keeps_the_trees_words_and_takes_the_team_number() {
-        assert_eq!(team_label("Team 1", 0), "Team 1");
-        assert_eq!(team_label("Team 1", 1), "Team 2");
-        assert_eq!(team_label("Team 12", 3), "Team 4");
+    fn only_a_confirmed_pick_replaces_a_lock() {
+        let mut slot = Slot::default();
+        let pick = NetPick { character: "taz".into(), skin: "skin1".into() };
+        let other = NetPick { character: "taz".into(), skin: "skin2".into() };
+        assert!(slot.apply(&pick, false));
+        assert!(!slot.apply(&pick, true));
+        assert!(slot.locked && !slot.ready);
+        assert!(!slot.apply(&other, false));
+        assert_eq!(slot.pick.as_ref(), Some(&pick));
+        assert!(slot.apply(&other, true));
+        assert_eq!(slot.pick.as_ref(), Some(&other));
     }
 }

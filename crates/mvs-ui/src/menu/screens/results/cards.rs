@@ -2,7 +2,7 @@
 //! world widget. The nameplates and stats stay in screen space above the actors.
 mod duel;
 mod highlights;
-mod sheet;
+pub(crate) mod sheet;
 use super::*;
 use crate::bundle::Rgba;
 use crate::menu::custom_text as words;
@@ -166,7 +166,7 @@ fn ramp(cx: &mut Cx<'_>, parent: WidgetId, rect: Rect, tint: Rgba) {
 
 const PANEL: u32 = 0x14274b;
 /// The panel's dots, dark at the top and thinning out downwards, by the build's dotted quad.
-fn dots(cx: &mut Cx<'_>, parent: WidgetId, rect: Rect, base: Rgba, dark: Rgba) {
+pub(crate) fn dots(cx: &mut Cx<'_>, parent: WidgetId, rect: Rect, base: Rgba, dark: Rgba) {
     let Some(path) = cx.view.bundle.material_path("MI_Quad_ShopCell").map(str::to_string) else { return };
     let mut mid = crate::slate::Mid::of(&path);
     for (k, v) in [

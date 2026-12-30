@@ -31,7 +31,10 @@ use super::widgets::nav::{GlobalNav, live};
 use super::widgets::profile::character_of;
 use super::widgets::social::SocialPanel;
 use crate::bundle::Rgba;
-use crate::slate::{HAlign, Justify, Margin, VAlign, Vis, WidgetId};
+use crate::slate::{HAlign, Justify, Margin, Stretch, StretchDir, VAlign, Vis, WidgetId};
+
+mod problem;
+pub use problem::ReplayProblem;
 
 /// The screen's class (drawn on WBP_CustomGame's tree, `view.rs` TREE_OF) and its modal id.
 pub const CLASS: &str = "ReplaysBrowser";
@@ -101,16 +104,10 @@ pub struct ReplayRow {
     pub playable: bool,
     /// Its map is one the game no longer has.
     pub map_gone: bool,
-    /// What Watch should explain when a required mod is unavailable.
-    pub mod_problem: Option<String>,
+    /// What the details panel can explain before trying to play the match.
+    pub mod_problem: Option<ReplayProblem>,
     /// The version of the game the replay was made on (empty: its file does not read).
     pub version: String,
-}
-
-impl ReplayRow {
-    fn watch_enabled(&self) -> bool {
-        self.playable || self.mod_problem.is_some()
-    }
 }
 
 /// What the screens ask of the program.
@@ -154,19 +151,11 @@ pub fn length_text(ticks: u32) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// A row's tag explains why the replay cannot play.
-fn tag_of(row: &ReplayRow) -> Option<&'static str> {
-    if row.mod_problem.is_some() {
-        return Some(custom_text::REPLAY_MOD_REQUIRED);
-    }
-    if row.map_gone {
-        return Some(custom_text::REPLAY_MAP_GONE);
-    }
-    (!row.playable).then_some(custom_text::REPLAY_OTHER_VERSION)
-}
-
 /// The mode's words: the kind's and the team style's.
 fn mode_text(view: &MenuView, row: &ReplayRow) -> String {
+    if row.unreadable() {
+        return custom_text::replays::NO_DETAILS.to_owned();
+    }
     let Some(m) = row.mode else { return String::new() };
     let kind = match m {
         ReplayMode::Versus => custom_text::REPLAY_VERSUS,
@@ -190,7 +179,7 @@ fn result_text(view: &MenuView, r: &ReplayResult) -> String {
         ReplayResult::Draw => view.game_text(DRAW).to_string(),
         ReplayResult::Unfinished => custom_text::REPLAY_UNFINISHED.to_string(),
         ReplayResult::Watched { winner } => custom_text::replay_won_by(winner),
-        ReplayResult::Unknown => String::new(),
+        ReplayResult::Unknown => custom_text::replays::FILE_ERROR.to_owned(),
     }
 }
 
@@ -204,10 +193,10 @@ struct TabLook {
 
 /// The look of a result's tab: a win and a loss in the Ally and Enemy colours with the trophies, a draw plain with
 /// the accent's edge, an unfinished match dim with the clock, a watched match the accent's with the crown.
-fn tab_look(cx: &Cx<'_>, r: &ReplayResult) -> Option<TabLook> {
+fn tab_look(cx: &Cx<'_>, r: &ReplayResult) -> TabLook {
     let lighter = |c: Rgba| [c[0] + (1.0 - c[0]) * 0.45, c[1] + (1.0 - c[1]) * 0.45, c[2] + (1.0 - c[2]) * 0.45, 1.0];
     let accent = palette_entry(cx, ACCENT);
-    Some(match r {
+    match r {
         ReplayResult::Won => {
             let c = palette_entry(cx, 0);
             TabLook { fill: c, edge: lighter(c), icon: Some(ICON_VICTORY) }
@@ -221,8 +210,8 @@ fn tab_look(cx: &Cx<'_>, r: &ReplayResult) -> Option<TabLook> {
         ReplayResult::Watched { .. } => {
             TabLook { fill: list_look::TEAL_BANNER.1, edge: accent, icon: Some(ICON_CROWN) }
         }
-        ReplayResult::Unknown => return None,
-    })
+        ReplayResult::Unknown => TabLook { fill: DIM_BADGE, edge: DIM_EDGE, icon: Some(ICON_WARNING) },
+    }
 }
 
 /// The words of a map name with no MapData: a custom map the game no longer has by its layout's key (`Rising`).
@@ -237,6 +226,9 @@ fn bare_map(map: &str) -> String {
 
 /// The map's shown name: its MapData's, else the name the file holds.
 fn map_name(view: &MenuView, row: &ReplayRow) -> String {
+    if row.unreadable() {
+        return custom_text::replays::UNREADABLE.to_owned();
+    }
     let map = row.map.as_deref().and_then(|m| view.map(m));
     map.map(|m| m.data.display_name)
         .filter(|n| !n.is_empty())
@@ -261,6 +253,10 @@ const ICON_VICTORY: &str = "ui_icons_trophy_victory";
 const ICON_DEFEAT: &str = "ui_icons_trophy_defeat";
 const ICON_UNFINISHED: &str = "ui_icon_clock";
 const ICON_CROWN: &str = "UI_Icon_Crown";
+const ICON_WARNING: &str = "ui_icons_warning";
+const ICON_FOLDER: &str = "ui_icons_hyperlink";
+const ICON_LOCK: &str = "ui_icons_locked";
+const WARNING: Rgba = [1.0, 0.70, 0.072, 1.0];
 /// A fighter's side in a match that has winners, shown under its portrait: a glow rising from the portrait's foot
 /// (the port's soft edge, `port_ramp_v`) and a thin bar along it, a winner's in the Ally colour (the VICTORY tab's),
 /// a loser's in the Enemy colour (the DEFEAT tab's) and fainter. The glow's and the bar's alpha, the bar's height as a
@@ -324,8 +320,6 @@ const TEAM_GAP: f64 = 16.0;
 /// A row's focus frame is this much bigger on each side than its card; the room the list leaves for it.
 const FOCUS_OUT: f64 = 8.0;
 const FOCUS_ROOM: f64 = 25.0;
-/// Another version's row.
-const FADED: f64 = 0.45;
 
 /// The panel: its width, inner padding, picture height, the players' portraits.
 const PANEL_W: f64 = 700.0;
@@ -342,10 +336,6 @@ const BIG_PLAYER_FONT: f64 = 21.0;
 const BIG_PLAYER_PORTRAIT: f64 = 58.0;
 /// A big match's picture is this much lower, for the players' second lines.
 const BIG_PICTURE_H: f64 = 250.0;
-/// The panel picture's tab.
-const PANEL_TAB_W: f64 = 300.0;
-const PANEL_TAB_H: f64 = 62.0;
-const PANEL_TAB_ICON: f64 = 34.0;
 const FACT_FONT: f64 = 34.0;
 /// The panel's version line.
 const VERSION_FONT: f64 = 18.0;
@@ -376,13 +366,12 @@ const H_ROW_FOCUS: u32 = 0x2_0000;
 const H_ROW_UNFOCUS: u32 = 0x3_0000;
 const ROW_IDS: u32 = 0x1_0000;
 
-/// A result's tab, `w` x `h`, leaning (TAB_SLANT) at its right and cut square at its left: a light edge, a dark seam,
+/// A result's tab, leaning (TAB_SLANT) at its right and cut square at its left: a light edge, a dark seam,
 /// then the result's face (its block, the gradient's shade, a sheen over its upper half, the bundle's halftone, a
 /// bright line along its top and a dark one along its foot), and on it the icon and the word in the title's face,
-/// centred in the face's room, `stacked` the icon over the word (else beside it). None for a result with no look.
-fn result_tab(cx: &mut Cx<'_>, r: &ReplayResult, words: &str, size: [f64; 3], stacked: bool) -> Option<WidgetId> {
-    let [w, h, icon_size] = size;
-    let look = tab_look(cx, r)?;
+/// centred in the face's room.
+fn result_tab(cx: &mut Cx<'_>, look: TabLook, words: &str) -> WidgetId {
+    let (w, h) = (BADGE_W, ROW_H);
     let run = TAB_SLANT.to_radians().tan() * h;
     // (the face's right edge at half its height; it leans run / 2 further at its top)
     let face_r = run / 2.0 + TAB_EDGE;
@@ -438,7 +427,7 @@ fn result_tab(cx: &mut Cx<'_>, r: &ReplayResult, words: &str, size: [f64; 3], st
         add(cx, face, b);
     }
     // the icon and the word, centred in the face's room
-    let content = plain(cx, if stacked { "VerticalBox" } else { "HorizontalBox" }, "TabContent");
+    let content = plain(cx, "VerticalBox", "TabContent");
     set(cx, content, |x| {
         x.h_align = HAlign::Center;
         x.v_align = VAlign::Center;
@@ -446,17 +435,15 @@ fn result_tab(cx: &mut Cx<'_>, r: &ReplayResult, words: &str, size: [f64; 3], st
     });
     add(cx, clip, content);
     if let Some(icon) = look.icon {
-        let img = shadowed_icon(cx, "TabIcon", icon, icon_size, CREAM);
+        let img = shadowed_icon(cx, "TabIcon", icon, BADGE_ICON, CREAM);
         set(cx, img, |x| {
             x.h_align = HAlign::Center;
             x.v_align = VAlign::Center;
-            x.pad =
-                if stacked { Margin { b: 6.0, ..Margin::default() } } else { Margin { r: 12.0, ..Margin::default() } };
+            x.pad = Margin { b: 6.0, ..Margin::default() };
         });
         add(cx, content, img);
     }
-    let font = if stacked { BADGE_FONT } else { BADGE_FONT * 0.95 };
-    let text = label(cx, "TabWord", TITLE_FACE, font, CREAM);
+    let text = label(cx, "TabWord", TITLE_FACE, BADGE_FONT, CREAM);
     set(cx, text, |x| {
         x.text = words.to_string();
         x.upper = true;
@@ -467,9 +454,8 @@ fn result_tab(cx: &mut Cx<'_>, r: &ReplayResult, words: &str, size: [f64; 3], st
         x.v_align = VAlign::Center;
         x.justify = Justify::Center;
     });
-    let icon_room = if stacked || look.icon.is_none() { 0.0 } else { icon_size + 12.0 };
     // (the face's width at its foot, the narrowest it is)
-    let room = w - face_r - run / 2.0 - 2.0 * TAB_PAD - icon_room;
+    let room = w - face_r - run / 2.0 - 2.0 * TAB_PAD;
     let fitted = sized(cx, "TabWordRoom", f64::NAN, f64::NAN);
     set(cx, fitted, |x| {
         x.max_w = room;
@@ -480,7 +466,7 @@ fn result_tab(cx: &mut Cx<'_>, r: &ReplayResult, words: &str, size: [f64; 3], st
     set(cx, text, |x| x.h_align = HAlign::Center);
     add(cx, fitted, f);
     add(cx, content, fitted);
-    Some(root)
+    root
 }
 
 /// An icon of the bundle, `size` square in `tint`, over a dark copy of it set off down and right.
@@ -604,15 +590,14 @@ struct Panel {
     picture: Option<WidgetId>,
     /// The picture's box (lower for a big match).
     picture_box: Option<WidgetId>,
-    /// Where the result's tab goes (made anew for each replay).
-    badge: Option<WidgetId>,
     map: Option<WidgetId>,
     mode: Option<WidgetId>,
-    tag: Option<WidgetId>,
+    problem: Option<WidgetId>,
+    lock: Option<WidgetId>,
     players: Option<WidgetId>,
     length: Option<WidgetId>,
     played: Option<WidgetId>,
-    /// The small line of the version the replay was made on.
+    /// The version beside the players heading.
     version: Option<WidgetId>,
     buttons: Option<WidgetId>,
 }
@@ -698,7 +683,7 @@ impl ReplaysBrowser {
         });
         add(cx, ov, col);
 
-        // the picture, the result's badge on its corner
+        // Keep the map name and mode on the picture to leave room for recovery steps.
         let pic_box = sized(cx, "PanelPictureBox", f64::NAN, PICTURE_H);
         add(cx, col, pic_box);
         let pic_ov = plain(cx, "Overlay", "PanelPicture");
@@ -708,34 +693,44 @@ impl ReplaysBrowser {
         add(cx, pic_ov, pic_back);
         let (sb, img) = cover_picture(cx, "PanelPictureScale");
         add(cx, pic_ov, sb);
-        let badge = plain(cx, "Overlay", "PanelBadge");
-        set(cx, badge, |x| {
-            x.h_align = HAlign::Left;
+        cx.view.load_texture(TAB_SHADE);
+        let shade = plain(cx, "Image", "PanelShade");
+        set(cx, shade, |x| {
+            x.tex = Some(TAB_SHADE.to_owned());
+            x.color = [0.0, 0.0, 0.0, 0.9];
+            x.brush_tint = [1.0; 4];
+        });
+        add(cx, pic_ov, shade);
+        let caption = plain(cx, "VerticalBox", "PanelCaption");
+        set(cx, caption, |x| {
             x.v_align = VAlign::Bottom;
+            x.pad = Margin { l: 24.0, t: 0.0, r: 24.0, b: 18.0 };
         });
-        add(cx, pic_ov, badge);
-
-        // the words
+        add(cx, pic_ov, caption);
         let map = label(cx, "PanelMap", TITLE_FACE, PANEL_MAP_FONT, CREAM);
-        set(cx, map, |x| {
-            x.upper = true;
-            x.wrap_at = PANEL_W - 2.0 * PANEL_PAD;
-            x.pad = Margin { t: 18.0, ..Margin::default() };
-        });
-        add(cx, col, map);
-        let mode = label(cx, "PanelMode", BODY_FACE, PANEL_MODE_FONT, CREAM_DIM);
-        add(cx, col, mode);
-        let tag = label(cx, "PanelTag", BODY_FACE, TAG_FONT, accent);
-        set(cx, tag, |x| x.upper = true);
-        add(cx, col, tag);
+        set(cx, map, |x| x.upper = true);
+        let mode = label(cx, "PanelMode", BODY_FACE, PANEL_MODE_FONT, CREAM);
+        for w in [map, mode] {
+            set(cx, w, |x| {
+                x.shadow_color = TAB_TEXT_SHADOW;
+                x.shadow_offset = [2.0, 2.0];
+            });
+            let fitted = fit(cx, w);
+            add(cx, caption, fitted);
+        }
 
         // the players
+        let headings = plain(cx, "HorizontalBox", "PanelHeadings");
+        set(cx, headings, |x| x.pad = Margin { t: SECTION_GAP, b: 8.0, ..Margin::default() });
+        add(cx, col, headings);
         let heading = label(cx, "PanelPlayersHeading", TITLE_FACE, HEADING_FONT, accent);
-        set(cx, heading, |x| {
-            x.text = custom_text::REPLAY_PLAYERS.to_string();
-            x.pad = Margin { t: SECTION_GAP, b: 8.0, ..Margin::default() };
-        });
-        add(cx, col, heading);
+        set(cx, heading, |x| x.text = custom_text::REPLAY_PLAYERS.to_owned());
+        add(cx, headings, heading);
+        let version = label(cx, "PanelVersion", BODY_FACE, VERSION_FONT, CREAM_DIM);
+        let version_fit = fit(cx, version);
+        set(cx, version, |x| x.h_align = HAlign::Right);
+        set(cx, version_fit, |x| x.fill = 1.0);
+        add(cx, headings, version_fit);
         let players = plain(cx, "VerticalBox", "PanelPlayers");
         add(cx, col, players);
 
@@ -755,14 +750,15 @@ impl ReplaysBrowser {
             add(cx, f, v);
             values.push(v);
         }
-        let version = label(cx, "PanelVersion", BODY_FACE, VERSION_FONT, CREAM_DIM);
-        set(cx, version, |x| x.pad = Margin { t: 14.0, ..Margin::default() });
-        add(cx, col, version);
-
-        // the room left, then the actions
-        let spacer = plain(cx, "Overlay", "PanelSpacer");
-        set(cx, spacer, |x| x.fill = 1.0);
-        add(cx, col, spacer);
+        // A long recovery message can shrink within the remaining space. Keep the buttons still.
+        let problem = plain(cx, "ScaleBox", "PanelProblem");
+        set(cx, problem, |x| {
+            x.fill = 1.0;
+            x.stretch = Stretch::ScaleToFit;
+            x.stretch_dir = StretchDir::DownOnly;
+            x.pad = Margin { t: 18.0, b: 18.0, ..Margin::default() };
+        });
+        add(cx, col, problem);
         let buttons = plain(cx, "HorizontalBox", "PanelButtons");
         set(cx, buttons, |x| {
             x.vis = Vis::SelfHitTestInvisible;
@@ -770,13 +766,23 @@ impl ReplaysBrowser {
         });
         add(cx, col, buttons);
         let watch = find(cx, "Btn_StartMatch");
-        cx.view.tree_mut().insert(col, watch, None);
+        let watch_box = plain(cx, "Overlay", "PanelWatch");
+        set(cx, watch_box, |x| x.vis = Vis::SelfHitTestInvisible);
+        add(cx, col, watch_box);
+        cx.view.tree_mut().insert(watch_box, watch, None);
         set(cx, watch, |x| {
             x.h_align = HAlign::Fill;
             x.v_align = VAlign::Bottom;
             x.pad = Margin::default();
             x.fill = 0.0;
         });
+        let lock = shadowed_icon(cx, "WatchLock", ICON_LOCK, 34.0, CREAM_DIM);
+        set(cx, lock, |x| {
+            x.h_align = HAlign::Center;
+            x.v_align = VAlign::Center;
+            x.transform.translation = [-90.0, 0.0];
+        });
+        add(cx, watch_box, lock);
 
         // the line while none is picked (over the details)
         let none = label(cx, "PanelNone", BODY_FACE, PANEL_MODE_FONT, CREAM_DIM);
@@ -790,14 +796,14 @@ impl ReplaysBrowser {
         add(cx, ov, none);
 
         self.panel = Panel {
-            details: vec![pic_box, map, mode, heading, players, facts, version],
+            details: vec![pic_box, headings, players, facts],
             none: Some(none),
             picture: Some(img),
             picture_box: Some(pic_box),
-            badge: Some(badge),
             map: Some(map),
             mode: Some(mode),
-            tag: Some(tag),
+            problem: Some(problem),
+            lock: Some(lock),
             players: Some(players),
             length: values.first().copied(),
             played: values.get(1).copied(),
@@ -806,22 +812,30 @@ impl ReplaysBrowser {
         };
     }
 
-    /// A ButtonSecondary like the page's BACK in the panel's row of actions, half the row wide.
+    /// Two copies of the page's BACK. The folder action gets more space for its icon and longer label.
     fn add_panel_button(&mut self, cx: &mut Cx<'_>, name: &str, label: &str, first: bool, click: u32) -> WidgetId {
         let w = MenuView::create(cx, "UI_ButtonSecondary");
         let back = find(cx, "CancelCustomGameButton");
+        let share = if first { 0.44 } else { 0.56 };
         let mut props = cx.view.tree().props(back).clone();
         if let serde_json::Value::Object(o) = &mut props {
             o.insert("buttonLabel".into(), json!({ "CultureInvariantString": label }));
-            let half = (PANEL_W - 2.0 * PANEL_PAD - BUTTON_GAP) / 2.0;
-            o.insert("OverrideSize".into(), json!({ "X": half, "Y": BUTTON_H }));
+            let width = (PANEL_W - 2.0 * PANEL_PAD - BUTTON_GAP) * share;
+            o.insert("OverrideSize".into(), json!({ "X": width, "Y": BUTTON_H }));
+            if click == H_SHOW_IN_FOLDER {
+                cx.view.load_texture(ICON_FOLDER);
+                o.insert("icon".into(), json!(ICON_FOLDER));
+                o.insert("IsMirrored".into(), json!(true));
+                o.insert("IconSizeW".into(), json!(26.0));
+                o.insert("IconSizeH".into(), json!(26.0));
+            }
             for (k, v) in o.clone() {
                 cx.view.tree_mut().set_prop(w, &k, v);
             }
         }
         set(cx, w, |x| {
             x.name = name.to_string();
-            x.fill = 1.0;
+            x.fill = share;
             x.h_align = HAlign::Fill;
             x.pad = Margin { l: if first { 0.0 } else { BUTTON_GAP }, ..Margin::default() };
         });
@@ -947,7 +961,8 @@ impl ReplaysBrowser {
         let tag_w = tree.find_in(w, "Spectate_VictoryTextHeader");
         let focus = tree.find_in(w, "UI_FocusedCommon");
         let result = result_text(cx.view, &row.result);
-        let result_color = tab_look(cx, &row.result).map_or(PLAIN_BADGE, |l| l.edge);
+        let look = tab_look(cx, &row.result);
+        let result_color = look.edge;
 
         // the card: the map's picture cropped to the row, a shade over it
         let tex = map_texture(cx.view, row);
@@ -958,13 +973,10 @@ impl ReplaysBrowser {
         let strip_fill = block(cx, "ResultStripFill", result_color);
         add(cx, strip, strip_fill);
         MenuView::add_child(cx, hb, strip, Some(0));
-        let tab = match result_tab(cx, &row.result, &result, [BADGE_W, ROW_H, BADGE_ICON], true) {
-            Some(t) => t,
-            None => sized(cx, "ResultTab", BADGE_W, ROW_H),
-        };
+        let tab = result_tab(cx, look, &result);
         MenuView::add_child(cx, hb, tab, Some(1));
 
-        // the map and mode (and a tag: another version)
+        // Keep unavailable matches legible. The warning identifies a missing requirement.
         set(cx, text_col, |x| {
             x.fill = 1.0;
             x.clip = true;
@@ -974,7 +986,7 @@ impl ReplaysBrowser {
         let name = map_name(cx.view, row);
         set(cx, map_text, |x| {
             x.text = name;
-            x.font_size = MAP_FONT;
+            x.font_size = if row.unreadable() { MAP_FONT * 0.85 } else { MAP_FONT };
             x.color = CREAM;
             x.upper = true;
         });
@@ -990,17 +1002,33 @@ impl ReplaysBrowser {
         });
         // (the map's line first, then the mode's)
         cx.view.tree_mut().insert(text_col, mode_text_w, None);
-        let tag = tag_of(row);
-        let accent = palette_entry(cx, ACCENT);
-        cx.view.tree_mut().insert(text_col, tag_w, None);
-        set(cx, tag_w, |x| {
-            x.text = tag.unwrap_or_default().to_string();
-            x.upper = true;
-            x.font_size = TAG_FONT;
-            x.color = accent;
+        let tag = row.tag();
+        let warning = plain(cx, "HorizontalBox", "RowWarning");
+        set(cx, warning, |x| {
             x.pad = Margin { t: 4.0, ..Margin::default() };
             x.vis = if tag.is_some() { Vis::HitTestInvisible } else { Vis::Collapsed };
         });
+        add(cx, text_col, warning);
+        if tag.is_some() {
+            let icon = shadowed_icon(cx, "WarningIcon", ICON_WARNING, 22.0, CREAM);
+            set(cx, icon, |x| {
+                x.v_align = VAlign::Center;
+                x.pad = Margin { r: 8.0, ..Margin::default() };
+            });
+            add(cx, warning, icon);
+        }
+        set(cx, tag_w, |x| {
+            x.text = tag.unwrap_or_default().to_string();
+            x.upper = true;
+            x.typeface = Some(TITLE_FACE.to_owned());
+            x.font_size = TAG_FONT;
+            x.color = WARNING;
+            x.pad = Margin::default();
+            x.vis = if tag.is_some() { Vis::HitTestInvisible } else { Vis::Collapsed };
+        });
+        let warning_fit = fit(cx, tag_w);
+        set(cx, warning_fit, |x| x.fill = 1.0);
+        add(cx, warning, warning_fit);
         set(cx, result_col, |x| x.vis = Vis::Collapsed);
 
         // the portraits, then the length and date
@@ -1021,7 +1049,11 @@ impl ReplaysBrowser {
         add(cx, when, when_col);
         let length = label(cx, "Length", TITLE_FACE, LENGTH_FONT, CREAM);
         set(cx, length, |x| {
-            x.text = length_text(row.ticks);
+            if row.unreadable() {
+                x.vis = Vis::Collapsed;
+            } else {
+                x.text = length_text(row.ticks);
+            }
             x.h_align = HAlign::Right;
             x.justify = Justify::Right;
         });
@@ -1048,9 +1080,6 @@ impl ReplaysBrowser {
         MenuView::add_child(cx, scroll, w, None);
         set(cx, w, |x| {
             x.pad = Margin { l: FOCUS_ROOM, t: FOCUS_OUT, r: FOCUS_ROOM, b: ROW_GAP };
-            if !row.playable {
-                x.opacity = FADED;
-            }
         });
         let r = Row {
             data: row.clone(),
@@ -1169,8 +1198,11 @@ impl ReplaysBrowser {
     fn fill_panel(&mut self, cx: &mut Cx<'_>) {
         let p = self.panel.clone();
         let row = self.selected.and_then(|i| self.rows.get(i)).map(|r| r.data.clone());
+        if let Some(problem) = p.problem {
+            problem::fill(cx, problem, row.as_ref());
+        }
         for &w in &p.details {
-            let on = row.is_some();
+            let on = row.as_ref().is_some_and(|r| !r.unreadable());
             set(cx, w, |x| x.vis = if on { Vis::SelfHitTestInvisible } else { Vis::Collapsed });
         }
         // (an empty list says so itself)
@@ -1185,9 +1217,6 @@ impl ReplaysBrowser {
                     x.text = String::new();
                     x.tex = None;
                 });
-            }
-            if let Some(t) = p.tag {
-                set(cx, t, |x| x.vis = Vis::Collapsed);
             }
             if let Some(players) = p.players {
                 for c in cx.view.tree().widget(players).children.clone() {
@@ -1206,27 +1235,23 @@ impl ReplaysBrowser {
                 x.tex = tex;
             });
         }
-        let result = result_text(cx.view, &row.result);
-        if let Some(b) = p.badge {
-            for c in cx.view.tree().widget(b).children.clone() {
-                MenuView::discard(cx, c);
-            }
-            if let Some(tab) = result_tab(cx, &row.result, &result, [PANEL_TAB_W, PANEL_TAB_H, PANEL_TAB_ICON], false) {
-                add(cx, b, tab);
-            }
-        }
         let big = row.fighters.len() > 4;
         if let Some(pb) = p.picture_box {
-            set(cx, pb, |x| x.h_override = if big { BIG_PICTURE_H } else { PICTURE_H });
+            let height = match (row.playable, row.fighters.len()) {
+                (true, _) if big => BIG_PICTURE_H,
+                (true, _) => PICTURE_H,
+                (false, 0..=2) => 265.0,
+                (false, 3..=4) => 212.0,
+                (false, _) => 160.0,
+            };
+            set(cx, pb, |x| x.h_override = height);
         }
         let name = map_name(cx.view, &row);
         let mode = mode_text(cx.view, &row);
-        let tag = tag_of(&row).unwrap_or("");
         let texts = [
             (p.map, name),
             (p.mode, mode),
-            (p.tag, tag.to_string()),
-            (p.length, length_text(row.ticks)),
+            (p.length, if row.unreadable() { String::new() } else { length_text(row.ticks) }),
             (p.played, row.date.clone()),
             (p.version, if row.version.is_empty() { String::new() } else { custom_text::replay_version(&row.version) }),
         ];
@@ -1234,10 +1259,6 @@ impl ReplaysBrowser {
             if let Some(w) = w {
                 set(cx, w, |x| x.text = t);
             }
-        }
-        if let Some(t) = p.tag {
-            let on = !tag.is_empty();
-            set(cx, t, |x| x.vis = if on { Vis::HitTestInvisible } else { Vis::Collapsed });
         }
         if let Some(players) = p.players {
             self.fill_players(cx, players, &row);
@@ -1253,6 +1274,9 @@ impl ReplaysBrowser {
             MenuView::discard(cx, c);
         }
         let n = row.fighters.len();
+        if n == 0 {
+            return;
+        }
         let big = n > 4;
         let groups = team_groups(row);
         let per_line = if big { n.div_ceil(2).max(groups.iter().map(Vec::len).max().unwrap_or(0)).min(4) } else { 2 };
@@ -1332,10 +1356,13 @@ impl ReplaysBrowser {
     /// WATCH and DELETE as the selected row allows (SHOW IN FOLDER always).
     fn buttons_follow(&mut self, cx: &mut Cx<'_>) {
         let sel = self.selected.and_then(|i| self.rows.get(i));
-        let (any, playable) = sel.map_or((false, false), |r| (true, r.data.watch_enabled()));
+        let (any, playable) = sel.map_or((false, false), |r| (true, r.data.playable));
         let watch = find(cx, "Btn_StartMatch");
         let wi = Self::button_interactor(cx, watch);
         interactor::set_interactable(cx, wi, playable);
+        if let Some(lock) = self.panel.lock {
+            set(cx, lock, |x| x.vis = if any && !playable { Vis::HitTestInvisible } else { Vis::Collapsed });
+        }
         if let Some(d) = self.delete_button {
             let i = Self::button_interactor(cx, d);
             interactor::set_interactable(cx, i, any);
@@ -1357,9 +1384,8 @@ impl ReplaysBrowser {
     fn plain_words(&self, cx: &mut Cx<'_>, i: usize) {
         let Some(r) = self.rows.get(i) else { return };
         let (mode, tag) = (r.mode_text, r.tag_text);
-        let accent = palette_entry(cx, ACCENT);
         set(cx, mode, |x| x.color = CREAM_DIM);
-        set(cx, tag, |x| x.color = accent);
+        set(cx, tag, |x| x.color = WARNING);
     }
 
     /// Whether row `i` has the pointer on it: the mouse's hover or the game's cursor's
@@ -1385,11 +1411,7 @@ impl ReplaysBrowser {
 
     /// Watch: the menus leave through a fade to black for the replay's match (`REPLAY_LEVEL`).
     fn watch(&mut self, cx: &mut Cx<'_>, i: usize) {
-        let Some(r) = self.rows.get(i).filter(|r| r.data.watch_enabled()) else { return };
-        if let Some(problem) = &r.data.mod_problem {
-            Self::watch_error(cx, problem.clone());
-            return;
-        }
+        let Some(r) = self.rows.get(i).filter(|r| r.data.playable) else { return };
         let path = r.data.path.clone();
         cx.view.session.replays.reopen = true;
         cx.post("ui_menu_confirm");
@@ -1599,7 +1621,7 @@ impl Controller for ReplaysBrowser {
                 // so its confirm goes on to WATCH
                 let i = (id - H_ROW_CLICK) as usize;
                 self.select(cx, i);
-                if !self.pointed(cx, i) && self.rows.get(i).is_some_and(|r| r.data.watch_enabled()) {
+                if !self.pointed(cx, i) && self.rows.get(i).is_some_and(|r| r.data.playable) {
                     let watch = find(cx, "Btn_StartMatch");
                     let wi = Self::button_interactor(cx, watch);
                     set_focused(cx, wi, false);

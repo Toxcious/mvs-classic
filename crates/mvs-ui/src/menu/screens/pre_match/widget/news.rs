@@ -98,7 +98,7 @@ impl PreMatch {
         for at in 0..self.sels.len() {
             let Some(p) = picks.get(at) else { continue };
             let Some(c) = self.roster_of(cx, &p.character) else { continue };
-            if self.team_of(&self.sels[at]) == 4 {
+            if self.team_of(&self.sels[at]) == SPECTATOR_TEAM {
                 continue;
             }
             if !self.is_me(at) {

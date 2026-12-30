@@ -1,5 +1,5 @@
 //! Tree Fort Home. The scene and card art come from the player's store.
-use super::super::{CrashButton, FINN, FORT, FORT_ART, JAKE};
+use super::super::{CrashButton, FINN, FORT, FORT_ART, JAKE, PlayProblem};
 use super::*;
 
 pub(super) fn page(c: &mut Canvas, m: &Model, st: &mut PageState, out: &mut Vec<Action>) {
@@ -500,7 +500,8 @@ fn issues(c: &mut Canvas, m: &Model, st: &mut PageState, x: f32, sy: f32, out: &
         st.issue_scroll = 0.;
         return false;
     }
-    let y = 223.;
+    let retry = matches!(play, Some(PlayProblem::Rebuild(_))) && m.home.can_rebuild;
+    let y = if retry { 234. } else { 223. };
     let wd = 317.;
     // (a crash with another problem in the panel comes after it, under its own title in the pane: the other
     // problem's title and buttons stay together)
@@ -513,8 +514,8 @@ fn issues(c: &mut Canvas, m: &Model, st: &mut PageState, x: f32, sy: f32, out: &
         w::CRASH_TITLE
     } else if let Some(problem) = play {
         match problem {
-            super::super::PlayProblem::Play(_) => w::CANT_PLAY,
-            super::super::PlayProblem::Rebuild(_) => w::REBUILD_GAME,
+            PlayProblem::Play(_) => w::CANT_PLAY,
+            PlayProblem::Rebuild(_) => w::REBUILD_STOPPED,
         }
     } else if update.is_some() {
         if m.home.check_failed { w::CHECK_FAILED_TITLE } else { w::UPDATE_FAILED_TITLE }
@@ -549,7 +550,9 @@ fn issues(c: &mut Canvas, m: &Model, st: &mut PageState, x: f32, sy: f32, out: &
         None
     };
     let end = sy - if action.is_some() { 62. } else { 26. };
-    let pane = [x, y + 39., wd, end - y - 39.];
+    let body_top = y + if retry { 48. } else { 39. };
+    let pane = [x, body_top, wd, end - body_top];
+    let mut retry_clicked = false;
     body(c, pane, &mut st.issue_scroll, |c, top| {
         let mut py = top;
         if repair {
@@ -560,7 +563,15 @@ fn issues(c: &mut Canvas, m: &Model, st: &mut PageState, x: f32, sy: f32, out: &
         }
         if let Some(problem) = play {
             py += notice(c, x, py, wd, problem.message(), Tone::Bad) + 8.;
-            if m.build.diagnostics {
+            if retry {
+                py += 4.;
+                let (hit, bw) = c.button(x, py, w::RETRY_REBUILD, false, Btn::Primary, false);
+                retry_clicked = hit;
+                if m.build.diagnostics {
+                    import_diagnostics(c, &m.build, x + bw + 10., py + 4., out);
+                }
+                py += 49.;
+            } else if m.build.diagnostics {
                 import_diagnostics(c, &m.build, x, py, out);
                 py += 38.;
             }
@@ -595,6 +606,15 @@ fn issues(c: &mut Canvas, m: &Model, st: &mut PageState, x: f32, sy: f32, out: &
         }
         py - top
     });
+    if retry_clicked {
+        // Recheck the folders and let the player confirm before replacing any files.
+        preferences::reset(st);
+        st.settings = true;
+        st.tab = 1;
+        st.confirm_rebuild = true;
+        st.rebuild_space = None;
+        out.push(Action::SettingsOpened);
+    }
     if let Some((label, action, disabled)) = action
         && c.button(x, end + 6., label, false, Btn::Plain, disabled).0
     {

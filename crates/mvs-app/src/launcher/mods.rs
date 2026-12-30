@@ -17,7 +17,7 @@ mod transaction;
 
 use super::folders;
 use mvs_pak::mods::{Cosmetics, ModList, ModReport, display_name, mod_paks};
-use mvs_ui::launcher::mods::{Applied, ModFile, ModsView, on_count, rows};
+use mvs_ui::launcher::mods::{Applied, ModFile, ModRow, ModsView, on_count, rows};
 use mvs_ui::launcher::{FighterName, FighterSwap, Note, Tone, words as w};
 pub(super) use transaction::recover as recover_cosmetic;
 
@@ -71,6 +71,7 @@ pub struct Mods {
     /// Diagnostics recomputed with the current inventory, including disputed switches.
     issues: Vec<Note>,
     report: Option<ModReport>,
+    rows: Vec<ModRow>,
     /// What the last add did, and a list that could not be saved.
     notes: Vec<Note>,
     /// The list's or the files' changes so far, and the count the last state answer was asked at: the layer's state
@@ -434,6 +435,7 @@ impl Mods {
             cached: Vec::new(),
             issues: Vec::new(),
             report: None,
+            rows: Vec::new(),
             notes: Vec::new(),
             changes: 0,
             answered: 0,
@@ -470,6 +472,7 @@ impl Mods {
 
     fn changed(&mut self) {
         self.changes += 1;
+        self.refresh_rows();
         self.cached.clear();
         if self.list.use_mods {
             for entry in self.list.mods.iter().filter(|m| m.on) {
@@ -566,6 +569,14 @@ impl Mods {
     /// The report of the layer in `store`, read again (after an apply).
     pub fn read_report(&mut self, store: &Path) {
         self.report = mvs_import::mods::read_report(store);
+        self.refresh_rows();
+    }
+
+    /// The report can contain thousands of files. Resolve overlaps only on inventory, order or report changes.
+    fn refresh_rows(&mut self) {
+        let files: Vec<ModFile> =
+            self.seen.iter().map(|s| ModFile { file: s.file.clone(), bytes: s.bytes, relaunch: s.relaunch }).collect();
+        self.rows = rows(&self.visible(), &files, self.report.as_ref());
     }
 
     /// Pause or resume cosmetics without changing any individual switches or their order.
@@ -667,8 +678,6 @@ impl Mods {
     /// The page's view: `stale` the layer's state answer (the state op's `mods_stale`), `applying` a mods run going
     /// on.
     pub fn view(&self, stale: bool, applying: bool) -> ModsView {
-        let files: Vec<ModFile> =
-            self.seen.iter().map(|s| ModFile { file: s.file.clone(), bytes: s.bytes, relaunch: s.relaunch }).collect();
         let applied = if applying {
             Applied::Applying
         } else if let Some(why) = &self.failed {
@@ -688,7 +697,7 @@ impl Mods {
         ModsView {
             use_mods: self.list.use_mods,
             folder: self.dir.display().to_string(),
-            rows: rows(&visible, &files, self.report.as_ref()),
+            rows: self.rows.clone(),
             replace: self.replacements.front().filter(|_| self.adding.is_none()).map(Replacement::prompt),
             applied,
             notes,

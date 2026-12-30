@@ -968,10 +968,15 @@ impl Launcher {
                 if s.new_build { w::REBUILT_FIRST.into() } else { w::parts_rebuilt_first(s.stale.len()) },
             ),
             // Deviation: no version after "Ready to play" (launcher.ts's status line).
-            HomeState::Ready if mods_pending && self.update_note.is_empty() => {
-                (Tone::Plain, w::READY_TO_PLAY.into(), w::MOD_NEXT.into())
+            HomeState::Ready => {
+                let ready = if matches!(h.play_problem, Some(PlayProblem::Rebuild(_))) {
+                    w::CURRENT_READY
+                } else {
+                    w::READY_TO_PLAY
+                };
+                let detail = if mods_pending && self.update_note.is_empty() { w::MOD_NEXT } else { &self.update_note };
+                (Tone::Plain, ready.into(), detail.into())
             }
-            HomeState::Ready => (Tone::Plain, w::READY_TO_PLAY.into(), self.update_note.clone()),
             HomeState::Rebuild if let Some(names) = &applying => {
                 (Tone::Warn, w::APPLYING_STATUS.into(), w::applying(names))
             }
