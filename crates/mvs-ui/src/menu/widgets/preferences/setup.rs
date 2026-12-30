@@ -26,7 +26,7 @@ enum Action {
     Icons,
     Slot,
     Enable,
-    Swap,
+    Faces,
     Map,
     Reset,
     Advance,
@@ -202,7 +202,7 @@ impl Setup {
             (Icons, rows, [454., 0., 246., 60.], words::LABELS),
             (Slot, rows, [454., 62., 246., 60.], words::SLOT),
             (Enable, rows, [454., 124., 246., 60.], words::USE),
-            (Swap, rows, [454., 186., 246., 60.], words::SWAP),
+            (Faces, rows, [454., 186., 246., 60.], words::FACES),
             (Map, rows, [0., 276., 340., 56.], words::MAP),
             (Reset, rows, [360., 276., 340., 56.], words::RESET),
             (Advance, wizard, [0., 256., 340., 56.], words::SKIP),
@@ -210,7 +210,7 @@ impl Setup {
         ] {
             let handler = Handler { owner: cx.w, id: FIRST + buttons.len() as u32 };
             let tag = format!("Pad{action:?}");
-            if matches!(action, Icons | Slot | Enable | Swap) {
+            if matches!(action, Icons | Slot | Enable | Faces) {
                 choices.push((action, Choice::make(cx, rows, rect[1], action, label, handler.id)));
                 // Only the row paints focus. Keep the extra click area over the right arrow
                 // out of the label's centred layout between the chevrons.
@@ -403,6 +403,7 @@ impl Setup {
             }
             let usable = match action {
                 Enable => mapped,
+                Faces => device.is_some_and(|d| !d.custom),
                 Test => mapped || panel.testing,
                 Slot | Rumble => mapped && device.is_some_and(|d| d.enabled),
                 _ => true,
@@ -424,8 +425,9 @@ impl Setup {
                     Enable if self.confirm == Some(Enable) => words::CONFIRM_DISABLE,
                     Enable if d.enabled => words::ENABLED,
                     Enable => words::DISABLED,
-                    Swap if panel.swap => words::RIGHT,
-                    Swap => words::BOTTOM,
+                    Faces if d.custom => words::CUSTOM,
+                    Faces if panel.by_position => words::POSITION,
+                    Faces => words::LETTERS,
                     Test if panel.testing => words::STOP,
                     Test => words::TEST,
                     Reset if self.confirm == Some(Reset) => words::CONFIRM_RESET,
@@ -485,7 +487,8 @@ impl Setup {
             }
             Icons => Command::Style(id, Style::ALL[cycle(d.style as usize, Style::ALL.len())]),
             Slot => Command::Assign(id, d.slot.map_or(if reverse { 3 } else { 0 }, |i| cycle(i, 4))),
-            Swap => Command::Swap(!panel.swap),
+            Faces if d.custom => return,
+            Faces => Command::ByPosition(!panel.by_position),
             Reset | Enable if !confirmed && (action == Reset || d.enabled) => {
                 self.confirm = Some(action);
                 return;

@@ -142,6 +142,11 @@ fn state_of(f: Family, s: &Snapshot, touchpad: bool) -> PadState {
     }
 }
 
+/// The four face buttons, by place in `buttons`, as the ones with the letters printed on them.
+fn by_letter(buttons: u16, letters: [usize; 4]) -> u16 {
+    letters.iter().enumerate().fold(buttons & !0xf, |out, (place, letter)| out | (((buttons >> place) & 1) << letter))
+}
+
 /// The motor levels SDL_RumbleGamepad takes for strong / weak (0..1): XInput's XINPUT_VIBRATION speeds, or
 /// WinDualShock's (int)(v * 255) per motor (1409c5c20) as the 16-bit level whose high byte SDL's Sony readers send.
 fn motor_levels(f: Family, strong: f64, weak: f64) -> (u16, u16) {
@@ -176,7 +181,13 @@ pub(super) struct OpenPad {
     style: Style,
     touchpad: bool,
     ignored: bool,
+    /// The player mapped this model by hand: its buttons are already the ones they chose.
+    custom: bool,
+    /// The face buttons go by letter (the last read).
+    letters: bool,
     state: Option<PadState>,
+    /// `state`'s buttons by their place on the pad.
+    placed: u16,
     triggers: [f32; 2],
 }
 
@@ -205,13 +216,16 @@ impl OpenPad {
             style: Style::Auto,
             touchpad: false,
             ignored: false,
+            custom: false,
+            letters: false,
             state: None,
+            placed: 0,
             triggers: [0.; 2],
         })
     }
 
     /// Read the effective mapping on each poll. A mapping wizard can change it without a hotplug.
-    fn read(&mut self) -> Option<Found> {
+    fn read(&mut self, by_position: bool) -> Option<Found> {
         let g = self.handle.as_ptr();
         let mut s = Snapshot::default();
         // SAFETY: the open gamepad belongs to self and all button and axis indices are SDL's.
@@ -241,7 +255,15 @@ impl OpenPad {
         };
         self.triggers = [SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER]
             .map(|a| f32::from(s.axis(a).max(0)) / 32767.);
-        let state = state_of(self.family, &s, self.touchpad);
+        let mut state = state_of(self.family, &s, self.touchpad);
+        self.placed = state.buttons;
+        // SDL reports places. Steam Input, which a Nintendo pad needed to reach the build's XInput reader, sends by
+        // default the Xbox button with the letter that is printed, so the letters decide here too.
+        let letters = self.model.letters().filter(|_| self.style == Style::Nintendo && !self.custom && !by_position);
+        self.letters = letters.is_some();
+        if let Some(letters) = letters {
+            state.buttons = by_letter(state.buttons, letters);
+        }
         self.state = Some(state);
         (!self.ignored).then_some(Found {
             owner: Owner::Gamepad(self.id),
@@ -311,10 +333,25 @@ impl Pads {
         self.open.iter().find(|p| p.id == id)
     }
 
-    /// Setup can identify a waiting or ignored controller without assigning it to a player first.
+    /// Setup can identify a waiting or ignored controller without assigning it to a player first. The buttons are
+    /// by their place on the pad.
     pub fn sample(&self, id: u32) -> Option<(PadState, [f32; 2])> {
         let pad = self.opened(id)?;
-        Some((pad.state?, pad.triggers))
+        Some((PadState { buttons: pad.placed, ..pad.state? }, pad.triggers))
+    }
+
+    /// How the face buttons of Nintendo pads are read from the next poll on. True if that changed.
+    pub fn set_by_position(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.by_position, on) != on
+    }
+
+    /// Whether the player mapped this pad's model by hand. True if that changed.
+    pub fn set_custom(&mut self, id: u32, on: bool) -> bool {
+        self.open.iter_mut().find(|p| p.id == id).is_some_and(|p| std::mem::replace(&mut p.custom, on) != on)
+    }
+
+    pub fn by_letter(&self, id: u32) -> bool {
+        self.opened(id).is_some_and(|p| p.letters)
     }
 
     pub fn triggers(&self, slot: usize) -> [f32; 2] {
@@ -424,7 +461,7 @@ impl Pads {
                 self.open.push(p);
             }
         }
-        let found: Vec<_> = self.open.iter_mut().filter_map(OpenPad::read).collect();
+        let found: Vec<_> = self.open.iter_mut().filter_map(|p| p.read(self.by_position)).collect();
         self.take(&found);
         self.rumble_again();
     }

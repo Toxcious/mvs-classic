@@ -46,7 +46,7 @@ pub fn zoom_keys(sony: bool) -> &'static str {
     use crate::controllers::Style;
     match crate::prompts::preview_style(sony) {
         Style::Ps4 | Style::Ps5 | Style::Ps4Back | Style::Ps5Back => "L2 / R2",
-        Style::Nintendo => "ZL / ZR",
+        Style::Nintendo | Style::NintendoLetters => "ZL / ZR",
         _ => "LT / RT",
     }
 }

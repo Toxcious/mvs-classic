@@ -483,11 +483,11 @@ fn only_the_player_rebinding_can_bind_a_button_or_cancel_with_the_stick() {
     let mut players = [None; 8];
     players[0] = Some(0);
     players[2] = Some(1);
-    set_styles([Style::Ps4, Style::Nintendo, Style::Xbox, Style::Xbox], 0, players, true);
+    set_styles([Style::Ps4, Style::Nintendo, Style::Xbox, Style::Xbox], 0, players);
     c.frames(2, &[], None);
     let primary = c.shown(attack, "UI_InputLabel_GP1", "buttonIcon").and_then(|w| w.tex.as_deref());
     assert!(primary.is_some_and(|t| t.ends_with("XB-Icon-X")), "guest's north button: {primary:?}");
-    set_styles([Style::Xbox; 4], 0, [None; 8], false);
+    set_styles([Style::Xbox; 4], 0, [None; 8]);
 }
 
 #[test]
@@ -584,15 +584,18 @@ fn a_controller_change_refreshes_both_bindings_without_changing_the_action() {
     let Some(mut c) = Controls::modal(Bindings::new(&defaults)) else { return };
     let attack = c.row("Attack");
     for style in Style::RESOLVED {
-        set_styles([style; 4], 0, [None; 8], false);
+        set_styles([style; 4], 0, [None; 8]);
         for (i, key) in mvs_ui::bindings::PAD_BUTTONS.into_iter().enumerate() {
-            let text_cap = matches!((style, i), (Style::Nintendo, 4..=9) | (Style::Ps4Back | Style::Ps5Back, 8));
+            let text_cap = matches!(
+                (style, i),
+                (Style::Nintendo | Style::NintendoLetters, 4..=9) | (Style::Ps4Back | Style::Ps5Back, 8)
+            );
             assert_eq!(c.s.view.input_icon(key).is_none(), text_cap, "{style:?}: {key}");
             assert!(mvs_ui::prompts::label(style, key).is_some());
         }
     }
     for (style, shot) in [(Style::Ps4, "ps4.png"), (Style::Nintendo, "switch.png")] {
-        set_styles([style; 4], 0, [None; 8], true);
+        set_styles([style; 4], 0, [None; 8]);
         c.frames(20, &[MenuInput::MouseMove { x: 1148., y: 815. }], None);
         setup_picture(&mut c, shot);
     }
@@ -608,7 +611,7 @@ fn a_controller_change_refreshes_both_bindings_without_changing_the_action() {
     for (style, name) in
         [(Style::Ps4, "PS-Icon-SQUARE"), (Style::Nintendo, "XB-Icon-Y"), (Style::Ps5, "PS-Icon-SQUARE")]
     {
-        set_styles([style; 4], 0, [None; 8], true);
+        set_styles([style; 4], 0, [None; 8]);
         c.frames(2, &[], None);
         let primary = icon(&c, "UI_InputLabel_GP1").expect("visible first glyph");
         assert!(primary.ends_with(name), "{style:?}: {primary}");
@@ -627,7 +630,7 @@ fn a_controller_change_refreshes_both_bindings_without_changing_the_action() {
         }
         assert_eq!(c.e.prefs.input.bindings, saved);
     }
-    set_styles([Style::Xbox; 4], 0, [None; 8], false);
+    set_styles([Style::Xbox; 4], 0, [None; 8]);
 }
 
 #[test]
@@ -1026,7 +1029,7 @@ fn controller_setup_selects_devices_and_keeps_capture_in_the_panel() {
         id: 4,
         name: "Switch Pro Controller".into(),
         model: Model::SwitchPro,
-        detected: Style::Nintendo,
+        detected: Style::NintendoLetters,
         mapped: true,
         enabled: true,
         slot: Some(0),
@@ -1070,7 +1073,7 @@ fn controller_setup_selects_devices_and_keeps_capture_in_the_panel() {
     let [x, y] = centre_of(&c.s, "PadEnable", "UI_Interactor/hitbox", 0).unwrap();
     c.frames(12, &[MenuInput::MouseMove { x, y }], None);
     setup_picture(&mut c, "hover.png");
-    for row in ["PadIcons", "PadSlot", "PadEnable", "PadSwap"] {
+    for row in ["PadIcons", "PadSlot", "PadEnable", "PadFaces"] {
         let tree = c.s.view.tree();
         let rows = tree.widget(tree.find_in(c.panel, "PadRows"));
         let centre = |w| {
@@ -1102,7 +1105,7 @@ fn controller_setup_selects_devices_and_keeps_capture_in_the_panel() {
     assert_eq!(controllers::commands(), [Command::Style(9, Style::Nintendo), Command::Assign(9, 0)]);
     click(&mut c, "PadIcons");
     click(&mut c, "PadSlot");
-    click(&mut c, "PadSwap");
+    click(&mut c, "PadFaces");
     // Place the cursor over Vibration and activate it with the pad's physical bottom button.
     let [x, y] = centre_of(&c.s, "PadRumble", "UI_Interactor/hitbox", 0).unwrap();
     c.frames(4, &[MenuInput::MouseMove { x, y }], Some(MenuPad::default()));
@@ -1114,7 +1117,7 @@ fn controller_setup_selects_devices_and_keeps_capture_in_the_panel() {
         [
             Command::Style(9, Style::Xbox),
             Command::Assign(9, 2),
-            Command::Swap(true),
+            Command::ByPosition(true),
             Command::Rumble(9),
             Command::Test(true)
         ]
@@ -1183,15 +1186,15 @@ fn setup_models(c: &mut Controls, initial: &mvs_ui::controllers::Panel) {
     };
     let mut previous = None;
     for (model, style, name, filename) in [
-        (Model::SwitchPro, Style::Nintendo, "Switch Pro Controller", "setup.png"),
+        (Model::SwitchPro, Style::NintendoLetters, "Switch Pro Controller", "setup.png"),
         (Model::Ps4, Style::Ps4, "DualShock 4", "ps4-device.png"),
         (Model::Ps5, Style::Ps5, "DualSense Wireless Controller", "ps5-device.png"),
         (Model::Xbox, Style::Xbox, "Xbox Wireless Controller", "xbox.png"),
         (Model::Xbox360, Style::Xbox, "Xbox 360 Controller", "xbox360.png"),
         (Model::Generic, Style::Xbox, "USB Dual Analog Gamepad with Wireless Receiver", "generic.png"),
         (Model::JoyLeft, Style::Nintendo, "Joy-Con (L)", "joy-left.png"),
-        (Model::JoyRight, Style::Nintendo, "Joy-Con (R)", "joy-right.png"),
-        (Model::JoyPair, Style::Nintendo, "Joy-Con Pair", "joy-pair.png"),
+        (Model::JoyRight, Style::NintendoLetters, "Joy-Con (R)", "joy-right.png"),
+        (Model::JoyPair, Style::NintendoLetters, "Joy-Con Pair", "joy-pair.png"),
     ] {
         let mut panel = initial.clone();
         let pad = &mut panel.devices[0];

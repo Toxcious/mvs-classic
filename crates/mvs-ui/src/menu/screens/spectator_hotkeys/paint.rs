@@ -194,7 +194,7 @@ impl Paint<'_> {
 
     fn pad(&mut self, x: f64, y: f64, i: usize, side: f64) {
         let style = crate::controllers::active_style();
-        let key = crate::menu::manager::menu_button(PAD_BUTTONS[i], crate::controllers::swapped());
+        let key = PAD_BUTTONS[i];
         if let Some(path) = crate::prompts::icon(self.menu, style, key) {
             self.push(Element::Box(BoxEl {
                 geometry: self.geometry([x - side / 2., y - side / 2., side, side], 0.),

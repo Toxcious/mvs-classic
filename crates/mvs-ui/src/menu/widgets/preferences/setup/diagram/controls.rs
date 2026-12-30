@@ -25,7 +25,7 @@ impl Preview<'_> {
         self.art.disc([x, y], 13., INK, RIM);
         self.art.disc([x, y], 11., if pressed { YELLOW } else { DARK }, if pressed { YELLOW } else { INK });
         let menu = i == 9;
-        if matches!(self.look.style, Style::Nintendo) || !menu {
+        if matches!(self.look.style, Style::Nintendo | Style::NintendoLetters) || !menu {
             self.art.line([x - 6., y], [x + 6., y], 3., tint);
             if menu && (self.look.model != Model::JoyLeft || self.look.target.is_some()) {
                 self.art.line([x, y - 6.], [x, y + 6.], 3., tint);
@@ -99,6 +99,7 @@ impl Preview<'_> {
         for (i, [dx, dy]) in [[0., 31.], [31., 0.], [-31., 0.], [0., -31.]].into_iter().enumerate() {
             let (u, v) = (x + dx, y + dy);
             let pressed = self.down(i);
+            let symbol = self.look.letters.map_or(i, |l| l[i]);
             let tint = if pressed {
                 INK
             } else if xbox {
@@ -120,7 +121,7 @@ impl Preview<'_> {
                 continue;
             }
             let mut line = |a: f64, b: f64, c: f64, d: f64| self.art.line([u + a, v + b], [u + c, v + d], 2.7, tint);
-            match i {
+            match symbol {
                 0 => {
                     line(-7., -7., 7., 7.);
                     line(-7., 7., 7., -7.);

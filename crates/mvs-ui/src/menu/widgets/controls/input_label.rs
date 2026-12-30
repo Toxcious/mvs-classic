@@ -6,9 +6,9 @@ use serde_json::Value;
 use super::{find, prop, prop_bool, wd};
 use crate::bindings::is_gamepad_key;
 use crate::bundle::Rgba;
-use crate::controllers::{Style, active_style, player_style, player_swapped, swapped};
+use crate::controllers::{Style, active_style, player_style};
 use crate::menu::controller::{Controller, Cx};
-use crate::menu::manager::{is_ui_action, ui_action_key, ui_action_key_layout};
+use crate::menu::manager::{is_ui_action, ui_action_key};
 use crate::menu::widgets::common::{enum_index, rgba, text};
 use crate::slate::Vis;
 
@@ -151,7 +151,7 @@ pub struct InputLabel {
     /// The 'Auto Refresh' property (true unless it is false): the owner writes it.
     pub auto_refresh: bool,
     current_input_type: i32,
-    drawn_pad: Option<(Style, bool)>,
+    drawn_pad: Option<Style>,
     revision: u64,
 }
 
@@ -191,14 +191,12 @@ impl InputLabel {
         }
     }
 
-    fn pad_style(&self, cx: &Cx<'_>) -> (Style, bool) {
+    fn pad_style(&self, cx: &Cx<'_>) -> Style {
         let player = self.params.player_index.max(0) as usize;
-        if !is_ui_action(&self.params.action) {
-            (player_style(player), false)
-        } else if player == 0 && !cx.view.local_editor {
-            (active_style(), swapped())
+        if is_ui_action(&self.params.action) && player == 0 && !cx.view.local_editor {
+            active_style()
         } else {
-            (player_style(player), player_swapped(player))
+            player_style(player)
         }
     }
 
@@ -253,7 +251,7 @@ impl InputLabel {
         let ui = is_ui_action(&q.action);
         let slots = if ui {
             Slots {
-                g1: ui_action_key_layout(&q.action, true, pad.1).map(str::to_string),
+                g1: ui_action_key(&q.action, true).map(str::to_string),
                 g2: None,
                 k1: ui_action_key(&q.action, false).map(str::to_string),
                 k2: None,
@@ -289,12 +287,12 @@ impl InputLabel {
                 slots.g1.clone()
             };
             if let Some(k) = key.filter(|k| !k.starts_with("GenericUSBController_Button")) {
-                if let Some(t) = crate::prompts::icon(&cx.view.bundle, pad.0, &k).map(str::to_owned) {
+                if let Some(t) = crate::prompts::icon(&cx.view.bundle, pad, &k).map(str::to_owned) {
                     cx.view.load_texture(&t);
                     let i = wd(cx, icon);
                     i.tex = Some(t);
                     i.vis = Vis::SelfHitTestInvisible;
-                } else if let Some(name) = crate::prompts::label(pad.0, &k) {
+                } else if let Some(name) = crate::prompts::label(pad, &k) {
                     let kl = find(cx, "keyLabel");
                     wd(cx, kl).text = name.to_owned();
                     wd(cx, bx).vis = Vis::SelfHitTestInvisible;

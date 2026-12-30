@@ -10,7 +10,6 @@
 
 use crate::menu::controller::{Cx, MenuRun};
 use crate::menu::input::MenuInput;
-use crate::menu::manager::{menu_button, menu_buttons};
 use crate::menu::screen::MenuScreen;
 use crate::menu::view::MenuView;
 use crate::menu::widgets::welcome::WelcomeScreen;
@@ -44,9 +43,7 @@ impl Welcome {
         let widget = self.widget;
         for ev in input {
             match *ev {
-                MenuInput::Key { key, down: true, repeat: false, player, .. }
-                    if ACCEPT.contains(&menu_button(key, crate::controllers::player_swapped(player))) =>
-                {
+                MenuInput::Key { key, down: true, repeat: false, .. } if ACCEPT.contains(&key) => {
                     screen.with_cx(run, |cx| {
                         self.press(cx);
                     });
@@ -61,8 +58,8 @@ impl Welcome {
                         }
                     });
                 }
-                MenuInput::Pad { state, player, .. } => {
-                    let held = menu_buttons(state.buttons, player) & 1 != 0;
+                MenuInput::Pad { state, .. } => {
+                    let held = state.buttons & 1 != 0;
                     if held && !self.pad_held {
                         screen.with_cx(run, |cx| self.press(cx));
                     }

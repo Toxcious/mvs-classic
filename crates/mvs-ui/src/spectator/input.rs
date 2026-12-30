@@ -3,7 +3,6 @@
 use super::{Action, Camera, Controls, Panel};
 use crate::bindings::is_gamepad_key;
 use crate::menu::input::{MenuInput, PadEvent};
-use crate::menu::manager::menu_button;
 
 mod flight;
 pub(super) use flight::Flight;
@@ -30,11 +29,11 @@ impl Controls {
         let mut pads = Vec::new();
         for &event in input {
             match event {
-                MenuInput::Key { key, down, repeat: false, player, .. } if is_gamepad_key(key) => {
+                MenuInput::Key { key, down, repeat: false, .. } if is_gamepad_key(key) => {
                     if key == "Gamepad_LeftTrigger" {
                         self.left_trigger = down;
                     } else if down {
-                        self.button(key, player, self.left_trigger, players);
+                        self.button(key, self.left_trigger, players);
                     }
                 }
                 MenuInput::Key { key, down, repeat: false, .. } => self.key(key, down, players),
@@ -56,11 +55,11 @@ impl Controls {
         }
         let mut poller = std::mem::take(&mut self.pads);
         poller.poll(&pads, last.is_none(), dt, now, &mut |event| {
-            if let PadEvent::Press { key, player, pad, .. } = event {
+            if let PadEvent::Press { key, pad, .. } = event {
                 // PAD_BUTTONS[6] is LT. Read the whole sample so simultaneous LT + D-pad works
                 // and a trigger held across the start of the match is still a modifier.
                 let lt = pads.iter().any(|(i, _, state)| *i == pad && state.buttons & (1 << 6) != 0);
-                self.button(key, player, lt, players);
+                self.button(key, lt, players);
             }
         });
         self.pads = poller;
@@ -142,8 +141,7 @@ impl Controls {
         }
     }
 
-    fn button(&mut self, key: &str, player: usize, lt: bool, players: usize) {
-        let key = menu_button(key, crate::controllers::player_swapped(player));
+    fn button(&mut self, key: &str, lt: bool, players: usize) {
         if self.panel.is_some() && !lt {
             // The camera list labels the D-pad shortcuts. Keep those live while the
             // left stick moves through the list, including any extra players.

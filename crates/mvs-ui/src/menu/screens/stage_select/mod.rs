@@ -143,7 +143,7 @@ pub struct StageSelect {
     /// Moving cards under a stationary pointer must not change the preview.
     last_pointer: Option<[f64; 2]>,
     /// Keyboard, or a pad with its own face layout and menu convention.
-    pad: Option<(bool, crate::controllers::Style, bool)>,
+    pad: Option<(bool, crate::controllers::Style)>,
     /// The backdrop asked for.
     asked: Option<Backdrop>,
     /// The card and layout the name block shows.
@@ -718,7 +718,7 @@ impl StageSelect {
     fn frame(&mut self, cx: &mut Cx<'_>) {
         let now = cx.now();
         let pad = cx.view.manager.last_interaction_type[0] == 0;
-        let layout = (pad, crate::controllers::active_style(), crate::controllers::swapped());
+        let layout = (pad, crate::controllers::active_style());
         if let Some(ui) = &self.ui
             && self.pad != Some(layout)
         {

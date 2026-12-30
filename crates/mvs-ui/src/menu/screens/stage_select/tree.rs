@@ -418,7 +418,7 @@ fn glyph(cx: &mut Cx<'_>, key: &'static str, pad_key: &'static str, em: f64) -> 
 /// The glyphs drawn for the device in use: the pad's pictures when `pad`, else the keyboard's caps.
 pub fn show_glyphs(cx: &mut Cx<'_>, glyphs: &[Glyph], pad: bool) {
     for g in glyphs {
-        let key = crate::menu::manager::menu_button(g.pad_key, crate::controllers::swapped());
+        let key = g.pad_key;
         let icon = cx.view.input_icon(key).map(str::to_owned);
         let on_pad = pad && icon.is_some();
         if pad && let Some(path) = &icon {

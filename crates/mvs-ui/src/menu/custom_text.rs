@@ -1656,9 +1656,10 @@ pub mod controller {
     pub const LABELS: &str = "Button icons";
     pub const SLOT: &str = "Controller slot";
     pub const USE: &str = "Use this controller";
-    pub const SWAP: &str = "Nintendo menu buttons";
-    pub const BOTTOM: &str = "Confirm with B";
-    pub const RIGHT: &str = "Confirm with A";
+    pub const FACES: &str = "Nintendo A, B, X, Y";
+    pub const LETTERS: &str = "Match letters";
+    pub const POSITION: &str = "Match position";
+    pub const CUSTOM: &str = "Custom layout";
     pub const ENABLED: &str = "Enabled";
     pub const DISABLED: &str = "Disabled";
     pub const UNASSIGNED: &str = "Unassigned";

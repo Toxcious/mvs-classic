@@ -131,11 +131,12 @@ fn check_controls(d: &mut Devices, pad: &Virtual, style: Style) {
     assert_eq!(d.pads.detected(pad.id), style);
     let sony = matches!(style, Style::Ps4 | Style::Ps5);
     let back = if sony { SDL_GAMEPAD_BUTTON_TOUCHPAD } else { SDL_GAMEPAD_BUTTON_BACK };
+    let [south, east, west, north] = if style == Style::Nintendo { [1, 0, 3, 2] } else { [0, 1, 2, 3] };
     for (button, bit) in [
-        (SDL_GAMEPAD_BUTTON_SOUTH, 0),
-        (SDL_GAMEPAD_BUTTON_EAST, 1),
-        (SDL_GAMEPAD_BUTTON_WEST, 2),
-        (SDL_GAMEPAD_BUTTON_NORTH, 3),
+        (SDL_GAMEPAD_BUTTON_SOUTH, south),
+        (SDL_GAMEPAD_BUTTON_EAST, east),
+        (SDL_GAMEPAD_BUTTON_WEST, west),
+        (SDL_GAMEPAD_BUTTON_NORTH, north),
         (SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 4),
         (SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 5),
         (back, 8),
@@ -192,13 +193,13 @@ fn mixed_controllers(d: &mut Devices, mut bindings: Bindings) {
     switch.axis(0, i16::MAX);
     d.poll();
     assert_eq!(d.main_pad(), Some(0), "stick movement alone must not take over");
-    switch.button(0, true);
+    switch.button(1, true); // The one printed A, on the right.
     d.poll();
     assert_eq!(d.main_pad(), Some(2));
-    assert_eq!(ui::active_style(), Style::Nintendo);
+    assert_eq!(ui::active_style(), Style::NintendoLetters);
     let input = d.device(0).unwrap().read();
     assert!(input.jump && input.x == 1.);
-    switch.button(0, false);
+    switch.button(1, false);
     switch.axis(0, 0);
     d.poll();
     assert!(!d.device(0).unwrap().read().jump);
@@ -322,8 +323,8 @@ fn controller_variants(d: &mut Devices) {
         (c"DualShock 4", 0x054c, 0x05c4, Style::Ps4, Model::Ps4),
         (c"DualSense Edge", 0x054c, 0x0df2, Style::Ps5, Model::Ps5),
         (c"Joy-Con (L)", 0x057e, 0x2006, Style::Nintendo, Model::JoyLeft),
-        (c"Joy-Con (R)", 0x057e, 0x2007, Style::Nintendo, Model::JoyRight),
-        (c"Joy-Con Pair", 0x057e, 0x2008, Style::Nintendo, Model::JoyPair),
+        (c"Joy-Con (R)", 0x057e, 0x2007, Style::NintendoLetters, Model::JoyRight),
+        (c"Joy-Con Pair", 0x057e, 0x2008, Style::NintendoLetters, Model::JoyPair),
         (c"DualShock 4 adapter", 0x054c, 0x0ba0, Style::Ps4, Model::Ps4),
     ] {
         let pad = Virtual::attach(name, vendor, product, true, 0);
@@ -331,9 +332,15 @@ fn controller_variants(d: &mut Devices) {
         assert_eq!(d.pads.sdl_id(0), Some(pad.id));
         assert_eq!(ui::player_style(0), style, "{name:?}");
         assert_eq!(d.pads.model(pad.id), model, "{name:?}");
+        // A sideways Joy-Con has no printed B at the bottom: arrows on the left one, A on the right one.
         pad.button(0, true);
         d.poll();
-        assert_eq!(pad.state(d).buttons, 1);
+        assert_eq!(pad.state(d).buttons, if model == Model::JoyPair { 2 } else { 1 }, "{name:?}");
+        pad.button(0, false);
+        pad.button(1, true);
+        d.poll();
+        let right = [(Model::JoyPair, 1), (Model::JoyRight, 4)].into_iter().find(|r| r.0 == model).map_or(2, |r| r.1);
+        assert_eq!(pad.state(d).buttons, right, "{name:?}");
     }
     d.poll();
     assert_eq!(d.main_pad(), None);
@@ -438,11 +445,12 @@ fn saved_profiles() {
         let switch = Virtual::attach(c"Switch Pro", 0x057e, 0x2009, true, 2);
         d.poll();
         assert_eq!(ui::player_style(0), Style::Xbox);
-        assert_eq!(ui::player_style(1), Style::Nintendo);
+        assert_eq!(ui::player_style(1), Style::NintendoLetters);
         ui::send(Command::Show(true));
         ui::send(Command::Assign(switch.id, 0));
         ui::send(Command::Style(xbox.id, Style::Ps5));
-        ui::send(Command::Swap(true));
+        ui::send(Command::ByPosition(true));
+        switch.button(1, true);
         ui::send(Command::Test(true));
         setup.frame(&mut d, &mut settings.controllers);
         assert!(ui::capturing());
@@ -461,7 +469,9 @@ fn saved_profiles() {
         assert_eq!(other.model, Model::SwitchPro);
         assert!(!other.vibrating);
         assert_eq!(ui::player_style(1), Style::Ps5);
-        assert!(ui::player_swapped(0) && !ui::player_swapped(1));
+        assert_eq!(ui::player_style(0), Style::Nintendo);
+        assert_eq!(switch.state(&d).buttons, 2, "by position, the right button is the build's right one");
+        assert_eq!(other.buttons, 2);
         ui::send(Command::Test(false));
         ui::send(Command::Enabled(xbox.id, false));
         ui::send(Command::Show(false));
@@ -481,7 +491,7 @@ fn saved_profiles() {
     d.poll();
     assert_eq!(d.pads.sdl_id(0), Some(switch.id));
     assert!(d.pads.ignored(xbox.id));
-    assert!(ui::player_swapped(0));
+    assert_eq!(ui::player_style(0), Style::Nintendo);
     ui::send(Command::Show(true));
     ui::send(Command::Enabled(xbox.id, true));
     setup.frame(&mut d, &mut settings.controllers);
@@ -492,6 +502,28 @@ fn saved_profiles() {
     d.poll();
     assert_eq!(ui::player_style(0), Style::Nintendo);
     assert_eq!(ui::player_style(1), Style::Ps5);
+    // Back to letters, then a layout mapped by hand, which stays as the player made it.
+    switch.button(1, true);
+    d.poll();
+    assert_eq!(switch.state(&d).buttons, 2);
+    ui::send(Command::ByPosition(false));
+    setup.frame(&mut d, &mut settings.controllers);
+    assert!(ui::suppress_navigation(), "the held button now means another one");
+    d.poll();
+    assert_eq!(switch.state(&d).buttons, 1);
+    setup.frame(&mut d, &mut settings.controllers);
+    let pad = ui::panel().devices.into_iter().find(|p| p.id == switch.id).unwrap();
+    assert_eq!((pad.buttons, pad.detected, pad.custom), (2, Style::NintendoLetters, false), "the drawing shows places");
+    let model = d.profiles.model_of(switch.id);
+    d.profiles.edit_saved(|s| s.mappings.insert(model.clone(), "*,*,a:b1,b:b0,".into()));
+    d.poll();
+    assert_eq!(switch.state(&d).buttons, 1, "a custom layout is not swapped again");
+    assert_eq!(ui::player_style(0), Style::Nintendo);
+    ui::send(Command::Reset(switch.id));
+    setup.frame(&mut d, &mut settings.controllers);
+    d.poll();
+    assert_eq!(switch.state(&d).buttons, 1, "by letter again without the custom layout");
+    assert_eq!(ui::player_style(0), Style::NintendoLetters);
     ui::send(Command::Style(xbox.id, Style::Auto));
     ui::send(Command::Show(false));
     setup.frame(&mut d, &mut settings.controllers);
@@ -512,11 +544,11 @@ fn saved_profiles() {
     ui::bind_player(1, 2);
     for _ in 0..3 {
         d.poll();
-        assert_eq!(ui::active_style(), Style::Nintendo, "guest prompt survives idle polls");
+        assert_eq!(ui::active_style(), Style::NintendoLetters, "guest prompt survives idle polls");
     }
     drop(returning);
     d.poll();
-    assert_ne!(ui::active_style(), Style::Nintendo);
+    assert_ne!(ui::active_style(), Style::NintendoLetters);
     lobby::listen_pads(false);
     lobby::set_local_player_devices(vec![Some(Device::KbmPad0)]);
 }

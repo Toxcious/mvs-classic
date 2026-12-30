@@ -11,7 +11,8 @@ pub fn label(style: Style, key: &str) -> Option<&'static str> {
     Some(match style {
         Style::Ps4Back | Style::Ps5Back if i == 8 => gamepad::SELECT,
         Style::Ps4 | Style::Ps5 | Style::Ps4Back | Style::Ps5Back => gamepad::PS[i],
-        Style::Nintendo => gamepad::NINTENDO[i],
+        Style::NintendoLetters if i < 4 => gamepad::XBOX[i],
+        Style::Nintendo | Style::NintendoLetters => gamepad::NINTENDO[i],
         _ => gamepad::XBOX[i],
     })
 }
@@ -47,11 +48,11 @@ pub(crate) fn picture(style: Style, name: &str) -> Option<&str> {
         if matches!(style, Style::Ps4 | Style::Ps4Back) { shock } else { sense }
     };
     Some(match style {
-        Style::Nintendo => match name {
-            "XB-Icon-A" => "XB-Icon-B",
-            "XB-Icon-B" => "XB-Icon-A",
-            "XB-Icon-X" => "XB-Icon-Y",
-            "XB-Icon-Y" => "XB-Icon-X",
+        Style::Nintendo | Style::NintendoLetters => match name {
+            "XB-Icon-A" if style == Style::Nintendo => "XB-Icon-B",
+            "XB-Icon-B" if style == Style::Nintendo => "XB-Icon-A",
+            "XB-Icon-X" if style == Style::Nintendo => "XB-Icon-Y",
+            "XB-Icon-Y" if style == Style::Nintendo => "XB-Icon-X",
             "XB-Icon-LB" | "XB-Icon-RB" | "XB-Icon-LT" | "XB-Icon-RT" | "XB-Icon-VIEW" | "XB-Icon-MENU" => return None,
             _ => name,
         },
@@ -119,8 +120,12 @@ mod tests {
             assert_eq!(label(style, PAD_BUTTONS[i]), Some(expected));
             if i < 4 {
                 assert_eq!(picture(style, XBOX[i]), Some(XBOX[i ^ 1]));
+                assert_eq!(picture(Style::NintendoLetters, XBOX[i]), Some(XBOX[i]));
+                assert_eq!(label(Style::NintendoLetters, PAD_BUTTONS[i]), Some(["A", "B", "X", "Y"][i]));
             } else {
                 assert_eq!(picture(style, XBOX[i]), None);
+                assert_eq!(picture(Style::NintendoLetters, XBOX[i]), None);
+                assert_eq!(label(Style::NintendoLetters, PAD_BUTTONS[i]), Some(expected));
             }
         }
         assert_eq!(label(style, "SpaceBar"), None);

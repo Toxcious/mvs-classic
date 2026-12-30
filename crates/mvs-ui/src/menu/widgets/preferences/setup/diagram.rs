@@ -5,7 +5,7 @@ mod controls;
 
 use super::{Cx, Device, WidgetId, block, node, place, text, visible, wd};
 use crate::bindings::PAD_BUTTONS;
-use crate::controllers::{Model, Style};
+use crate::controllers::{Model, NINTENDO_FACES, Style};
 use crate::prompts;
 use art::*;
 use std::sync::Arc;
@@ -23,6 +23,8 @@ struct Look {
     matrix: [f64; 6],
     model: Model,
     style: Style,
+    /// The game's button for the bottom, right, left and top one, where they go by letter.
+    letters: Option<[usize; 4]>,
     touch: bool,
     buttons: u16,
     axes: [f32; 6],
@@ -57,6 +59,10 @@ impl Diagram {
             matrix,
             model: d.model,
             style: d.style.effective(d.detected),
+            // (the wizard draws a whole upright pad for a single Joy-Con)
+            letters: (d.detected == Style::NintendoLetters)
+                .then(|| if target.is_some() { Some(NINTENDO_FACES) } else { d.model.letters() })
+                .flatten(),
             touch: matches!(d.detected, Style::Ps4 | Style::Ps5),
             buttons: d.buttons,
             axes: d.axes,
@@ -80,8 +86,9 @@ impl Diagram {
                 let label = wd(cx, w);
                 label.color = rgb(tint);
                 // The right Joy-Con rotates clockwise into SDL's sideways layout.
-                let key = if look.model == Model::JoyRight && target.is_none() && look.style == Style::Nintendo && i < 4
-                {
+                let key = if let Some(letters) = look.letters.filter(|_| i < 4) {
+                    letters[i]
+                } else if look.model == Model::JoyRight && target.is_none() && look.style == Style::Nintendo && i < 4 {
                     [1, 3, 0, 2][i]
                 } else {
                     i

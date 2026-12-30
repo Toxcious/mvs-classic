@@ -644,19 +644,19 @@ impl Frame<'_, '_> {
             _ => &[],
         };
         let owner = self.board.picker.as_ref().map_or(0, |p| p.owner);
-        let (style, swap) = if matches!(key, "Start" | "View") || self.board.picker.is_some() {
-            (crate::controllers::player_style(owner), crate::controllers::player_swapped(owner))
+        let style = if matches!(key, "Start" | "View") || self.board.picker.is_some() {
+            crate::controllers::player_style(owner)
         } else {
-            (crate::controllers::active_style(), crate::controllers::swapped())
+            crate::controllers::active_style()
         };
-        let physical = |b: usize| crate::menu::manager::menu_button(crate::bindings::PAD_BUTTONS[b], swap);
+        let button = |b: usize| crate::bindings::PAD_BUTTONS[b];
         if pad
             && !buttons.is_empty()
-            && buttons.iter().all(|&b| crate::prompts::icon(&self.cx.view.bundle, style, physical(b)).is_some())
+            && buttons.iter().all(|&b| crate::prompts::icon(&self.cx.view.bundle, style, button(b)).is_some())
         {
             let size = h.min(w / buttons.len() as f64) * 0.83;
             for (j, &b) in buttons.iter().enumerate() {
-                let icon = crate::prompts::icon(&self.cx.view.bundle, style, physical(b)).unwrap().to_owned();
+                let icon = crate::prompts::icon(&self.cx.view.bundle, style, button(b)).unwrap().to_owned();
                 self.image(
                     [x + (w - size * buttons.len() as f64) / 2. + size * j as f64, y + (h - size) / 2., size, size],
                     Some(&icon),
@@ -681,7 +681,7 @@ impl Frame<'_, '_> {
             let key = if pad && !buttons.is_empty() {
                 labels = buttons
                     .iter()
-                    .filter_map(|&b| crate::prompts::label(style, physical(b)))
+                    .filter_map(|&b| crate::prompts::label(style, button(b)))
                     .collect::<Vec<_>>()
                     .join(" / ");
                 labels.as_str()

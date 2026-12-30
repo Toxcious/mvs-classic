@@ -67,6 +67,15 @@ impl Profiles {
     fn unit(&self, id: u32) -> Option<&Unit> {
         self.units.iter().find(|u| u.info.id == id)
     }
+    #[cfg(test)]
+    pub(super) fn model_of(&self, id: u32) -> String {
+        self.unit(id).unwrap().model.clone()
+    }
+    #[cfg(test)]
+    pub(super) fn edit_saved<T>(&mut self, edit: impl FnOnce(&mut ControllerSettings) -> T) {
+        edit(&mut self.saved);
+        self.last = None;
+    }
     fn style(&self, id: u32) -> Style {
         let Some(p) = self.unit(id).and_then(|u| self.saved.profiles.get(&u.key)) else { return Style::Auto };
         match p.style {
@@ -93,8 +102,10 @@ impl Profiles {
         self.units.retain(|u| found.iter().any(|i| i.id == u.info.id));
         self.units = units(found, &self.units);
         let mut remapped = false;
+        let mut changed = pads.set_by_position(self.saved.by_position);
         for u in &self.units {
             let id = u.info.id;
+            changed |= pads.set_custom(id, self.saved.mappings.contains_key(&u.model));
             if !self.applied.contains(&u.model)
                 && let Some(map) = self.saved.mappings.get(&u.model)
             {
@@ -107,7 +118,7 @@ impl Profiles {
             }
         }
         // Never feed the factory binding to the game for one frame before a saved layout takes effect.
-        if remapped {
+        if remapped || changed {
             pads.poll();
         }
         for u in &mut self.units {
@@ -137,6 +148,7 @@ fn detected(pads: &Pads, id: u32) -> Style {
     match pads.detected(id) {
         Style::Ps4 if !pads.touchpad(id) => Style::Ps4Back,
         Style::Ps5 if !pads.touchpad(id) => Style::Ps5Back,
+        Style::Nintendo if pads.by_letter(id) => Style::NintendoLetters,
         style => style,
     }
 }
@@ -162,7 +174,7 @@ pub(super) fn update_styles(devices: &Devices) {
         // lobby_input supplies the lobby's own seats after handling joins.
         players.fill(None);
     }
-    ui::set_styles(slots, active, players, devices.profiles.saved.swap);
+    ui::set_styles(slots, active, players);
 }
 
 #[derive(Default)]
@@ -224,6 +236,7 @@ impl Setup {
                     style: profiles.style(id),
                     enabled: !pads.ignored(id),
                     mapped: u.info.mapped,
+                    custom: profiles.saved.mappings.contains_key(&u.model),
                     buttons: state.buttons,
                     axes: [state.lx as f32, state.ly as f32, state.rx as f32, state.ry as f32, lt, rt],
                 }
@@ -233,7 +246,7 @@ impl Setup {
             devices,
             wizard,
             testing: self.testing,
-            swap: profiles.saved.swap,
+            by_position: profiles.saved.by_position,
             status: profiles.status.into(),
         });
     }
@@ -251,7 +264,12 @@ impl Setup {
                     *self = Self::default();
                 }
             }
-            Command::Swap(swap) => p.saved.swap = swap,
+            Command::ByPosition(on) => {
+                p.saved.by_position = on;
+                p.last = None;
+                // The button that chose this, still held, now means another one.
+                ui::mapping_changed(true);
+            }
             Command::Test(test) => self.testing = test,
             Command::Skip => {
                 if let Some(w) = &mut self.wizard {
@@ -307,7 +325,7 @@ impl Setup {
                         Style::Xbox => ControllerStyle::Xbox,
                         Style::Ps4 | Style::Ps4Back => ControllerStyle::Ps4,
                         Style::Ps5 | Style::Ps5Back => ControllerStyle::Ps5,
-                        Style::Nintendo => ControllerStyle::Nintendo,
+                        Style::Nintendo | Style::NintendoLetters => ControllerStyle::Nintendo,
                     };
                 }
             }

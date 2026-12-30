@@ -20,7 +20,7 @@ use super::MenuExit;
 use super::controller::{Cx, MenuRun};
 use super::input::{MenuInput, MenuPad, PadEvent, PadPoller};
 use super::local_play_match::{InputSource, local_player_of, set_last_menu_device};
-use super::manager::{Manager, TransitionParams, menu_button};
+use super::manager::{Manager, TransitionParams};
 use super::tape::MenuFrame;
 use super::view::{MenuView, NO_WIDGET};
 use crate::element::ElementList;
@@ -350,7 +350,7 @@ impl MenuScreen {
                     set_last_menu_device(InputSource::Pad(pad));
                     self.view.local_pad = true;
                     crate::controllers::bind_player(player, pad);
-                    self.view.local_input[player].press(menu_button(key, crate::controllers::player_swapped(player)));
+                    self.view.local_input[player].press(key);
                 }
             });
             self.local_keys.order_joins(&mut self.view);

@@ -24,8 +24,8 @@ pub struct ControllerProfile {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ControllerSettings {
-    /// Swap menu submit and cancel on Nintendo layouts only.
-    pub swap: bool,
+    /// Nintendo A, B, X and Y press the Xbox button in the same place, instead of the one with the same letter.
+    pub by_position: bool,
     /// Device preferences by platform, GUID and unit.
     pub profiles: BTreeMap<String, ControllerProfile>,
     /// SDL mappings are shared by all units with the same platform and GUID.
@@ -40,7 +40,7 @@ mod tests {
     #[test]
     fn controllers_keep_independent_profiles_and_shared_mapping() {
         let mut settings = Settings::default();
-        settings.controllers.swap = true;
+        settings.controllers.by_position = true;
         settings.controllers.profiles.insert(
             "first".into(),
             ControllerProfile { style: ControllerStyle::Nintendo, disabled: false, slot: Some(2) },

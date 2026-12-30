@@ -76,6 +76,8 @@ pub struct Pads {
     /// SDL gamepad subsystem, started lazily at the first hardware poll.
     started: Option<bool>,
     open: Vec<sdl::OpenPad>,
+    /// Nintendo face buttons go by position instead of by letter.
+    by_position: bool,
     /// Last motor levels (low and high frequency) per slot and the time sent to SDL.
     sent: [(f64, f64); SLOTS],
     sent_at: [Option<Instant>; SLOTS],

@@ -1501,7 +1501,7 @@ impl MenuView {
     /// A key press of local player `p` (-1 none): the box with the keyboard focus takes every key, a listening
     /// row's OnPreviewKeyDown tunnels first, then the manager's key handling.
     pub fn key_down(cx: &mut Cx<'_>, key: &str, p: i32) -> bool {
-        if MenuView::edit_key(cx, super::manager::menu_button(key, crate::controllers::swapped())) {
+        if MenuView::edit_key(cx, key) {
             return true;
         }
         if let Some(c) = cx.view.listening(Some(p)) {

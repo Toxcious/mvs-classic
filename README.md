@@ -131,8 +131,11 @@ Open **Settings > Controller Setup** and use the arrows to pick a device.
 - **Test inputs** shows both sticks, triggers and buttons. Press Esc to finish. **Test vibration**
   sends a short pulse on supported controllers.
 - **Button icons** changes the prompts without changing your bindings. Use it if an adapter reports
-  the wrong controller. Nintendo layouts use B to confirm by default. Choose A under **Nintendo menu
-  buttons** to swap confirm and back in menus.
+  the wrong controller.
+- **Nintendo A, B, X, Y** sets how a Nintendo controller plays, in menus and matches. **Match letters**, the
+  default, makes A the game's A wherever it sits. **Match position** makes the bottom button, B, act as
+  an Xbox controller's A. A layout you made with **Map buttons** stays as you mapped it. A single left
+  Joy-Con has no letters and always goes by position.
 - **Controller slot** moves a pad to another slot. If a remapper shows the same controller twice,
   disable the extra device under **Use this controller**. Keep your mouse handy to turn it back on.
 - **Map buttons** teaches the game an unfamiliar controller layout. Release the controls first, then
