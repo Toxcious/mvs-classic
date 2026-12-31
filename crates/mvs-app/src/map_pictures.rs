@@ -14,19 +14,17 @@
 //! in the folder. Slow batches get another chance on the next launch. A scripted run waits for
 //! it, so its frames are the same each run.
 //!
-//! The holidays' news page's picture is made the same way (`NEWS`): a beta stage (`map_pictures::NEWS_STAGE`) with
-//! its Christmas decorations, at night in the snow, at the news page's shape. The launcher's Home picture
-//! (`launcher/fort.rs`) is kept in the same folder, by the same key ([`store_key`]) and [`save`].
+//! The launcher's Home picture (`launcher/fort.rs`) is kept in the same folder, by the same key ([`store_key`]) and [`save`].
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
-use mvs_protocol::weather::{SkyPick, TimePick, Weather};
+use mvs_protocol::weather::Weather;
 use mvs_render::Renderer;
 use mvs_render::assets::Assets;
 use mvs_render::gpu::{Gpu, TexDesc, TexKind, TexViews};
-use mvs_render::map_pictures::{NEWS_HOLIDAYS, NEWS_SIZE, NEWS_STAGE, SIZE};
+use mvs_render::map_pictures::SIZE;
 use mvs_render::renderer::Passes;
 use mvs_ui::menu::scene::Backdrop;
 
@@ -56,13 +54,6 @@ const PICTURES_PER_JOB: usize = 16;
 const SCRIPTED_TIMEOUT: Duration = Duration::from_secs(30);
 /// A temp file of another maker's older than this is left over from one that ended mid-write.
 const STALE_TMP: Duration = Duration::from_secs(60);
-
-/// The `--map` of the holidays' news card's picture.
-pub const NEWS: &str = "news_holidays";
-/// The news picture's view: nearer than the match camera, the decorated stage filling it.
-const NEWS_ZOOM: f64 = 1.25;
-/// The news picture's weather: night, snowing.
-const NEWS_WEATHER: Weather = Weather::new(TimePick::Night, SkyPick::Snow);
 
 /// The process's flag (`mvs --map-pictures`).
 pub const FLAG: &str = "--map-pictures";
@@ -102,13 +93,6 @@ pub fn key(store: &mvs_store::Store, layout: &mvs_stage::Layout) -> String {
     }
     let layout = serde_json::to_string(layout).unwrap_or_default();
     store_key(store, &[&layout, &shot])
-}
-
-/// The key of the holidays' news picture made from `store`.
-fn news_key(store: &mvs_store::Store) -> String {
-    let shot =
-        format!("{SHOT_VERSION} {NEWS_SIZE:?} {FRAMES} {DRAWN} {NEWS_ZOOM} {SEED} {NEWS_STAGE} {NEWS_WEATHER:?}");
-    store_key(store, &[NEWS, &shot])
 }
 
 /// The file of map `map`'s picture of key `key` in the store at `store_dir`.
@@ -175,11 +159,11 @@ pub struct MapPictures {
 
 impl MapPictures {
     /// The custom maps of `bundle` registered with `assets` (each its file when made, else its base map's picture)
-    /// and the holidays' news picture (else the build's own holiday card's), and the maker started (on `adapter`)
+    /// and the maker started (on `adapter`)
     /// when a file is missing.
     pub fn start(assets: &Assets, bundle: &mvs_ui::bundle::Bundle, adapter: Option<&str>, data: &Path) -> MapPictures {
         let store = assets.store();
-        let mut wanted: Vec<Wanted> = bundle
+        let wanted: Vec<Wanted> = bundle
             .custom_map_pictures()
             .into_iter()
             .filter_map(|(map, picture, base)| {
@@ -188,10 +172,6 @@ impl MapPictures {
                 Some(Wanted { map, picture, base, file })
             })
             .collect();
-        if let Some(base) = mvs_ui::menu::widgets::promo::holidays_base_picture(bundle) {
-            let file = file(store.dir(), NEWS, &news_key(store));
-            wanted.insert(0, Wanted { map: NEWS.to_string(), picture: NEWS_HOLIDAYS.to_string(), base, file });
-        }
         let mut p = MapPictures {
             wanted,
             store_dir: store.dir().to_path_buf(),
@@ -434,9 +414,9 @@ fn spawn(store_dir: &Path, data: &Path, adapter: Option<&str>, maps: &[&str]) ->
 }
 
 /// The maker's process: `mvs --map-pictures --store <dir> [--adapter <text>] [--map <name>]... [--out <dir>]`
-/// makes the missing picture of each custom map named (each shipped one when none is) and of the news card (`--map
-/// news_holidays`, or none named); `--out` (dev) writes every one to that folder instead, made or not. The exit code: 0 when each was made, 1 when one failed, 2 on a bad
-/// command line.
+/// makes the missing picture of each custom map named (each shipped one when none is); `--out` (dev)
+/// writes every one to that folder instead, made or not. The exit code: 0 when each was made, 1 when one failed, 2 on
+/// a bad command line.
 pub fn maker_main(args: impl Iterator<Item = String>, data: &Path) -> u8 {
     let mut args = args;
     let (mut store, mut adapter, mut out, mut maps) = (None, None, None, Vec::new());
@@ -471,7 +451,7 @@ pub fn maker_main(args: impl Iterator<Item = String>, data: &Path) -> u8 {
 fn make(store_dir: &Path, data: &Path, adapter: Option<&str>, out: Option<&Path>, maps: &[String]) -> Result<bool> {
     crate::launcher::activate_pictures(data, maps).map_err(Error::Match)?;
     let store = crate::import::cosmetics::open(store_dir, data)?;
-    let mut todo: Vec<(String, Option<mvs_stage::Layout>, PathBuf)> = mvs_ui::bundle::selectable_layouts()
+    let mut todo: Vec<(String, mvs_stage::Layout, PathBuf)> = mvs_ui::bundle::selectable_layouts()
         .into_iter()
         .map(|l| (mvs_stage::map_name(&l.key), l))
         .filter(|(map, _)| maps.is_empty() || maps.contains(map))
@@ -480,13 +460,9 @@ fn make(store_dir: &Path, data: &Path, adapter: Option<&str>, out: Option<&Path>
                 Some(dir) => dir.join(format!("{map}.png")),
                 None => file(store_dir, &map, &key(&store, &l)),
             };
-            (map, Some(l), to)
+            (map, l, to)
         })
         .collect();
-    if maps.is_empty() || maps.iter().any(|m| m == NEWS) {
-        let to = out.map_or_else(|| file(store_dir, NEWS, &news_key(&store)), |dir| dir.join(format!("{NEWS}.png")));
-        todo.push((NEWS.to_string(), None, to));
-    }
     todo.retain(|(_, _, to)| out.is_some() || !to.is_file());
     if todo.is_empty() {
         return Ok(true);
@@ -506,17 +482,9 @@ fn make(store_dir: &Path, data: &Path, adapter: Option<&str>, out: Option<&Path>
     };
     let target = r.gpu().texture(&desc, &[])?;
     let mut all = true;
-    let mut news_target = None;
     for (map, layout, to) in todo {
         let t0 = Instant::now();
-        // (a map's tile is the plain stage, as the build's are, whatever the player's switch; the news shows them)
-        r.set_decorations(layout.is_none());
-        let made = match layout {
-            Some(layout) => {
-                shot(&mut r, &target, &map, layout).and_then(|px| save(&px, [SIZE, SIZE], &to, out.is_none()))
-            }
-            None => news_shot(&mut r, &mut news_target).and_then(|px| save(&px, NEWS_SIZE, &to, out.is_none())),
-        };
+        let made = shot(&mut r, &target, &map, layout).and_then(|px| save(&px, [SIZE, SIZE], &to, out.is_none()));
         match made {
             Ok(()) => eprintln!("mvs: the custom maps' pictures: {map} in {:.0} ms", t0.elapsed().as_secs_f64() * 1e3),
             Err(e) => {
@@ -581,27 +549,6 @@ fn run_shot(
     let px = r.read_back(target);
     host.leave(r);
     Ok(px?)
-}
-
-/// The holidays' news picture: `NEWS_STAGE` as the stage select's backdrop draws a beta stage, its decorations on,
-/// through a still camera at the picture's shape; the renderer resized to it and its target made (`target`) on the
-/// first.
-fn news_shot(r: &mut Renderer, target: &mut Option<mvs_render::gpu::Texture>) -> Result<Vec<u8>> {
-    r.resize(NEWS_SIZE)?;
-    if target.is_none() {
-        let desc = TexDesc {
-            kind: TexKind::D2,
-            size: [NEWS_SIZE[0], NEWS_SIZE[1], 1],
-            mips: 1,
-            format: mvs_d3d::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM,
-            views: TexViews { srv: true, rtv: true, ..Default::default() },
-        };
-        *target = Some(r.gpu().texture(&desc, &[])?);
-    }
-    let target = target.as_ref().expect("the news picture's target");
-    let stage = MapStage { stage: NEWS_STAGE.to_string(), layout: None };
-    let aspect = f64::from(NEWS_SIZE[0]) / f64::from(NEWS_SIZE[1]);
-    run_shot(r, target, NEWS_STAGE, &stage, NEWS_WEATHER, aspect, NEWS_ZOOM)
 }
 
 /// The picture written to `to` whole (its PNG written and flushed to a temp file of this process's, renamed into

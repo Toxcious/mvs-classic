@@ -191,11 +191,8 @@ impl Shell {
             swap.fake_device_lost_at(frame);
         }
         let perf = Perf::new(&gpu, true);
-        let mut settings = Settings::load(&o.data);
-        // (the settings as on disk are the saved ones; an update's new default background is then given once, and
-        // saved with the next change)
+        let settings = Settings::load(&o.data);
         let apply = SettingsApply::new(&settings, &o.data);
-        settings.ui.offer_menu_background();
         let mut shell = Box::new(Shell {
             window,
             swap,
@@ -309,6 +306,7 @@ impl Shell {
             eprintln!("mvs: the main menu's backgrounds: {e}: the home screen shows no background switch");
             Vec::new()
         });
+        self.session.menu_backgrounds.retain(|b| b != mvs_settings::MENU_BACKGROUND_FESTIVERSUS);
         let ui = if self.want_ui {
             match ui_shared(&renderer, &self.settings) {
                 Ok(u) => Some(u),

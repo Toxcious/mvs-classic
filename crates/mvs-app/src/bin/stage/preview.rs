@@ -135,7 +135,6 @@ fn backdrop(
     let assets = Assets::open(store.clone(), &gpu)?;
     let mut renderer = Renderer::new(gpu, assets, size)?;
     renderer.passes = Passes::ALL;
-    renderer.set_decorations(false);
     let target = renderer.gpu().texture(
         &TexDesc {
             kind: TexKind::D2,

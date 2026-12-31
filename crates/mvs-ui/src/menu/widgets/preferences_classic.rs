@@ -1,11 +1,11 @@
 //! (the port's own) The Settings panel's CLASSIC page: the port's own settings (Chat in Match, Show Me in the
-//! Online List, Invites, Weather Effects, Christmas Decorations, New Results Screen, Motion Smoothing), each a toggle
+//! Online List, Invites, Weather Effects, New Results Screen, Motion Smoothing), each a toggle
 //! of the Interface page's Knockback Influence row's class and props but for its label and tip. The page is built from the Audio
 //! page's own nodes (its VerticalBox, its ScrollBox and its title), so its title and rows sit where the Audio page's
 //! do. The panel (`preferences.rs`) owns it: it makes it, shows it from the section bar and takes its toggles'
 //! changes.
 // Deviation: the build has no such page or rows (the beta has no chat; its friends list and party invites were the
-// backend's; it has no weather and no decorations): the rows and their words are the port's.
+// backend's; it has no weather): the rows and their words are the port's.
 
 use serde_json::{Value, json};
 
@@ -31,12 +31,11 @@ enum OwnRow {
     ShowInOnlineList,
     Invites,
     WeatherEffects,
-    Decorations,
     ResultsCards,
     MotionSmoothing,
 }
 /// (field, widget name, label, tip), in the page's order.
-const OWN_ROWS: [(OwnRow, &str, &str, &str); 7] = [
+const OWN_ROWS: [(OwnRow, &str, &str, &str); 6] = [
     (OwnRow::ChatInMatch, "UI_ToggleChatInMatch", custom_text::CHAT_SETTING, custom_text::CHAT_SETTING_TOOLTIP),
     (
         OwnRow::ShowInOnlineList,
@@ -51,7 +50,6 @@ const OWN_ROWS: [(OwnRow, &str, &str, &str); 7] = [
         custom_text::WEATHER_EFFECTS_LABEL,
         custom_text::WEATHER_EFFECTS_TOOLTIP,
     ),
-    (OwnRow::Decorations, "UI_ToggleDecorations", custom_text::DECORATIONS_LABEL, custom_text::DECORATIONS_TOOLTIP),
     (
         OwnRow::ResultsCards,
         "UI_ToggleResultsCards",
@@ -74,7 +72,6 @@ fn own_field(s: &mut Settings, r: OwnRow) -> &mut bool {
         OwnRow::ShowInOnlineList => &mut s.ui.show_in_online_list,
         OwnRow::Invites => &mut s.ui.invites,
         OwnRow::WeatherEffects => &mut s.weather.effects,
-        OwnRow::Decorations => &mut s.graphics.decorations,
         OwnRow::ResultsCards => &mut s.ui.results_cards,
         OwnRow::MotionSmoothing => &mut s.graphics.motion_smoothing,
     }

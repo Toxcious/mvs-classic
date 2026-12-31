@@ -4,7 +4,7 @@
 //! The window's rows (mode, resolution, display) show when the program has a window to give (`MenuSink::displays`);
 //! Resolution Scale and Anti-aliasing (at once: the app diffs `Settings` each frame), Texture Quality (the level's
 //! anisotropy), Character Occlusion (the next match) and Show Framerate (at once). The port's own Weather Effects
-//! and Christmas Decorations are on the Classic page (`preferences_classic.rs`).
+//! is on the Classic page (`preferences_classic.rs`).
 // Deviation: the rows the port cannot honour are not shown (Vertical Sync, One Frame Thread Lag, Quality Presets,
 // Material, Visual FX and Shadow Quality, Constrain Mouse Cursor, Autodetect), nor a section header whose rows are
 // all gone; the exclusive full screen is not a window-mode item (platform.rs set_window_mode).

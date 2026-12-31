@@ -125,8 +125,6 @@ pub struct GraphicsSettings {
     pub show_fps: bool,
     /// SkipCharacterOcclusionSorting: PFGCamera's priority captures destroyed at its BeginPlay.
     pub skip_character_occlusion_sorting: bool,
-    /// (the port's own) The Christmas decorations on the stages (presents, garland, lights): this game's alone.
-    pub decorations: bool,
     /// (the port's own) Frames are drawn between the match's last two ticks; off, at the latest tick, as the beta.
     pub motion_smoothing: bool,
 }
@@ -153,7 +151,6 @@ impl Default for GraphicsSettings {
             frame_rate_limit: 0,
             show_fps: false,
             skip_character_occlusion_sorting: false,
-            decorations: true,
             motion_smoothing: true,
         }
     }
@@ -243,29 +240,16 @@ pub struct UiSettings {
     /// (the port's own) The main menu's background: a slug of MainMenuBackground's Event Lookup Table (its material
     /// drawn), or `MENU_BACKGROUND_OWN` for the background's own picture (the Trophy Room).
     // Deviation: the build picks it from the server calendar's active events (empty offline: the Trophy Room); here
-    // the player picks it on the home screen (mvs-ui widgets/home.rs), Festiversus by default (the user's choice).
+    // the player picks it on the home screen (mvs-ui widgets/home.rs), out of season without Festiversus.
     pub menu_background: String,
-    /// (the port's own) The default background this player was last given (`UiSettings::offer_menu_background`):
-    /// "" before the first.
-    pub menu_background_offered: String,
-}
-
-impl UiSettings {
-    /// An update's default background shown once: when the default is one this player was not given yet, the
-    /// background becomes it; after that the player's own pick on the home screen stays.
-    pub fn offer_menu_background(&mut self) {
-        if self.menu_background_offered != MENU_BACKGROUND_DEFAULT {
-            self.menu_background = MENU_BACKGROUND_DEFAULT.into();
-            self.menu_background_offered = MENU_BACKGROUND_DEFAULT.into();
-        }
-    }
 }
 
 /// `UiSettings::menu_background`'s value of MainMenuBackground's own material.
 pub const MENU_BACKGROUND_OWN: &str = "";
 
-/// `UiSettings::menu_background`'s default: Festiversus's MI_MenuBG_Event002.
-pub const MENU_BACKGROUND_DEFAULT: &str = "event_002";
+/// Festiversus's MI_MenuBG_Event002, the Christmas menu: out of season it is not offered and a saved pick of it reads
+/// as the default.
+pub const MENU_BACKGROUND_FESTIVERSUS: &str = "event_002";
 
 impl Default for UiSettings {
     /// The PreferencesClass default object (PM SetAllToDefaults, the Recommended preset).
@@ -295,8 +279,7 @@ impl Default for UiSettings {
             invites: true,
             chat_in_match: true,
             results_cards: true,
-            menu_background: MENU_BACKGROUND_DEFAULT.into(),
-            menu_background_offered: String::new(),
+            menu_background: MENU_BACKGROUND_OWN.into(),
         }
     }
 }
@@ -368,7 +351,6 @@ impl Settings {
                 g.skip_character_occlusion_sorting,
                 any,
             ),
-            decorations: take(s, "decorations", g.decorations, any),
             motion_smoothing: take(s, "motion_smoothing", g.motion_smoothing, any),
         };
         let s = section(root, "audio", &empty);
@@ -410,8 +392,9 @@ impl Settings {
             invites: take(s, "invites", u.invites, any),
             chat_in_match: take(s, "chat_in_match", u.chat_in_match, any),
             results_cards: take(s, "results_cards", u.results_cards, any),
-            menu_background: take(s, "menu_background", u.menu_background, any),
-            menu_background_offered: take(s, "menu_background_offered", u.menu_background_offered, any),
+            menu_background: take(s, "menu_background", u.menu_background, |v: &String| {
+                v != MENU_BACKGROUND_FESTIVERSUS
+            }),
         };
         let input = input::input_from(root, &empty);
         let s = section(root, "profile", &empty);
@@ -643,30 +626,16 @@ mod tests {
         assert_eq!((s.audio.master, s.audio.music, s.audio.sfx), (0.5, 1.0, 1.0));
         assert_eq!((s.ui.color_me.as_str(), s.ui.color_ally.as_str()), ("Yellow1", "Green2"));
         assert_eq!(s.ui.cursor_speed_multiplier, 1.0);
-        // (no menu background saved: Festiversus's)
-        assert_eq!(s.ui.menu_background, MENU_BACKGROUND_DEFAULT);
+        assert_eq!(s.ui.menu_background, MENU_BACKGROUND_OWN);
         assert_eq!(s.profile.name, "Sam");
         assert_eq!(s.launcher, d.launcher);
     }
 
     #[test]
-    fn a_new_default_background_is_given_once() {
-        let mut s = Settings::default();
-        // (a player who picked the Trophy Room before the default was offered gets the default once)
-        s.ui.menu_background = MENU_BACKGROUND_OWN.into();
-        s.ui.offer_menu_background();
-        assert_eq!(s.ui.menu_background, MENU_BACKGROUND_DEFAULT);
-        assert_eq!(s.ui.menu_background_offered, MENU_BACKGROUND_DEFAULT);
-        // then their own pick stays
-        s.ui.menu_background = MENU_BACKGROUND_OWN.into();
-        s.ui.offer_menu_background();
-        assert_eq!(s.ui.menu_background, MENU_BACKGROUND_OWN);
-        // and the offer is saved with the rest
-        let d = scratch("offer");
-        s.save(&d).unwrap();
-        let mut back = Settings::load(&d);
-        back.ui.offer_menu_background();
-        assert_eq!(back.ui.menu_background, MENU_BACKGROUND_OWN);
+    fn a_saved_christmas_background_reads_as_the_default_and_other_picks_stay() {
+        let read = |slug: &str| Settings::from_value(&json!({ "ui": { "menu_background": slug } })).ui.menu_background;
+        assert_eq!(read(MENU_BACKGROUND_FESTIVERSUS), MENU_BACKGROUND_OWN);
+        assert_eq!(read("event_003"), "event_003");
     }
 
     #[test]
@@ -686,7 +655,7 @@ mod tests {
         s.graphics.resolution_quality = 66.6;
         s.audio.announcer = 0.25;
         s.ui.hud_position_bottom = true;
-        s.ui.menu_background = MENU_BACKGROUND_OWN.into();
+        s.ui.menu_background = "event_003".into();
         s.input.players[2].up_to_jump = true;
         s.input.players[1].input_buffer_cap = 12;
         s.input.players[0].lock_mouse_to_viewport = true;

@@ -119,7 +119,7 @@ Add its Win32 metadata name to `crates/mvs-d3d/names.txt` and run `cargo dev bin
 2. `mvs-app` `src/apply.rs` `Shell::apply_settings` runs each frame: it compares the settings with what each target
    was last given and calls the renderer. The three scalability settings go through `scalability_of` into
    `Renderer::set_scalability` (anti-aliasing, resolution scale, texture quality); the decorations through
-   `Renderer::set_decorations`.
+   `Renderer::set_decorations` (off unless asked: the game never does).
 3. On the renderer, a setter keeps the value and makes again only what it changes (`set_scalability` calls `fit`,
    which makes the targets at the new view size).
 

@@ -238,7 +238,7 @@ fn the_promo_ticker_shows_the_local_promotions() {
     let mut s = e.screen();
     let w = shown(&mut e, &mut s, "UI_PromoTickerSmall");
     assert!(frames(&mut e, &mut s, 1.0, 0.2) > 0);
-    let list = mvs_ui::menu::widgets::promo::local_promotions(&e.bundle);
+    let list = mvs_ui::menu::widgets::promo::local_promotions();
     let t = s.view.tree();
     let sc = t.find_in(w, "scrollContainer");
     assert_eq!(t.widget(sc).children.len(), list.len());
@@ -564,17 +564,17 @@ fn the_large_promo_ticker_shows_the_promotion_of_its_page() {
     assert_eq!(shown(&s), list[2 % list.len()].pre_determined_widget);
 }
 
-/// The port's own news is drawn on the build's own pages: the promo modal shows the holidays on UI_Promo_Cromulons
-/// and the mods on UI_Promo_BatmanDay, each with the port's words and picture, and a page change shows the next.
+/// The port's own news is drawn on the build's own pages: the promo modal shows the leaderboards and
+/// the mods on UI_Promo_BatmanDay, each with the port's words and picture, and a page change shows the next.
 #[test]
 fn the_large_promo_ticker_shows_the_news_on_the_build_pages() {
     use mvs_ui::menu::custom_text as t;
     use mvs_ui::menu::widgets::promo::{NewsPage, PromoTickerLarge, local_promotions};
     let Some(mut e) = env() else { return };
     let mut s = e.screen();
-    let list = local_promotions(&e.bundle);
+    let list = local_promotions();
     let pages: Vec<_> = list.iter().map(|p| p.page).collect();
-    assert_eq!(pages, [Some(NewsPage::Holidays), Some(NewsPage::Mods)]);
+    assert_eq!(pages, [Some(NewsPage::Leaderboards), Some(NewsPage::Mods)]);
     let m = s.with_cx(&mut e.run(), |cx| show_modal_generic(cx, false, "UI_PromoTickerLarge", "promoTicker", ""));
     let m = m.expect("the large ticker is shown");
     let l2 = list.clone();
@@ -590,13 +590,12 @@ fn the_large_promo_ticker_shows_the_news_on_the_build_pages() {
         assert_eq!(t.user_class(c[0]), Some(class));
         c[0]
     };
-    let p = page(&s, "UI_Promo_Cromulons");
+    let p = page(&s, "UI_Promo_BatmanDay");
     let tr = s.view.tree();
     let w = |n: &str| tr.widget(tr.find_in(p, n));
-    assert_eq!(w("Header").text, t::NEWS_HOLIDAYS_HEADLINE);
-    assert_eq!(w("RichTextBlock_328").text, t::NEWS_HOLIDAYS_NOTE);
-    assert_eq!(w("BackingColor").tex.as_deref(), Some(mvs_render::map_pictures::NEWS_HOLIDAYS));
-    assert_eq!(w("CromulonHead").vis, Vis::Collapsed);
+    assert_eq!(w("TextBlock").text, t::NEWS_BOARDS_HEADLINE);
+    assert_eq!(w("CapedCrusader").vis, Vis::Collapsed, "the podium in the tile's place");
+    assert_eq!(tr.widget(tr.find_in(p, "NewsPodium")).parent, Some(tr.find_in(p, "Overlay_1")));
     s.with_cx(&mut e.run(), |cx| {
         let p = cx.view.tree().find_in(m, "UI_PaginationPips");
         cx.visit::<PaginationPips, _>(p, |p, cx| p.increment_page(cx, 1));

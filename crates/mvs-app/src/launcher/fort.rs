@@ -73,7 +73,6 @@ fn draw(store: &mvs_store::Store) -> Result<Vec<u8>, Error> {
     let assets = Assets::open(store.clone(), &gpu)?;
     let mut r = Renderer::new(gpu, assets, [W, H])?;
     r.passes = Passes::ALL;
-    r.set_decorations(false);
     r.set_stage("treehouse")?;
     r.scenery_begin(None, None, None);
     let target = r.gpu().texture(

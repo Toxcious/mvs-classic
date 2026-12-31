@@ -224,7 +224,7 @@ A new kind of match:
 5. A mode with its own frame adds it to `MatchLoop::frame` beside `waves_frame` and `gauntlet_frame`.
 
 ## How to add a setting end to end
-`Settings.graphics.decorations` (the Christmas decorations switch) is the model.
+`Settings.weather.effects` (the Weather Effects switch) is the model.
 1. `mvs-settings` `src/lib.rs`: the field with its doc comment in its section's struct, its default in that struct's
    `Default`, and a `take(...)` line in `Settings::from_value`.
 2. The control: for the port's own switches, `mvs-ui` `menu/widgets/preferences_classic.rs` (an `OwnRow` variant, its

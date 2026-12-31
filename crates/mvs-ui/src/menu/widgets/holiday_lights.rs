@@ -10,7 +10,7 @@ use std::f64::consts::PI;
 use crate::element::MeshVertex;
 
 /// The menu background they show on: Festiversus (`UiSettings::menu_background`).
-pub const FESTIVERSUS: &str = "event_002";
+pub const FESTIVERSUS: &str = mvs_settings::MENU_BACKGROUND_FESTIVERSUS;
 
 pub type Quad = [MeshVertex; 4];
 

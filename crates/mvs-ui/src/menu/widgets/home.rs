@@ -144,7 +144,7 @@ const D_BACKGROUND_TIP: u32 = 17;
 /// EOGProgressionDisplayName), VALENTINEON (UI_Promo_Valentines2023's title). A slug not listed shows as itself.
 const BACKGROUND_NAMES: [(&str, &str); 3] = [
     (mvs_settings::MENU_BACKGROUND_OWN, "F4BA67664C2280A9E2C8D5A2AC254BCA"),
-    ("event_002", "18239A364AF2BE46CE554790924984B9"),
+    (mvs_settings::MENU_BACKGROUND_FESTIVERSUS, "18239A364AF2BE46CE554790924984B9"),
     ("event_003", "171967A3463C9B032086F7A0543880D5"),
 ];
 /// The background switch's icon (the menu bundle's) and its size, three quarters of the sidebar's 64.

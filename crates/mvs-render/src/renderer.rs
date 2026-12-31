@@ -1860,18 +1860,18 @@ impl Renderer {
         self.cards.set(cards);
     }
 
-    /// (the port's own) The player's switch of the Christmas decorations (`decor.rs`): off, a stage draws none.
+    /// (the port's own) The switch of the Christmas decorations (`decor.rs`), off out of season: off, a stage draws none.
     pub fn set_decorations(&mut self, on: bool) {
-        if self.decor.off != on {
+        if self.decor.on == on {
             return;
         }
-        self.decor.off = !on;
+        self.decor.on = on;
         self.show_presents();
     }
 
     /// The decorations' presents shown or hidden by the switch.
     pub(crate) fn show_presents(&mut self) {
-        let on = !self.decor.off;
+        let on = self.decor.on;
         if let Some(s) = self.statics.get_mut(self.decor.statics.clone()) {
             for m in s {
                 m.pose.shown.fill(on);

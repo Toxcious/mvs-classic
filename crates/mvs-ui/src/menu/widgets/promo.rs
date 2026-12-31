@@ -2,6 +2,8 @@
 //! UI_PromoTickerItemSmall; the large promotions modal its click opens (UI_PromoTickerLarge, from the Blueprint) and
 //! the UI_PromoParent children it shows.
 
+mod podium;
+
 use std::any::Any;
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
@@ -39,7 +41,7 @@ pub struct Promotion {
     pub title: String,
     pub description: String,
     /// The pictures the build downloads by URL; the port's own promotions name a picture of the port's own instead
-    /// (`mvs_render::port_pictures`, `mvs_render::map_pictures::NEWS_HOLIDAYS`).
+    /// (`mvs_render::port_pictures`).
     pub small_image_url: String,
     pub large_image_url: String,
     /// (the port's own) A news page of the port's own: `pre_determined_widget` is its page class, filled with the
@@ -48,13 +50,21 @@ pub struct Promotion {
     pub page: Option<NewsPage>,
 }
 
+impl Promotion {
+    /// Its widget's key in UI_PromoTickerLarge's WidgetMap: the class (the build's), or the slug of a page of the
+    /// port's own, as two of those share a class.
+    fn widget_key(&self) -> &str {
+        if self.page.is_some() { &self.slug } else { &self.pre_determined_widget }
+    }
+}
+
 /// (the port's own) The port's own news pages, each drawn on one of the build's hand-made promotion pages: its class's
 /// layout (tag, headline, lines, text, tile) and entrance with the port's words and pictures in, the build's art
 /// hidden.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NewsPage {
-    /// The stages' holiday decorations, on UI_Promo_Cromulons: the decorated stage behind it all.
-    Holidays,
+    /// The leaderboards, on UI_Promo_BatmanDay: fighters on a podium (`podium`) in place of its tile.
+    Leaderboards,
     /// The mods the launcher adds, on UI_Promo_BatmanDay: the launcher's Mods page on its tile.
     Mods,
 }
@@ -62,21 +72,19 @@ pub enum NewsPage {
 /// (the port's own) The mods page's tile, the launcher's Mods page at its own shape (its picture's size), in the
 /// page's units.
 const MODS_TILE: [f64; 2] = [1200.0, 675.0];
-/// (the port's own) The holidays page's note: its margin from the page's foot, over the slanted band.
-const HOLIDAYS_NOTE_BOTTOM: f64 = 170.0;
-/// (the port's own) The mods tile's margin from the page's left and bottom, its turn in degrees and its trim (the
-/// FestiVersus tiles' blue, linear).
+/// (the port's own) The mods tile's margin from the page's left and bottom, and its turn in degrees.
 const MODS_TILE_PAD: Margin = Margin { l: 80.0, t: 0.0, r: 0.0, b: 60.0 };
 const MODS_TILE_ANGLE: f64 = -3.0;
-const MODS_TRIM: [f64; 4] = [0.0, 0.25, 1.0, 1.0];
-/// (the port's own) The mods page under its halftone, in the place of Batman's art: the launcher's night blue (linear).
+/// (the port's own) The box's card (its sizeContainer), and where on it the trophy is cut from: 0 its top, 1 its foot.
+const NEWS_CARD: [f64; 2] = [500.0, 275.0];
+const BOARDS_CARD_PIVOT: f64 = 0.28;
+/// (the port's own) The news pages under its halftone, in the place of Batman's art: the launcher's night blue (linear).
 const MODS_PAGE: [f64; 4] = [0.004, 0.007, 0.04, 1.0];
 
 impl NewsPage {
     pub fn class(self) -> &'static str {
         match self {
-            NewsPage::Holidays => "UI_Promo_Cromulons",
-            NewsPage::Mods => "UI_Promo_BatmanDay",
+            NewsPage::Leaderboards | NewsPage::Mods => "UI_Promo_BatmanDay",
         }
     }
 
@@ -84,78 +92,68 @@ impl NewsPage {
     fn fill(self, cx: &mut Cx<'_>, page: WidgetId) {
         use crate::menu::custom_text as t;
         let at = |cx: &Cx<'_>, n: &str| cx.view.tree().find_in(page, n);
-        let text = |cx: &mut Cx<'_>, n: &str, s: &str| {
+        let (words, foot) = match self {
+            NewsPage::Leaderboards => {
+                ([t::NEWS_BOARDS_HEADLINE, t::NEWS_BOARDS_LINE, t::NEWS_BOARDS_NOTE], self.podium(cx, page))
+            }
+            NewsPage::Mods => ([t::NEWS_MODS_HEADLINE, t::NEWS_MODS_LINE, t::NEWS_MODS_NOTE], self.mods(cx, page)),
+        };
+        for (n, s) in ["TextBlock", "TextBlock_101", "TextBlock_2"].into_iter().zip(words) {
             let w = at(cx, n);
             wd(cx, w).text = s.to_string();
-        };
-        let hide = |cx: &mut Cx<'_>, names: &[&str]| {
-            for n in names {
-                let w = at(cx, n);
-                wd(cx, w).vis = Vis::Collapsed;
-            }
-        };
-        let picture = |cx: &mut Cx<'_>, n: &str, tex: &str, [w, h]: [f64; 2]| {
-            let i = at(cx, n);
-            let x = wd(cx, i);
-            x.tex = Some(tex.to_string());
-            x.mid = None;
-            [x.brush_w, x.brush_h] = [w, h];
-        };
-        match self {
-            NewsPage::Holidays => {
-                // the Cromulons' heads, the desert's mountains and stage, the tag's timer icon
-                let art = ["CromulonHeadSmall_1", "CromulonHeadSmall_2", "CromulonHeadSmall_3", "CromulonHead"];
-                hide(cx, &art);
-                hide(cx, &["ScaleBox_3", "Stage", "Image_231"]);
-                // the challenge's two yellow lines under the headline (Hidden: the headline keeps its size)
-                let lines = at(cx, "HorizontalBox_2");
-                wd(cx, lines).vis = Vis::Hidden;
-                // the decorated stage over the whole page, in the place of the sky's colour and picture
-                hide(cx, &["ScaleBox_2"]);
-                picture(cx, "BackingColor", mvs_render::map_pictures::NEWS_HOLIDAYS, NEWS_PICTURE);
-                let b = at(cx, "BackingColor");
-                let x = wd(cx, b);
-                (x.color, x.brush_tint) = ([1.0; 4], [1.0; 4]);
-                text(cx, "ItemTypeLabel", t::NEWS_HOLIDAYS_TAG);
-                text(cx, "Header", t::NEWS_HOLIDAYS_HEADLINE);
-                text(cx, "RichTextBlock_328", t::NEWS_HOLIDAYS_NOTE);
-                // the text made a note at the page's foot, over the stage
-                let note = at(cx, "RichTextBlock_328");
-                let x = wd(cx, note);
-                x.v_align = VAlign::Bottom;
-                x.pad = Margin { t: 0.0, b: HOLIDAYS_NOTE_BOTTOM, ..x.pad };
-            }
-            NewsPage::Mods => {
-                picture(cx, "Icon", mvs_render::port_pictures::NEWS_MODS, NEWS_PICTURE);
-                let size = at(cx, "SizeBox_1");
-                let x = wd(cx, size);
-                [x.w_override, x.h_override] = MODS_TILE;
-                // the tile with its name out of the text's column, on the page's left, a little turned
-                let (tile, root) = (at(cx, "CapedCrusader"), at(cx, "Overlay_1"));
-                let t = cx.view.tree_mut();
-                t.remove(tile);
-                t.insert(root, tile, None);
-                let x = wd(cx, tile);
-                (x.h_align, x.v_align) = (HAlign::Left, VAlign::Center);
-                x.pad = MODS_TILE_PAD;
-                x.transform.angle = MODS_TILE_ANGLE;
-                x.transform.pivot = [0.5, 0.5];
-                let trim = at(cx, "QuadTypeSlant");
-                cx.visit::<Quadrilateral, _>(trim, |q, cx| q.update_color(cx, MODS_TRIM));
-                // the text's column across from the tile, and the halftone night blue where Batman's art was
-                let column = at(cx, "VerticalBox_1");
-                let x = wd(cx, column);
-                x.v_align = VAlign::Center;
-                x.pad = Margin { t: 0.0, b: MODS_TILE_PAD.b, ..x.pad };
-                let bg = at(cx, "Image_115");
-                let x = wd(cx, bg);
-                (x.tex, x.mid, x.color) = (None, None, MODS_PAGE);
-                text(cx, "titleLabel", t::NEWS_MODS_TILE);
-                text(cx, "TextBlock", t::NEWS_MODS_HEADLINE);
-                text(cx, "TextBlock_101", t::NEWS_MODS_LINE);
-                text(cx, "TextBlock_2", t::NEWS_MODS_NOTE);
-            }
         }
+        // the text's column across from the picture
+        let column = at(cx, "VerticalBox_1");
+        let x = wd(cx, column);
+        x.v_align = VAlign::Center;
+        x.pad = Margin { t: 0.0, b: foot, ..x.pad };
+    }
+
+    /// The leaderboards' podium over its galaxy, the page's own tile away. Returns the text column's foot margin.
+    fn podium(self, cx: &mut Cx<'_>, page: WidgetId) -> f64 {
+        let at = |cx: &Cx<'_>, n: &str| cx.view.tree().find_in(page, n);
+        let (tile, root, bg) = (at(cx, "CapedCrusader"), at(cx, "Overlay_1"), at(cx, "Image_115"));
+        wd(cx, tile).vis = Vis::Collapsed;
+        cx.view.load_texture(podium::GALAXY);
+        let x = wd(cx, bg);
+        (x.tex, x.mid, x.color) = (Some(podium::GALAXY.to_string()), None, [1.0; 4]);
+        let p = podium::podium(cx);
+        cx.view.tree_mut().insert(root, p, None);
+        MODS_TILE_PAD.b
+    }
+
+    /// The mods' tile, its margin and its turn, over the launcher's night blue. Returns as `podium`.
+    fn mods(self, cx: &mut Cx<'_>, page: WidgetId) -> f64 {
+        let at = |cx: &Cx<'_>, n: &str| cx.view.tree().find_in(page, n);
+        let tex = mvs_render::port_pictures::NEWS_MODS;
+        cx.view.load_texture(tex);
+        let i = at(cx, "Icon");
+        let x = wd(cx, i);
+        (x.tex, x.mid) = (Some(tex.to_string()), None);
+        [x.brush_w, x.brush_h] = MODS_TILE;
+        let size = at(cx, "SizeBox_1");
+        let x = wd(cx, size);
+        [x.w_override, x.h_override] = MODS_TILE;
+        // the tile with its name out of the text's column, on the page's left, a little turned
+        let (tile, root) = (at(cx, "CapedCrusader"), at(cx, "Overlay_1"));
+        let tree = cx.view.tree_mut();
+        tree.remove(tile);
+        tree.insert(root, tile, None);
+        let x = wd(cx, tile);
+        (x.h_align, x.v_align) = (HAlign::Left, VAlign::Center);
+        x.pad = MODS_TILE_PAD;
+        x.transform.angle = MODS_TILE_ANGLE;
+        x.transform.pivot = [0.5, 0.5];
+        let trim = at(cx, "QuadTypeSlant");
+        // (it would cover the foot of the launcher's window)
+        wd(cx, trim).vis = Vis::Collapsed;
+        let label = at(cx, "titleLabel");
+        wd(cx, label).text = crate::menu::custom_text::NEWS_MODS_TILE.to_string();
+        // the halftone night blue where Batman's art was
+        let bg = at(cx, "Image_115");
+        let x = wd(cx, bg);
+        (x.tex, x.mid, x.color) = (None, None, MODS_PAGE);
+        MODS_TILE_PAD.b
     }
 }
 
@@ -172,7 +170,7 @@ fn promo_widget<'a>(b: &'a Bundle, cls: &str) -> Option<(&'a str, &'a str)> {
 /// (the port's own) The thumbnails the main menu's promotions box draws (a promotion's PreDeterminedWidget class's
 /// Thumbnail, else its small image). Held before the main menu's first frame.
 pub fn promo_pictures(b: &Bundle) -> Vec<String> {
-    local_promotions(b)
+    local_promotions()
         .iter()
         .filter_map(|p| match promo_widget(b, &p.pre_determined_widget).filter(|_| p.page.is_none()) {
             Some((_, t)) => Some(t.to_string()),
@@ -181,21 +179,12 @@ pub fn promo_pictures(b: &Bundle) -> Vec<String> {
         .collect()
 }
 
-/// (the port's own) The holidays' card's picture on the box, and the one its page draws until its own
-/// (`map_pictures::NEWS_HOLIDAYS`, made on the player's machine) is there: the build's holiday promotion's thumbnail
-/// (UI_Promo_Winter2022's).
-pub fn holidays_base_picture(b: &Bundle) -> Option<String> {
-    let p = bundle_promotions(b).into_iter().find(|p| p.slug == "festiversus")?;
-    promo_widget(b, &p.pre_determined_widget).map(|(_, t)| t.to_string())
-}
-
 /// (the port's own) The promotions the ticker shows, the port's own news standing in for the backend's (the build
 /// waits for ClientHydraManager's PromotionsManager and its GetCachedPromotions, which never come without the
-/// backend): the holidays (the stages' Christmas decorations, and where they are turned off) and the mods the
-/// launcher adds, each on a page of the build's (`NewsPage`). Their cards on the box draw build pictures
-/// (`holidays_base_picture`, `MODS_CARD`). The build's own UI_PromoParent children (`bundle_promotions`) are not
+/// backend): the leaderboards and the mods the launcher adds, each on a page of the build's (`NewsPage`). Their cards
+/// on the box draw build pictures (`BOARDS_PICTURE`, `MODS_CARD`). The build's own UI_PromoParent children (`bundle_promotions`) are not
 /// shown.
-pub fn local_promotions(b: &Bundle) -> Vec<Promotion> {
+pub fn local_promotions() -> Vec<Promotion> {
     use crate::menu::custom_text as t;
     let news = |slug: &str, title: &str, card: &str, page: NewsPage| Promotion {
         slug: slug.to_string(),
@@ -206,9 +195,8 @@ pub fn local_promotions(b: &Bundle) -> Vec<Promotion> {
         page: Some(page),
         ..Promotion::default()
     };
-    let holiday_card = holidays_base_picture(b).unwrap_or_default();
     vec![
-        news("holidays", t::NEWS_HOLIDAYS_TITLE, &holiday_card, NewsPage::Holidays),
+        news("leaderboards", t::NEWS_BOARDS_TITLE, BOARDS_PICTURE, NewsPage::Leaderboards),
         news("mods", t::NEWS_MODS_TITLE, MODS_CARD, NewsPage::Mods),
     ]
 }
@@ -216,6 +204,11 @@ pub fn local_promotions(b: &Bundle) -> Vec<Promotion> {
 /// (the port's own) The mods' card on the box: the build's maintenance promotion's thumbnail, a wrench on a gear.
 pub const MODS_CARD: &str =
     "/Game/Panda_Main/UI/MainMenu/PromoTicker/Maintenance_Promo_Thumbnails.Maintenance_Promo_Thumbnails";
+
+/// (the port's own) The leaderboards' card on the box: the beta's ranked rewards profile
+/// icon, a gold trophy marked 1.
+pub const BOARDS_PICTURE: &str =
+    "/Game/Panda_Main/UI/Assets/Icons/Profile_Icons/BETA_RANKED_REWARDS.BETA_RANKED_REWARDS";
 
 /// Every promotion of the menu bundle.
 pub fn bundle_promotions(b: &Bundle) -> Vec<Promotion> {
@@ -352,7 +345,7 @@ impl Controller for PromoTickerSmall {
         cx.visit::<PaginationPips, _>(pips, |p, _| p.on_page_changed.add(Handler { owner: me, id: H_PAGE }));
         bind(cx, i, |s: &mut InteractorState| &mut s.on_click, H_CLICK);
         cx.view.manager.on_request_switch_page.add(Handler { owner: me, id: H_SWITCH_PAGE });
-        let list = local_promotions(&cx.view.bundle);
+        let list = local_promotions();
         self.populate(cx, list);
     }
 
@@ -437,6 +430,13 @@ impl PromoTickerItemSmall {
         let s = wd(cx, s);
         s.w_override = dims[0];
         s.h_override = dims[1];
+        // (the port's own: the square trophy fills the card's width and is cut at its top and foot, not squashed)
+        if self.promotion.page == Some(NewsPage::Leaderboards) {
+            let th = find(cx, "thumbnail");
+            let x = wd(cx, th);
+            x.transform.scale = [1.0, NEWS_CARD[0] / NEWS_CARD[1]];
+            x.transform.pivot = [0.5, BOARDS_CARD_PIVOT];
+        }
     }
 
     /// UpdateAppearance @333: with a PreDeterminedWidget, the image's loading look and LoadAssetClass of it (->
@@ -588,9 +588,9 @@ impl PromoTickerLarge {
                     return;
                 };
                 let w = MenuView::create(cx, cls);
-                match self.widgets.iter_mut().find(|(k, _)| k == cls) {
+                match self.widgets.iter_mut().find(|(k, _)| k == p.widget_key()) {
                     Some(e) => e.1 = w,
-                    None => self.widgets.push((cls.clone(), w)),
+                    None => self.widgets.push((p.widget_key().to_owned(), w)),
                 }
                 match p.page {
                     Some(page) => {
@@ -649,7 +649,7 @@ impl PromoTickerLarge {
         Self::toggle_image_loading(cx, true);
         // (not in the map: LoadAssetClass -> @6331, which makes it and goes on at @3364; the map has every class
         // load_all_section_bar_params made)
-        if let Some(&(_, w)) = self.widgets.iter().find(|(k, _)| *k == p.pre_determined_widget) {
+        if let Some(&(_, w)) = self.widgets.iter().find(|(k, _)| k == p.widget_key()) {
             self.shown.push(w);
             Self::toggle_image_loading(cx, false);
             let panel = find(cx, "ContentPanel");

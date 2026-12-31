@@ -58,13 +58,12 @@ pub const ANNOUNCEMENT_BODY: [&str; 4] = [
 ];
 
 /// The home screen's news (`widgets::promo::local_promotions`), each drawn on one of the beta's own news pages
-/// (`promo::NewsPage`): a card's title, then its page's words. The holidays' note names the Classic page's Christmas
-/// Decorations row; it is rich text, `<callout>` the beta's yellow callout style.
-pub const NEWS_HOLIDAYS_TITLE: &str = "Happy Holidays!";
-pub const NEWS_HOLIDAYS_TAG: &str = "HOLIDAY EVENT";
-pub const NEWS_HOLIDAYS_HEADLINE: &str = "HAPPY HOLIDAYS!";
-pub const NEWS_HOLIDAYS_NOTE: &str =
-    "Feeling like a grinch? Turn off the decorations in<callout>SETTINGS, UNDER CLASSIC</>";
+/// (`promo::NewsPage`): a card's title, then its page's words.
+pub const NEWS_BOARDS_TITLE: &str = "Leaderboards are here!";
+pub const NEWS_BOARDS_HEADLINE: &str = "LEADERBOARDS ARE HERE!";
+pub const NEWS_BOARDS_LINE: &str = "CLIMB THE 1 VS 1 AND TEAMS RANKINGS!";
+pub const NEWS_BOARDS_NOTE: &str =
+    "PLAY 5 MATCHMAKING GAMES TO GET RANKED. OPEN THE TROPHY ON THE LEFT TO SEE THE STANDINGS";
 pub const NEWS_MODS_TITLE: &str = "Mods are supported!";
 pub const NEWS_MODS_HEADLINE: &str = "MODS ARE SUPPORTED!";
 pub const NEWS_MODS_LINE: &str = "MODS MADE FOR THE OPEN BETA WORK HERE TOO!";
@@ -308,9 +307,6 @@ pub const FRAME_RATE_TOOLTIP: &str = "Set the most frames drawn per second. Disp
 pub const WEATHER_EFFECTS_LABEL: &str = "Weather Effects";
 pub const WEATHER_EFFECTS_TOOLTIP: &str = "Draw the weather picked for a stage over its matches. Off, every stage \
      is drawn as it is.";
-/// The Graphics page's Christmas Decorations row (the port's own presents, garland and lights on the stages).
-pub const DECORATIONS_LABEL: &str = "Christmas Decorations";
-pub const DECORATIONS_TOOLTIP: &str = "Show presents, garland and lights on the stages. Only you see them.";
 /// The Classic page's row of the frames drawn between two ticks of the match.
 pub const MOTION_SMOOTHING_LABEL: &str = "Motion Smoothing";
 pub const MOTION_SMOOTHING_TOOLTIP: &str = "Make movement smoother on displays above 60 Hz. Off: matches are drawn \

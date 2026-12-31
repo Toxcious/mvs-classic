@@ -901,8 +901,7 @@ pub const OFFLINE_MAPS_LOCAL: &[&str] = &[
 ];
 
 /// The build's promotions: a slug of the port's own and the Promotion's widget (`PROMOTIONS`). The home screen shows
-/// the port's own news instead (`mvs-ui` `promo::local_promotions`); the holidays' card draws the first one's
-/// thumbnail until its own picture is made.
+/// the port's own news instead (`mvs-ui` `promo::local_promotions`).
 // Deviation: the port's own (the backend's promotions need the online service).
 pub const PROMOTIONS: &[(&str, &str)] = &[
     ("festiversus", "UI/MainMenu/PromoTicker/Winter2022/UI_Promo_Winter2022"),

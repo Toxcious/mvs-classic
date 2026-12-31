@@ -260,8 +260,8 @@ pub struct Decor {
     found: bool,
     /// The presents' places in the renderer's statics.
     pub(crate) statics: Range<usize>,
-    /// The player turned them off.
-    pub(crate) off: bool,
+    /// Drawn at all: off until `Renderer::set_decorations`.
+    pub(crate) on: bool,
 }
 
 impl Decor {
@@ -306,7 +306,7 @@ impl Decor {
     /// the given time (s), the rides where the stage scenery has their parts.
     pub(crate) fn draw(&mut self, fr: &Frame, time: f32, over: bool, scenery: Option<&SceneryState>) -> Result<()> {
         let Some(look) = &mut self.look else { return Ok(()) };
-        if self.off || self.pieces.is_empty() {
+        if !self.on || self.pieces.is_empty() {
             return Ok(());
         }
         if let (false, Some(s)) = (self.found, scenery) {
