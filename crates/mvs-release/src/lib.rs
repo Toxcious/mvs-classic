@@ -135,7 +135,8 @@ pub const SELF_CHECK_JSON: &str = "self-check.json";
 pub const URL_SCHEME: &str = "mvsclassic";
 
 /// `self-check.json`: the fixed check match's hash (mvs_net::session::wire_hash of its final world) for the game
-/// data of compatibility id `compat`.
+/// data of compatibility id `compat`. The file also says when it was `made`, which nothing reads: a release needs a
+/// new commit of it after a code change, also when the hash stays the same.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelfCheckRef {
     pub compat: String,

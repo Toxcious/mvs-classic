@@ -214,7 +214,10 @@ pub fn main(mut args: impl Iterator<Item = String>) -> u8 {
             }
         };
         let written = made.ok_or_else(|| "no hash".to_owned()).and_then(|m| {
-            let text = serde_json::to_string_pretty(&m).expect("a SelfCheckRef always serialises") + "\n";
+            // (when it was made: a fresh run is a new file to commit even where the match gives the same hash)
+            let mut file = serde_json::to_value(&m).expect("a SelfCheckRef always serialises");
+            file["made"] = crate::import::serve::iso_utc(std::time::SystemTime::now()).into();
+            let text = format!("{file:#}\n");
             std::fs::write(&out, text).map_err(|e| e.to_string())
         });
         match written {
