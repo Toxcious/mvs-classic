@@ -215,14 +215,13 @@ impl PreMatch {
         self.setup.me = reg.me;
         self.setup.map = Some(reg.map.clone()).filter(|m| !m.is_empty());
         self.setup.level = reg.map.clone();
-        let restyled = self.setup.team_style != reg.team_style;
         self.setup.team_style = reg.team_style;
-        if restyled {
-            self.update_header_layout(cx);
-        }
         self.sels.clear();
         // Map the new slots before updating the preview so it gets the found match's team.
         self.map_players_keep(cx, true, Some(mine));
+        // Even when the mode stays the same, a queue fills previously
+        // empty player slots. Show their badge columns after mapping them.
+        self.update_header_layout(cx);
         if let Some(c) = changed {
             self.display_pick(cx, &c, &row.skin);
             // An editor opened while searching may still have the primary's perks. The perk

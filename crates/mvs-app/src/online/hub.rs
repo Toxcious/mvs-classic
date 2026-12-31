@@ -106,6 +106,9 @@ pub struct OnlineHub {
     who_at: f64,
     who_asking: Option<(u32, f64)>,
     whos: u32,
+    standings: std::sync::Arc<std::collections::VecDeque<(u32, Option<mvs_protocol::standings::Reply>)>>,
+    result_read: u32,
+    pub rating_change: Option<[mvs_protocol::standings::Delta; 2]>,
     browses: u32,
     browsing: Option<(u32, f64)>,
     browse: Option<BrowseAnswer>,
@@ -431,6 +434,9 @@ impl OnlineHub {
             who_at: f64::NEG_INFINITY,
             who_asking: None,
             whos: 0,
+            standings: Default::default(),
+            result_read: 0,
+            rating_change: None,
             browses: 0,
             browsing: None,
             browse: None,
@@ -688,6 +694,8 @@ impl OnlineHub {
     /// A match started: its inbox opened now, so a match.left or the session's end before the program takes the
     /// start (the pre-match's last screens, the loading cover) reaches the match's start gate.
     fn start(&mut self, m: NetMatchStart) {
+        self.rating_change = None;
+        self.result_read = self.result_read.wrapping_add(2);
         self.inbox = Some(MatchInbox::default());
         self.started = Some(m);
     }
@@ -728,6 +736,13 @@ impl OnlineHub {
             })
         });
         OnlineView {
+            found_mode: self
+                .queue
+                .as_ref()
+                .and_then(|q| q.found.as_ref())
+                .map(|f| f.mode)
+                .or_else(|| self.hub.current.as_ref().and_then(|pm| pm.begin.mode)),
+            standings: self.standings.clone(),
             fighter_pool: self.admission.pool.clone(),
             now: self.clock(),
             connected: self.port.status.online || self.fake_online,
@@ -884,6 +899,22 @@ impl OnlineHub {
                 }
                 self.refused_at = now;
                 self.events.push(OnlineEvent::Notice(OnlineNotice::InviteNotSent { to: to.clone() }));
+                return;
+            }
+            NetEvent::Standings { id, reply } => {
+                if id % 2 == 0 {
+                    if *id == self.result_read
+                        && let Some(mvs_protocol::standings::Reply::Result(delta)) = reply
+                    {
+                        self.rating_change = *delta;
+                    }
+                } else {
+                    let entries = std::sync::Arc::make_mut(&mut self.standings);
+                    if entries.len() >= 24 {
+                        entries.pop_front();
+                    }
+                    entries.push_back((*id, reply.clone()));
+                }
                 return;
             }
             NetEvent::Who { id, players, why } => {
@@ -1164,8 +1195,15 @@ impl OnlineHub {
                 self.mods.offer(id, fighters, mods);
                 return;
             }
-            ServerMessage::MatchRecord { .. } => {
+            ServerMessage::MatchRecord { record, .. } => {
                 self.playing = false;
+                if !record.custom && record.checked && record.mode.0 < 2 && self.port.has_link() {
+                    self.result_read = self.result_read.wrapping_add(2);
+                    self.port.post(NetRequest::Standings {
+                        id: self.result_read,
+                        query: mvs_protocol::standings::Query::Result { game: record.id.clone() },
+                    });
+                }
                 // A late record belongs to the finished round, even if the player
                 // has since changed lobbies or disabled one of its packages.
                 if let Ok(v) = serde_json::to_value(&m) {
@@ -1588,6 +1626,7 @@ impl OnlineHub {
                 self.browse = None;
                 self.port.post(NetRequest::Browse { id: self.browses });
             }
+            OnlineCmd::Standings(id, query) => self.port.post(NetRequest::Standings { id, query }),
             OnlineCmd::Who => {
                 if self.who_asking.is_some() || now - self.who_at < WHO_AGAIN_MS {
                     return;

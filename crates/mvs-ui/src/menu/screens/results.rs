@@ -127,7 +127,7 @@ pub struct ResultsScreen {
     /// The stat sheets' target widgets by banner (the sequence call's index and list).
     sheets: Vec<(WidgetId, usize, bool)>,
     /// "ShowStats" has shown the stat sheets.
-    stats_shown: bool,
+    pub stats_shown: bool,
     entrance: cards::Entrance,
     sheet: Option<cards::Sheet>,
     pages: Vec<[WidgetId; 2]>,
@@ -248,6 +248,12 @@ pub fn show(screen: &mut MenuScreen, run: &mut MenuRun<'_>, eog: &EndOfGame, que
 }
 
 impl ResultsScreen {
+    pub fn show_rating(&mut self, cx: &mut Cx<'_>, change: [mvs_protocol::standings::Delta; 2]) {
+        if cx.view.session.eog.queue_set() && cx.view.session.eog.data.as_ref().is_some_and(|d| !d.spectator) {
+            let overlay = cx.view.tree().find_in(self.widget, "MainOverlay");
+            crate::menu::widgets::standings::result(overlay, cx, change);
+        }
+    }
     /// Only repaint the stage and banner target while its art is moving.
     pub fn animate_cards(&mut self, screen: &mut MenuScreen, dt: f64) -> bool {
         self.entrance.advance(screen, dt)

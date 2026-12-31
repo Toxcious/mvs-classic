@@ -26,6 +26,7 @@ pub(crate) enum Kind {
     Joined,
     /// The online list, cut to this many.
     Who(u32),
+    Standings,
 }
 
 /// A 'who' player's id: `r` and 32 lower-case hex digits.
@@ -80,6 +81,7 @@ pub(crate) fn answer_of(kind: Kind, v: &Value) -> Result<Answer, String> {
             Ok(Answer::Joined { owner: j.owner, members: j.members, lobby: j.lobby })
         }
         Kind::Who(_) => Err(bad("who")),
+        Kind::Standings => serde_json::from_value(v.clone()).map(Answer::Standings).map_err(|_| bad("standings")),
     }
 }
 
@@ -93,6 +95,21 @@ impl RelayClient {
 
     fn read_answer(&self, kind: Kind, v: &Value) -> Result<Answer, String> {
         match kind {
+            Kind::Standings => {
+                let mut answer = answer_of(kind, v)?;
+                if let Answer::Standings(mvs_protocol::standings::Reply::Page(page)) = &mut answer {
+                    for row in page.rows.iter_mut().chain(page.mine.iter_mut()) {
+                        row.name = clean_name(&row.name);
+                        if self.refused_words.refuses(&row.name) || row.name.is_empty() {
+                            row.name = "—".into();
+                        }
+                        if !icon_name(&row.icon) {
+                            row.icon.clear();
+                        }
+                    }
+                }
+                Ok(answer)
+            }
             Kind::Who(limit) => {
                 // (a relay is anyone's: each player is read field by field, its name cleaned and checked as an invite's)
                 let mut out: Vec<Who> = Vec::new();
@@ -325,6 +342,9 @@ impl Backend for RelayClient {
 }
 
 impl Presence for RelayClient {
+    fn standings(&mut self, query: mvs_protocol::standings::Query) -> Option<Ask> {
+        Some(self.call(Request::Standings { query }, Kind::Standings))
+    }
     fn set(&mut self, p: WirePresence) -> Ask {
         let tag = self.next_tag;
         self.next_tag += 1;

@@ -652,6 +652,7 @@ pub struct PreMatch {
     /// The banners' nametag widgets (WBP_3dText) by preview slot: the widget and its index among the view's world
     /// widgets.
     plates: Vec<(WidgetId, usize)>,
+
     /// PlayersFound was sent (the level hides PartnerNameplate_PM there, PreMatch @27058).
     players_found: bool,
     checkmarks_dirty: bool,
@@ -722,6 +723,7 @@ impl PreMatch {
             points: HashMap::new(),
             projection: HashMap::new(),
             plates: Vec::new(),
+
             players_found: false,
             checkmarks_dirty: false,
             perks_dirty: false,
@@ -793,6 +795,14 @@ impl PreMatch {
         }
         for (slot, name) in names.iter().enumerate() {
             let (w, _) = self.plates[slot];
+            if self.server()
+                && let Some(s) = self.sels.iter().find(|s| s.widget >= 0 && self.preview_index(s.widget) == slot)
+                && let Some(key) = s.character.as_ref().and_then(|c| c.fighter.as_deref())
+                && let Some(p) = self.setup.players.get(s.player).filter(|p| !p.is_bot)
+            {
+                let pi = Self::player_info_w(cx, s.widget as usize);
+                cx.visit::<PMPlayerInfo, _>(pi, |info, cx| info.attach_ranks(cx, &p.account_id, key));
+            }
             let label = cx.view.tree().find_in(w, "PlayerName");
             wd(cx, label).text = name.clone();
             apply_founder_name_treatment(cx, label);
@@ -2414,6 +2424,7 @@ impl Controller for PreMatch {
     fn tick(&mut self, cx: &mut Cx<'_>, _dt: f64) {
         self.fill(cx);
         self.take_online(cx);
+
         if let Some(row) = &mut self.cards {
             if self.state == CHOOSING_PERKS {
                 let eq = find(cx, "UI_Perks_Equipper_P0");

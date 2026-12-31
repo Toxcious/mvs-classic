@@ -373,6 +373,7 @@ impl Hosting {
                         }
                     }
                     HostEvent::End(why) => self.events.push(HostingEvent::End(closed_of(&why))),
+                    HostEvent::Rated { .. } => {}
                     HostEvent::Found(humans) => self.events.push(HostingEvent::Found(humans)),
                     HostEvent::Listing(t) => self.events.push(HostingEvent::Listing(t)),
                 }

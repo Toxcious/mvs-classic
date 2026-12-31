@@ -115,6 +115,8 @@ pub struct PlayerInfo {
 /// What the core tells its owner, drained by `Core::take_events` after each call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostEvent {
+    /// A complete, unanimous public duel or teams result, once per game.
+    Rated { record: Box<mvs_protocol::profile::MatchRecord>, doubles: Vec<u32> },
     /// The session is over (the host left, or `end` was called): every link is closed.
     End(HostWhy),
     /// The custom lobby's leader kicked a member (its lobby.kicked sent first): the owner takes it out of the

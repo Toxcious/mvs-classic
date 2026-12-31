@@ -865,6 +865,9 @@ fn only_the_match_kind_and_player_participation_decide_career_credit() {
                 game.say(p, json!({ "t": "pm.perks", "perks": [] }));
             }
             game.finish();
+            let rated =
+                game.core.take_events().into_iter().filter(|e| matches!(e, mvs_host::HostEvent::Rated { .. })).count();
+            assert_eq!(rated, usize::from(queue && pick == "shaggy"), "queue={queue}, pick={pick}");
             for p in &game.p {
                 let record = p.last("match.record");
                 assert!(record.get("modded").is_none());

@@ -94,14 +94,23 @@ pub enum Answer {
     Created(String),
     /// host_lobby: the lobby's id and its host core's (`relay_wire::host_id`), which its members link to; `short` the
     /// relay's short code of it (`relay_wire::Created::short`; None: the relay gave none).
-    Hosted { lobby: String, host: String, short: Option<String> },
+    Hosted {
+        lobby: String,
+        host: String,
+        short: Option<String>,
+    },
     /// search_lobbies.
     Found(Vec<FoundLobby>),
     /// join_lobby: its owner and its members; `lobby` the lobby's id when the join named it by its short code
     /// (`relay_wire::Joined::lobby`).
-    Joined { owner: String, members: Vec<String>, lobby: Option<String> },
+    Joined {
+        owner: String,
+        members: Vec<String>,
+        lobby: Option<String>,
+    },
     /// A presence's who.
     Who(Vec<Who>),
+    Standings(mvs_protocol::standings::Reply),
 }
 
 /// What a backend tells the service, in the order it happened.
@@ -238,6 +247,9 @@ pub trait Backend: Send {
 
 /// A backend's online list.
 pub trait Presence {
+    fn standings(&mut self, _query: mvs_protocol::standings::Query) -> Option<Ask> {
+        None
+    }
     /// Publishes this player's presence; answered `Done`.
     fn set(&mut self, p: RelayPresence) -> Ask;
     /// The listed players, at most `limit`; answered `Who`.

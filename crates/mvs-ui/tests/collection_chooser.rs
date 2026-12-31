@@ -84,6 +84,39 @@ fn checked(s: &MenuScreen, tile: WidgetId) -> bool {
 }
 
 #[test]
+fn rank_badges_use_the_three_saved_slots_and_hide_duplicates() {
+    use mvs_ui::menu::screens::lab_selectors::EquipperTile;
+    let Some(mut e) = env() else { return };
+    for (slot, kind) in ["statTrackers", "statTrackers2", "statTrackers3"].into_iter().enumerate() {
+        let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1920, 1080]);
+        let mut s = MenuScreen::new(view, &mut e.run());
+        let ch = s.with_cx(&mut e.run(), |cx| {
+            let w = MenuView::create(cx, "UI_CollectionChooser");
+            MenuView::add_to_viewport(cx, w, 0);
+            cx.visit::<CollectionChooser, _>(w, |c, cx| {
+                c.init(cx, None, None, 0., kind);
+                c.show(cx);
+            });
+            w
+        });
+        let mut time = 1.;
+        settle(&mut s, &mut e, &mut time);
+        let list = s.view.tree().find_in(ch, "primaryList");
+        let tiles = s.view.controller::<GridItemList>(list).unwrap().items();
+        let ranks:Vec<_>=tiles.into_iter().filter(|&w|matches!(s.view.controller::<EquipperItem>(w).unwrap().data(),Some(EquipperTile::Cosmetic(c)) if c.item.slug.starts_with("classic_rank_"))).collect();
+        assert_eq!(ranks.len(), 2 - slot);
+        if let Some(&tile) = ranks.first() {
+            s.with_cx(&mut e.run(), |cx| {
+                cx.visit::<EquipperItem, _>(tile, |t, cx| GridItemState::select(t, cx, 0));
+            });
+            settle(&mut s, &mut e, &mut time);
+            assert!(checked(&s, tile));
+            assert_eq!(e.prefs.hydra.stat_trackers[slot].slug, ["classic_rank_overall", "classic_rank_fighter"][slot]);
+        }
+    }
+}
+
+#[test]
 fn a_pick_moves_the_checkmark_at_once() {
     let Some(mut e) = env() else { return };
     for kind in ["announcer", "banner", "ringout"] {

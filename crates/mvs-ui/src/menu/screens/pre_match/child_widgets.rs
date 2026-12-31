@@ -864,6 +864,8 @@ pub struct PMPlayerInfo {
     diamond: bool,
     /// Stat Tracker Slug 1-3 (SetStatBadgeInfo).
     badge_slugs: [String; 3],
+    ranks: [crate::menu::widgets::standings::Emblem; 3],
+    rank_context: Option<(String, String)>,
     /// The match config's TeamStyle (GetActiveMatchConfigForContext; -1: none), which the screen sets.
     pub team_style: i32,
 }
@@ -875,6 +877,8 @@ impl PMPlayerInfo {
             character: None,
             diamond: false,
             badge_slugs: Default::default(),
+            ranks: Default::default(),
+            rank_context: None,
             team_style: -1,
         })
     }
@@ -928,9 +932,15 @@ impl PMPlayerInfo {
     pub fn set_stat_badge_info(&mut self, cx: &mut Cx<'_>, badges: &[BadgeRef]) {
         for (i, name) in BADGE_NAMES.iter().enumerate() {
             let b = badges.get(i).cloned().unwrap_or_default();
-            self.badge_slugs[i].clone_from(&b.slug);
+            if self.badge_slugs[i] != b.slug {
+                self.ranks[i].clear(cx);
+                self.badge_slugs[i].clone_from(&b.slug);
+            }
             let w = find(cx, name);
-            if b.slug.is_empty() || b.slug == DEFAULT_BADGE {
+            if b.slug.is_empty()
+                || b.slug == DEFAULT_BADGE
+                || crate::menu::widgets::standings::RANK_BADGES.contains(&b.slug.as_str())
+            {
                 wd(cx, w).vis = Vis::Collapsed;
                 continue;
             }
@@ -941,22 +951,40 @@ impl PMPlayerInfo {
             cx.visit::<StatBadge, _>(w, |s, cx| s.set_equipper(cx, &d));
             wd(cx, w).vis = Vis::SelfHitTestInvisible;
         }
+        // A late cosmetics message can replace any of the three slots.
+        if self.rank_context.is_some() {
+            self.place_badges(cx);
+        }
     }
 
-    /// ForceShowDiamond's tail @3017: each badge Visible unless its slug is empty or the default bundle's
-    /// @3022-3518, then the translations: FreeForAll @123-235, else by the side index @3770-6482 (no match config:
-    /// index 0; team style 0 the plate's playerIndex, 1 {0, 1, 0, 1}[playerIndex], 3 index 0; an index past 1 moves
-    /// none).
+    pub(super) fn attach_ranks(&mut self, cx: &mut Cx<'_>, account: &str, key: &str) {
+        self.rank_context = Some((account.into(), key.into()));
+        self.place_badges(cx);
+        self.force_show_diamond(cx);
+    }
+
+    // Keep the build's three positions. Only a selected rank issues a read,
+    // once the queue has revealed the player and their actual fighter.
     fn place_badges(&mut self, cx: &mut Cx<'_>) {
+        let at = badge_offsets(self.team_style, prop_f64(cx, "playerIndex", 0.) as usize);
         for (i, name) in BADGE_NAMES.iter().enumerate() {
-            let s = &self.badge_slugs[i];
+            let slug = self.badge_slugs[i].as_str();
             let w = find(cx, name);
-            wd(cx, w).vis = if s.is_empty() || s == DEFAULT_BADGE { Vis::Collapsed } else { Vis::Visible };
-        }
-        let at = badge_offsets(self.team_style, prop_f64(cx, "playerIndex", 0.0) as usize);
-        for (name, [x, y]) in BADGE_NAMES.iter().zip(at) {
-            let w = find(cx, name);
-            wd(cx, w).transform.translation = [x, y];
+            let vis = if crate::menu::widgets::standings::RANK_BADGES.contains(&slug) {
+                if let Some((id, key)) = &self.rank_context
+                    && self.ranks[i].request(cx, w, id, key, slug)
+                {
+                    Vis::HitTestInvisible
+                } else {
+                    Vis::Collapsed
+                }
+            } else if slug.is_empty() || slug == DEFAULT_BADGE {
+                Vis::Collapsed
+            } else {
+                Vis::Visible
+            };
+            wd(cx, w).vis = vis;
+            wd(cx, w).transform.translation = at[i];
         }
     }
 
@@ -984,6 +1012,11 @@ fn badge_offsets(style: i32, player_index: usize) -> [[f64; 2]; 3] {
 }
 
 impl Controller for PMPlayerInfo {
+    fn tick(&mut self, cx: &mut Cx<'_>, _: f64) {
+        for rank in &mut self.ranks {
+            rank.tick(cx);
+        }
+    }
     // OnInitialized @8169, PreConstruct @6576
     fn on_initialized(&mut self, cx: &mut Cx<'_>) {
         self.set_character(cx, None);

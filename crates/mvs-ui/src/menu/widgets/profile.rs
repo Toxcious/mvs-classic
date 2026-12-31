@@ -283,6 +283,7 @@ const PS_LEADERBOARDS: u32 = 1;
 /// UI_ProfileStats.
 #[derive(Debug, Default)]
 pub struct ProfileStats {
+    read: super::standings::Read,
     context: String,
 }
 
@@ -294,7 +295,8 @@ impl ProfileStats {
     /// Set User @10: the rank badges' SetUser (ProfileRankBadge: not ported, its tree stays) and its own
     /// GetPlayerProfile @180 (a second load with no history). Deviation: no second load; the page's answer is handed
     /// in and OnPlayerProfileLoaded @1634 runs Update Appearance with it.
-    pub fn set_user(&mut self, cx: &mut Cx<'_>, p: &ProfileValues) {
+    pub fn set_user(&mut self, cx: &mut Cx<'_>, p: &ProfileValues, ids: Vec<String>) {
+        self.read.ask(cx, mvs_protocol::standings::Query::Cards { ids, fighter: String::new() });
         self.update_appearance(cx, p);
     }
 
@@ -335,14 +337,25 @@ impl ProfileStats {
 }
 
 impl Controller for ProfileStats {
+    fn tick(&mut self, cx: &mut Cx<'_>, _: f64) {
+        if let Some(Some(mvs_protocol::standings::Reply::Cards(cards))) = self.read.poll(cx)
+            && let Some(card) = cards.first()
+        {
+            for (name, r) in
+                ["UI_ProfileStat_NormalRank1v1", "UI_ProfileStat_NormalRankTeams"].into_iter().zip(card.modes)
+            {
+                let w = find(cx, name);
+                cx.visit::<ProfileStat, _>(w, |s, cx| s.set_value(cx, &super::standings::position(r)));
+            }
+        }
+    }
     /// OnInitialized @3178: EnterAnim, and the ranked block by IsRankedAvailable?'s Feature Enabled (4 / 2).
     fn on_initialized(&mut self, cx: &mut Cx<'_>) {
         let me = cx.w;
         cx.view.play(me, "EnterAnim", false, 1.0);
         // Deviation: Collapsed rather than the build's Hidden without ranked, so the block's room goes too
         set_vis(cx, "containerRanked", if RANKED_FEATURE_ENABLED { Vis::SelfHitTestInvisible } else { Vis::Collapsed });
-        // buttonNormalLeaderboards' OnClick @1932: ShowModal-Generic(UI_Leaderboards, "leaderboards"), a class the
-        // menu bundle lacks (can_show_modal warns once)
+        // buttonNormalLeaderboards' OnClick @1932: ShowModal-Generic(UI_Leaderboards, "leaderboards").
         let b = find(cx, "buttonNormalLeaderboards");
         let h = Handler { owner: me, id: PS_LEADERBOARDS };
         cx.visit::<ButtonSecondary, _>(b, |b, _| b.on_click.add(h));
@@ -967,7 +980,9 @@ impl ProfileV2 {
             solo_win_rate: win_rate(t, MODE_SOLO),
         };
         let ps = find(cx, "UI_ProfileStats");
-        cx.visit::<ProfileStats, _>(ps, |s, cx| s.set_user(cx, &values));
+        cx.visit::<ProfileStats, _>(ps, |s, cx| {
+            s.set_user(cx, &values, if self.is_me() { vec![] } else { vec![self.account_id.clone()] })
+        });
         self.set_level_info(cx);
         self.set_xp_bar_percentage(cx);
         self.update_profile_icon(cx);

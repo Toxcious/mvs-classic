@@ -50,6 +50,8 @@ pub struct EogState {
     /// The EndOfGameData the build's widgets read from the step's Init Data (UI_EOG_Data).
     pub data: Option<EndOfGame>,
     pub queue: Option<QueueEnd>,
+    /// Left edge and scale of the two rating rows beside the map.
+    pub(crate) rating_layout: (f64, f64),
     /// PGI_MatchmakingHandler EOGDataCache: whether the local player won each game of the running queue set, this one
     /// last.
     pub cache: Vec<bool>,
@@ -70,6 +72,7 @@ impl EogState {
     pub fn set(&mut self, data: Option<EndOfGame>, queue: Option<QueueEnd>) {
         self.data = data;
         self.queue = queue;
+        self.rating_layout = (0., 1.);
         self.play_again = false;
         self.rematch_vote = None;
         self.offline_rematch = OfflineRematch::Unavailable;
@@ -210,6 +213,9 @@ impl Controller for EOGMatchResults {
             t.shadow_offset = [0., 2.];
             t.shadow_color = [0., 0.008, 0.04, 0.72];
             t.transform.translation[1] -= 10.;
+        } else if queue && round == 1 {
+            // Centre the smaller podium title in the same header band.
+            t.transform.translation[1] += 15.;
         }
         set_vis(cx, "resultContainer", Vis::SelfHitTestInvisible);
         // Conditional Visibility(SetScoreVert, round 1 || free for all || arcade || local play, Collapsed,
@@ -240,6 +246,17 @@ impl Controller for EOGMatchResults {
         };
         let mode = game_text(cx, MR_MODE).replace("{mode}", &label);
         set_text(cx, "ModeLabel_1", &mode);
+        if queue {
+            let mode_box = find(cx, "VerticalBox_3");
+            wd(cx, mode_box).pad.t = 34.;
+            let mode_label = find(cx, "ModeLabel_1");
+            wd(cx, mode_label).font_size = 22.;
+            let queue_label = find(cx, "QueueLabel");
+            wd(cx, queue_label).font_size = 34.;
+            let size = find(cx, "SizeBox_1");
+            wd(cx, size).h_override = 46.;
+            wd(cx, size).w_override = 400.;
+        }
         // Deviation: the build's QueueLabel is the queue config's display name (ParseMatchData of "1v1" / "2v2" /
         // "ffa", GameModes spec 06); the port types its own three texts, which no Game.locres key holds as such.
         let mut q = ["1 vs 1", "Teams", "Free For All"].get(usize::from(d.team_style)).copied().unwrap_or("");
@@ -262,6 +279,31 @@ impl Controller for EOGMatchResults {
             }
         } else {
             set_text(cx, "QueueLabel", q);
+        }
+        if queue {
+            let mode = find(cx, "ModeLabel_1");
+            let stage = find(cx, "QueueLabel");
+            let size = find(cx, "SizeBox_1");
+            let limit = wd(cx, size).w_override;
+            let name = cx.view.desired_size(cx.fonts, stage)[0].min(limit);
+            let mode_width = cx.view.desired_size(cx.fonts, mode)[0];
+            let column = find(cx, "VerticalBox_3");
+            // Reserve the title and, on rematches, both set scores. Fit the
+            // metadata as well as the ranks on narrower screens with long maps.
+            let [width, height] = cx.view.viewport_size();
+            let centre = if round > 1 { 448. } else { 312. };
+            let edge = width / 2. - centre * (width / 1920.).min(height / 1080.);
+            let v = wd(cx, column);
+            let start = v.pad.l;
+            let span = (start + name.max(mode_width)).max(208.) + 48. - start;
+            let scale = ((edge - start) / (span + 270.)).clamp(0., 1.);
+            if scale < 1. {
+                v.transform.pivot = [0., 0.];
+                v.transform.scale = [scale; 2];
+                v.transform.translation[1] += 43. * (1. - scale);
+            }
+            let left = start + span * scale;
+            cx.view.session.eog.rating_layout = (left, ((edge - left) / 360.).clamp(0., 1.));
         }
     }
 }
@@ -1324,7 +1366,16 @@ impl CollectionToasts {
         cx.view.session.eog.toast_owners.push(me);
         cx.emit(self, |c| &c.on_complete, &());
         let b = find(cx, "HorizontalBox_0");
-        wd(cx, b).pad = Margin { l: 0.0, t: 60.0, r: 60.0, b: 0.0 };
+        let top = if cx.view.session.eog.queue_set() {
+            let count = find(cx, "amountLabel");
+            let caption = find(cx, "amountLabel_1");
+            wd(cx, count).font_size = 32.;
+            wd(cx, caption).font_size = 23.;
+            36.
+        } else {
+            60.
+        };
+        wd(cx, b).pad = Margin { l: 0.0, t: top, r: 60.0, b: 0.0 };
         let ctx = self.context.clone();
         super::toast_button::show_podium_toast_buttons(cx, &ctx);
     }

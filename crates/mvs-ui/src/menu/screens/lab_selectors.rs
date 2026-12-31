@@ -1313,7 +1313,15 @@ impl EquipperItem {
         // InitEquipperItemDataFromX(asset, SelectString(stored, manual)): Selected is slug = that slug (true)
         let pick = |me: &mut Self, cx: &mut Cx<'_>, kind: CosmeticType, stored: &str| {
             let slug = if manual.is_empty() { stored } else { manual };
-            let e = hydra::cosmetics(cx.view).and_then(|c| kind_list(c, kind).iter().find(|x| x.slug == slug).cloned());
+            let e = hydra::cosmetics(cx.view)
+                .and_then(|c| kind_list(c, kind).iter().find(|x| x.slug == slug).cloned())
+                .or_else(|| {
+                    if kind == CosmeticType::StatTracker {
+                        crate::menu::widgets::standings::rank_item(slug)
+                    } else {
+                        None
+                    }
+                });
             if let Some(item) = e {
                 let tag = kind_tag(kind).to_string();
                 me.set_equipper(

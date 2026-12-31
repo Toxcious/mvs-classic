@@ -241,6 +241,7 @@ pub fn make(class: &str) -> Option<Make> {
         "CustomGameSettings" => Some(super::widgets::custom_settings::CustomGameSettings::make as Make),
         "UI_ProfileStats" => Some(super::widgets::profile::ProfileStats::make as Make),
         "UI_ProfileStat" => Some(super::widgets::profile::ProfileStat::make as Make),
+        "UI_Leaderboards" => Some(super::widgets::standings::Board::make as Make),
         "RankedLeaderboard" => Some(super::widgets::profile::RankedLeaderboard::make as Make),
         "UI_MatchHistoryEntry" => Some(super::widgets::profile::MatchHistoryEntry::make as Make),
         "UI_MatchBreakdown" => Some(super::widgets::profile::MatchBreakdown::make as Make),

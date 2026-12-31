@@ -86,6 +86,47 @@ fn frames(e: &mut Env, s: &mut MenuScreen, t0: f64, secs: f64) -> usize {
     last
 }
 
+#[test]
+fn standings_paint_the_relay_page_and_local_record() {
+    use mvs_protocol::standings::*;
+    use mvs_ui::menu::online::OnlineCmd;
+    let Some(mut e) = env() else { return };
+    let mut s = e.screen();
+    s.view.session.online.connected = true;
+    s.with_cx(&mut e.run(), |cx| show_modal_generic(cx, true, "UI_Leaderboards", "leaderboards", "")).unwrap();
+    let loading = frames(&mut e, &mut s, 1., 0.4);
+    let id = s
+        .view
+        .take_online_cmds()
+        .into_iter()
+        .find_map(|cmd| match cmd {
+            OnlineCmd::Standings(id, Query::Page { filter, page: Some(0) })
+                if filter.mode == 1 && filter.fighter.is_empty() =>
+            {
+                Some(id)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let row = Row {
+        name: "Example".into(),
+        fighter: "shaggy".into(),
+        rank: 1,
+        stats: Stats {
+            games: 6,
+            wins: 4,
+            elo: 1056,
+            peak: 1072,
+            recent: vec![true, false, true, true, true, false],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let page = Page { rows: vec![row.clone()], total: 1, mine_index: Some(0), mine: Some(row), ..Default::default() };
+    Arc::make_mut(&mut s.view.session.online.standings).push_back((id, Some(Reply::Page(Box::new(page)))));
+    assert!(frames(&mut e, &mut s, 1.5, 0.3) > loading);
+}
+
 /// A class made and added to the viewport.
 fn shown(e: &mut Env, s: &mut MenuScreen, cls: &str) -> WidgetId {
     s.with_cx(&mut e.run(), |cx| {
@@ -129,7 +170,7 @@ fn career_keeps_variant_identity_after_removal() {
             cx.visit::<MatchHistoryEntry, _>(row, |c, cx| c.populate_data(cx, history.clone())).unwrap();
             cx.visit::<MatchBreakdownPlayer, _>(line, |c, cx| c.populate_data(cx, &player, &history, "")).unwrap();
             let values = ProfileValues { most_played_character_slug: key.into(), ..Default::default() };
-            cx.visit::<ProfileStats, _>(stats, |c, cx| c.set_user(cx, &values)).unwrap();
+            cx.visit::<ProfileStats, _>(stats, |c, cx| c.set_user(cx, &values, vec![])).unwrap();
         });
         for (root, width) in [(row, 820.), (line, 620.), (stats, 1000.)] {
             let area = Geometry { pos: [0.; 2], size: [width, 180.] };

@@ -37,6 +37,10 @@ pub enum SessionTarget {
 /// session that is not open is dropped.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NetRequest {
+    Standings {
+        id: u32,
+        query: mvs_protocol::standings::Query,
+    },
     /// Opens the page's session (one still open is closed first); answered by `Opened` or `Closed`.
     Open(SessionTarget),
     /// A message to the session's host core: a JSON text `{ t, ... }` (mvs_protocol::messages::ClientMessage).
@@ -45,27 +49,46 @@ pub enum NetRequest {
     Close,
     /// A match's packets start: match.go's `peers`, this page's slot and `referee`; the service sends to the referee
     /// and takes packets from it alone (its own referee when this player hosts).
-    Match { peers: Vec<String>, slot: u32, referee: String },
+    Match {
+        peers: Vec<String>,
+        slot: u32,
+        referee: String,
+    },
     /// One of this page's match packets (mvs_protocol::match_wire), to the match's referee, in the order made.
     Send(Vec<u8>),
     /// The match is over for this page: its packets stop (the session stays open).
     MatchEnd,
     /// Invites a player (their backend id) to this page's open session; `name` this player's, for the invite.
-    Invite { to: String, name: String },
+    Invite {
+        to: String,
+        name: String,
+    },
     /// Searches the public custom lobbies of every backend on; answered by `Browsed` with this `id`.
-    Browse { id: u32 },
+    Browse {
+        id: u32,
+    },
     /// The player's answer to `Ask` `id`.
-    Answer { id: u32, yes: bool },
+    Answer {
+        id: u32,
+        yes: bool,
+    },
     /// What the online list shows of this player, and their two settings (sent on each change; published on every
     /// relay signed in to, now and at each sign-in).
     Presence(RelayPresence),
     /// The online list; answered by `Who` with this `id`.
-    Who { id: u32 },
+    Who {
+        id: u32,
+    },
     /// Invites a player (a relay id) to this page's party, making the party (this player its leader) when there is
     /// none; `name` this player's. Refused (`InviteRefused`) when the party is full or this player is not its leader.
-    PartyInvite { to: String, name: String },
+    PartyInvite {
+        to: String,
+        name: String,
+    },
     /// Accepts a party invite (`Invited` kind Party): leaves the party this player is in, joins that one.
-    PartyJoin { code: String },
+    PartyJoin {
+        code: String,
+    },
     /// Leaves the party (the leader's leaving ends it for the member).
     PartyLeave,
     /// A message to the other members of the party, passed on as it is.
@@ -421,46 +444,96 @@ pub enum InviteKind {
 /// The net service's messages to a page.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NetEvent {
+    Standings {
+        id: u32,
+        reply: Option<mvs_protocol::standings::Reply>,
+    },
     /// The sign-in, on the port's open and on each change: `me` this player's id ('' while signed out).
-    Status { online: bool, me: String, why: StatusWhy },
+    Status {
+        online: bool,
+        me: String,
+        why: StatusWhy,
+    },
     /// The session is open: `code` its lobby code (shown to the players and pasted to join; '' a local lobby's); `me`
     /// this player's id in it; `chosen` it is on a backend of the status (false: a direct code's join, on a link of
     /// its own, and a local lobby); `on` what it is connected through. Once per session: a relay-hosted one's waits
     /// for its core's first message, so a relay of another version is passed over before the page hears of it.
-    Opened { code: String, me: String, chosen: bool, on: SessionOn },
+    Opened {
+        code: String,
+        me: String,
+        chosen: bool,
+        on: SessionOn,
+    },
     /// A message from the session's host core: a JSON text (mvs_protocol::messages::ServerMessage).
     Msg(String),
     /// The session is over for this page.
     Closed(ClosedWhy),
     /// Match packets from the match's referee (`from` its slot in match.go's `peers`, -1 when it plays none), in the
     /// order they came.
-    Packets { from: i32, packets: Vec<Vec<u8>> },
+    Packets {
+        from: i32,
+        packets: Vec<Vec<u8>>,
+    },
     /// An invite from `from_id` (`from_name` the name it sent).
-    Invited { kind: InviteKind, code: String, from_id: String, from_name: String },
+    Invited {
+        kind: InviteKind,
+        code: String,
+        from_id: String,
+        from_name: String,
+    },
     /// The answer to `Who` `id`: the listed players (the asker's own left out), or why none.
-    Who { id: u32, players: Vec<Who>, why: BrowseWhy },
+    Who {
+        id: u32,
+        players: Vec<Who>,
+        why: BrowseWhy,
+    },
     /// The page's party on each change; None: none (`why` the reason it ended, `Left` when the player left it).
-    Party { party: Option<PartyView>, why: ClosedWhy },
+    Party {
+        party: Option<PartyView>,
+        why: ClosedWhy,
+    },
     /// Another member's PartySay.
-    PartySay { from: String, say: PartySay },
+    PartySay {
+        from: String,
+        say: PartySay,
+    },
     /// Another member's main-menu fighter, at its first card that names one and at each change (None: its card names
     /// none now). A member whose game sends none (an older one) is never told.
-    PartyFighter { from: String, fighter: Option<MenuFighter> },
+    PartyFighter {
+        from: String,
+        fighter: Option<MenuFighter>,
+    },
     /// This page's invite to `to` was not sent: past the service's own pace, or the backend refused it.
-    InviteRefused { to: String },
+    InviteRefused {
+        to: String,
+    },
     /// The answer to `Browse` `id`.
-    Browsed { id: u32, lobbies: Vec<BrowsedLobby>, why: BrowseWhy },
+    Browsed {
+        id: u32,
+        lobbies: Vec<BrowsedLobby>,
+        why: BrowseWhy,
+    },
     /// A question the session needs the player's yes to; answered by `Answer` with this `id`; a session's end drops it.
-    Ask { id: u32, what: AskWhat },
+    Ask {
+        id: u32,
+        what: AskWhat,
+    },
     /// A link of the session to another player stands (Epic's alone, once per link: `relayed` through Epic's relays,
     /// else direct), or (None) is closed.
-    Link { peer: String, relayed: Option<bool> },
+    Link {
+        peer: String,
+        relayed: Option<bool>,
+    },
     /// The way to the relay changed: `slow` while it is signed in and reached by TCP alone (its UDP link off), which
     /// plays slower; told on each change, and at a page's open while slow.
-    Way { slow: bool },
+    Way {
+        slow: bool,
+    },
     /// (the port's own) The queue opened on Epic because the signed-in relay runs another game protocol (`proto`):
     /// a party's search there can miss its other member, whose game may queue on a relay. Told before its `Opened`.
-    QueueOffRelay { proto: u32 },
+    QueueOffRelay {
+        proto: u32,
+    },
 }
 
 /// Direct play's state: this PC's addresses a code would name (best first; none: on no

@@ -254,6 +254,7 @@ pub(crate) struct Match {
 /// A match's record to be (record.rs): the core's facts of it, what a report is checked against, the humans' slots
 /// whose result may still come and those that left before theirs, the results read.
 pub(crate) struct Played {
+    pub rateable: bool,
     pub facts: RecordFacts,
     /// the game of its queue set (a lobby's match: 1)
     pub game: u32,

@@ -11,6 +11,49 @@ use mvs_relay::core::{BAD, Core, HOST_KNOCK_WAIT_MS, HOST_RELINK_MS};
 use mvs_relay::limits::DEFAULT_LIMITS;
 use serde_json::{Value, json};
 
+#[test]
+fn public_results_reach_the_dedicated_journal_once() {
+    let path = std::env::temp_dir().join(format!(
+        "queue-results-{}-{}.jsonl",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let mut w = hosting();
+    w.core.enable_standings(path.clone()).unwrap();
+    let ps = [w.join_at("q1", "10.1.1.1"), w.join_at("q2", "10.2.2.2")];
+    for p in &ps {
+        w.knock(p, QUEUE_HOST);
+        w.say(p, QUEUE_HOST, "hello", json!({}));
+        w.say(p, QUEUE_HOST, "queue.join", json!({"compat":"ctest.1","mode":"1v1","character":"shaggy","skin":""}));
+    }
+    for step in ["queue.found", "match.start", "match.go", "match.record"] {
+        w.until(step, || ps.iter().all(|p| p.f.host_has(step)));
+        for p in &ps {
+            match step {
+                "queue.found" => w.say(p, QUEUE_HOST, "pm.perks", json!({"perks":[]})),
+                "match.start" => w.say(p, QUEUE_HOST, "match.loaded", json!({})),
+                "match.go" => {
+                    let player = |slot: i32| json!({"slot":slot,"damage":10,"ringouts":0,"deaths":0,"score":0,"assists":0,"dodges":0,"assisted":0,"doubles":0});
+                    w.say(
+                        p,
+                        QUEUE_HOST,
+                        "match.result",
+                        json!({"team":0,"map":"map_a","players":[player(0),player(1)]}),
+                    );
+                    w.say(p, QUEUE_HOST, "match.leave", json!({}));
+                }
+                _ => {}
+            }
+        }
+    }
+    drop(w);
+    let data = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(data.lines().count(), 1);
+    let row: Value = serde_json::from_str(&data).unwrap();
+    assert_eq!(row["record"]["checked"], true);
+}
+
 fn hosting() -> World {
     World::hosting(DEFAULT_LIMITS, true)
 }

@@ -453,6 +453,56 @@ fn duel_banners_stop_and_toast_focus_survives_the_comparison() {
     assert!(d.result_cards());
 }
 
+#[test]
+fn late_ratings_share_the_header_and_leave_card_stats_untouched() {
+    use mvs_protocol::standings::Delta;
+    for (teams, cards_off, size, rounds) in [
+        (false, false, [1280, 720], 1),
+        (true, false, [1920, 1080], 1),
+        (false, true, [2560, 1080], 1),
+        (true, true, [1280, 1024], 2),
+        (false, false, [1024, 768], 2),
+        (true, false, [1280, 1024], 3),
+        (false, true, [1920, 1200], 3),
+        (true, true, [1280, 720], 1),
+    ] {
+        let mut d = duel();
+        d.cards_off = cards_off;
+        d.me = 1;
+        if teams {
+            d.team_style = 1;
+            d.names.extend(["Three".into(), "Four".into()]);
+            d.info.extend_from_within(0..2);
+            d.players.extend((2..4).map(|i| PodiumEntry { team_index: i % 2, is_winner: i == 2, ..entry(i, 0.) }));
+            d.players[d.me].doubles = 1;
+        }
+        let queue = QueueEnd { set_wins: 2, team_style: usize::from(d.team_style), lobby: false };
+        let Some(mut r) = at_prompt_size(d, Some(queue), OfflineRematch::Unavailable, size, rounds) else { return };
+        r.event("PodiumEvent", &[EventArg::Str("ShowStats".into())]);
+        let summary = r.s.view.tree().find_opt(r.st.widget, "MatchSummary");
+        assert_eq!(summary.is_some(), !cards_off);
+        assert!(r.s.view.tree().find_opt(r.st.widget, "ResultRanks").is_none());
+        let delta = Delta { elo: 984, change: -16, rank: 12345, moved: Some(-2) };
+        r.s.with_cx(&mut r.e.run(), |cx| r.st.show_rating(cx, [delta, Delta::default()]));
+        let tree = r.s.view.tree();
+        let row = tree.find_in(r.st.widget, "ResultRanks");
+        assert!(summary.and_then(|s| tree.find_opt(s, "ResultRanks")).is_none());
+        let panel = tree.widget(tree.find_in(row, "RatingPanel"));
+        assert_eq!(panel.h_align, mvs_ui::slate::HAlign::Left);
+        let [w, h] = r.s.view.viewport_size();
+        let centre = if rounds > 1 { 448. } else { 312. };
+        assert!(panel.pad.l > 150. && panel.transform.scale[0] > 0.35);
+        assert!(panel.pad.l + 360. * panel.transform.scale[0] <= w / 2. - centre * (w / 1920.).min(h / 1080.) + 0.01);
+        assert!(tree.post_order(row).into_iter().all(|id| !tree.widget(id).text.contains("984")));
+        for value in ["#12345", "-16", "—"] {
+            assert!(tree.post_order(row).into_iter().any(|id| tree.widget(id).text == value));
+        }
+        if teams && !cards_off {
+            assert!(tree.find_opt(summary.unwrap(), "CardHighlight").is_some());
+        }
+    }
+}
+
 fn rematch(lobby: bool) -> Option<Run> {
     rematch_with_roster(lobby, false)
 }
@@ -475,11 +525,21 @@ fn duel() -> EndOfGame {
 }
 
 fn at_prompt(d: EndOfGame, queue: Option<QueueEnd>, offline: OfflineRematch) -> Option<Run> {
+    at_prompt_size(d, queue, offline, [1280, 720], 1)
+}
+
+fn at_prompt_size(
+    d: EndOfGame,
+    queue: Option<QueueEnd>,
+    offline: OfflineRematch,
+    size: [u32; 2],
+    rounds: usize,
+) -> Option<Run> {
     let mut e = env()?;
-    let view = MenuView::new(e.bundle.clone(), e.text.clone(), [1280, 720]);
+    let view = MenuView::new(e.bundle.clone(), e.text.clone(), size);
     let mut s = MenuScreen::new(view, &mut e.run());
     if queue.is_some() {
-        s.view.session.eog.cache.push(true);
+        s.view.session.eog.cache = [true, false, true][..rounds].to_vec();
     }
     let st = results::show(&mut s, &mut e.run(), &d, queue);
     s.view.session.eog.offline_rematch = offline;

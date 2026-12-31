@@ -7,3 +7,4 @@ pub mod core;
 pub mod hosted;
 pub mod limits;
 pub mod server;
+mod standings;

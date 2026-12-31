@@ -225,6 +225,9 @@ fn known_modes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<QueueMode>,
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op")]
 pub enum Request {
+    /// Optional, read only. Older relays answer with an unsupported operation.
+    #[serde(rename = "standings")]
+    Standings { query: crate::standings::Query },
     /// `host`: the relay hosts the lobby's session (a host core of its own, [`host_id`] of the lobby; the answer's
     /// `host`); false: a party's lobby, which only carries packets.
     #[serde(rename = "create")]

@@ -25,6 +25,7 @@ pub mod relay_seal;
 pub mod relay_wire;
 pub mod roster;
 pub mod setup;
+pub mod standings;
 pub mod version;
 pub mod weather;
 

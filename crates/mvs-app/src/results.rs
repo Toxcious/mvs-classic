@@ -229,6 +229,11 @@ impl ResultsHost {
             if left {
                 h.run(OnlineCmd::LeaveSet, &|_| None, now);
             }
+            if self.state.stats_shown
+                && let Some(change) = h.rating_change.take()
+            {
+                self.screen.with_cx(run, |cx| self.state.show_rating(cx, change));
+            }
             let v = h.queue_end.as_ref().map(|q| q.view().clone());
             // (a rematch PLAY AGAIN beat is let go: its pm.leave went with PLAY AGAIN; the hub's open pre-match would
             // otherwise be entered on a later PreMatch level)

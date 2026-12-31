@@ -454,6 +454,84 @@ fn the_registered_pick_drives_the_local_plate_perks_and_match_after_a_queue_or_l
 }
 
 #[test]
+fn the_four_revealed_cards_show_team_and_fighter_positions() {
+    use mvs_protocol::{
+        online::QueueMode,
+        standings::{Card, Query, Rank, Reply},
+    };
+    let Some(env) = env() else { return };
+    let mut l = Select::new(env, queue(None, None), &[]);
+    l.s.view.session.online.connected = true;
+    l.confirm("shaggy");
+    l.send(PreMatchEvent::MatchmakingStarted);
+    assert!(!l.s.view.take_online_cmds().iter().any(|c| matches!(c, OnlineCmd::Standings(..))));
+    l.pm.set_level(&mut l.s, true);
+    l.s.view.session.online.found_mode = Some(QueueMode::TwoVTwo);
+    let players = ["local", "e1", "ally", "e2"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, id)| PreMatchPlayer {
+            account_id: id.into(),
+            username: id.into(),
+            team: (i % 2) as u8,
+            character: Some(["shaggy", "batman", "morty", "velma"][i].into()),
+            net_cosmetics: Some(mvs_protocol::online::PlayerCosmetics {
+                badges: ["stat_tracking_bundle_wins", "classic_rank_overall", "classic_rank_fighter"]
+                    .into_iter()
+                    .take([3, 1, 2, 0][i])
+                    .map(|slug| mvs_protocol::online::BadgeRef { slug: slug.into(), ..Default::default() })
+                    .collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .collect();
+    l.send(PreMatchEvent::AllRegistered(Box::new(Registered {
+        players,
+        me: 0,
+        team_style: 1,
+        map: "map_base".into(),
+        perks: None,
+    })));
+    let mut count = 0;
+    for _ in 0..12 {
+        l.frames(60);
+        for c in l.s.view.take_online_cmds() {
+            if let OnlineCmd::Standings(ticket, Query::Cards { ids, fighter }) = c {
+                let card = Card {
+                    id: ids[0].clone(),
+                    modes: [
+                        Rank::default(),
+                        Rank { rank: if fighter.is_empty() { 12345 } else { 6 }, games: 20, elo: 1005 },
+                    ],
+                };
+                Arc::make_mut(&mut l.s.view.session.online.standings)
+                    .push_back((ticket, Some(Reply::Cards(vec![card]))));
+                count += 1;
+            }
+        }
+    }
+    assert_eq!(count, 3);
+    let tree = l.s.view.tree();
+    let mut counts = Vec::new();
+    for i in 0..4 {
+        let banner = tree.find_in(l.pm.widget, &format!("UI_PM_PlayerInfo_{i}"));
+        assert_ne!(tree.widget(banner).vis, mvs_ui::slate::Vis::Collapsed);
+        let column = tree.find_in(banner, "StatBadgeSizeBox");
+        let badges = &tree.widget(column).children;
+        assert_eq!(badges.len(), 3);
+        let n = badges.iter().filter(|&&w| tree.widget(w).vis != mvs_ui::slate::Vis::Collapsed).count();
+        counts.push(n);
+        for (j, name, value) in [(1, "OverallPosition", "#12345"), (2, "FighterPosition", "#6")] {
+            let label = tree.find_opt(badges[j], name);
+            assert_eq!(label.map(|id| tree.widget(id).text.as_str()), (j < n).then_some(value));
+        }
+    }
+    counts.sort_unstable();
+    assert_eq!(counts, [0, 1, 2, 3]);
+}
+
+#[test]
 fn a_found_queue_opponent_can_play_a_custom_fighter() {
     let Some(env) = env() else { return };
     let mut l = Select::new(env, queue(None, None), &[EMBER]);

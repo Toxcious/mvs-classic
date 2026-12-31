@@ -46,7 +46,7 @@ impl HistoryMode {
 }
 
 /// One player of a match record (MatchPlayerInfo + IsWinner; `id` the public account id, "" for a bot).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchRecordPlayer {
     pub id: String,
@@ -64,7 +64,7 @@ pub struct MatchRecordPlayer {
 
 /// One finished online match (MatchHistoryEntry). `checked` false: its numbers rest on one game's report alone, or
 /// the reports disagreed and the most common one was kept.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchRecord {
     pub id: String,

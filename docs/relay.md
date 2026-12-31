@@ -28,6 +28,25 @@ What the relay's owner should know first:
 - A player on a relay is known by a key their launcher made. Someone can make a new key and so come back as a new
   player: a relay cannot ban a person, only a key or an address (by a firewall).
 
+## Public standings
+
+The dedicated queue server stores qualifying results in `standings-v1.jsonl` beside its key.
+Keep the file private and on persistent storage. It includes public player IDs, display names,
+icon IDs, fighters, teams, map, match ID, finish time, winner and reported game statistics.
+It grows by one line per qualifying game. There is no automatic expiration. Back it up with the
+server stopped. The server rebuilds rankings from that file at startup. Losing the file resets
+the standings. An incomplete final write is discarded on startup. A corrupt complete record,
+a second writer or a disk failure disables standings. Check the server log for missed results.
+
+Only public 1v1 and 2v2 games with original fighters and a decisive, matching report from
+every participant count. Standings are public to signed-in players even when a player hides
+their online presence. Each player starts at 1,000 Elo in each mode and on each fighter.
+The update uses K = 32 and each team's average pre-game rating. Overall and fighter Elo
+are calculated separately. Five games qualify a player for a position. Win rate requires
+ten games in the selected period. Weeks start Monday at midnight UTC. Monthly and weekly
+Elo boards measure the change in rating during the period. Selecting opponents and teams
+never uses these numbers.
+
 ## Download and start
 
 The release has a zip of the relay beside the game's: `mvs-relay.exe` for Windows and `mvs-relay` for Linux (x64).

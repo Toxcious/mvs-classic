@@ -47,6 +47,7 @@ pub mod social;
 pub mod social_context_menu;
 pub mod social_menu;
 pub mod spectate_pre_match;
+pub mod standings;
 pub mod text_tag;
 pub mod toast_button;
 pub mod welcome;

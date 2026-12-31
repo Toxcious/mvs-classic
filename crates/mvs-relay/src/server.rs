@@ -995,7 +995,13 @@ fn on_message(sh: &Rc<Shared>, st: &mut State, conn: &Rc<ConnCell>, m: Map<Strin
             let op = m.get("op").and_then(Value::as_str).unwrap_or("").to_owned();
             let lobby = m.get("lobby").and_then(Value::as_str).map(str::to_owned);
             let guest = sh.guest.is_some();
-            let result = if guest && !GUEST_OPS.contains(&op.as_str()) {
+            let result = if !guest && op == "standings" {
+                let mut m = m;
+                if st.core.board_read(&s, id as i64, &mut m, (sh.now)()) {
+                    return;
+                }
+                Err(crate::core::BAD)
+            } else if guest && !GUEST_OPS.contains(&op.as_str()) {
                 Err(crate::core::BAD)
             } else {
                 st.core.request(&s, &Value::Object(m), (sh.now)())

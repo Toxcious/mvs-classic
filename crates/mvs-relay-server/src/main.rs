@@ -255,6 +255,7 @@ fn main() {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap_or_else(|e| fail(&e.to_string()));
     let local = tokio::task::LocalSet::new();
     local.block_on(&rt, async move {
+        let journal=key_file.with_file_name("standings-v1.jsonl");
         let o = Options {
             port: config.port,
             host: config.host.clone(),
@@ -270,6 +271,7 @@ fn main() {
             }
             Err(e) => fail(&format!("could not listen on port {}: {e}", config.port)),
         };
+        if let Err(e)=relay.with_core(|c,_|c.enable_standings(journal)){say(&format!("standings offline: {e}"));}
         say(&format!(
             "mvs-relay {version} (wire {RELAY_WIRE_VERSION}, game protocol {PROTOCOL}), relay id {}, port {} (TCP and UDP)",
             relay.id, relay.port

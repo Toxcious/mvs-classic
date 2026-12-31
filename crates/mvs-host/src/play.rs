@@ -776,6 +776,11 @@ impl Core {
         let line = format!("DESYNC reported by {} {} apps {}", c.name, utf16_slice(data, 300), apps.join(" "));
         let slot = slot_u32(c.slot);
         self.log(&line);
+        if let Some(pl) = self.match_ref(m).played
+            && let Some(game) = self.played.get_mut(&pl)
+        {
+            game.rateable = false;
+        }
         // (the port's own) its record has no agreed result: a Winner Stays On rotation keeps both seats
         if let Some(p) = self.match_ref(m).pm.and_then(|p| self.pms.get_mut(&p)) {
             p.desync = true;

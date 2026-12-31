@@ -298,7 +298,8 @@ impl CollectionChooser {
                 let st = &g.stat_trackers;
                 let hide: Vec<&str> = (0..3).filter(|&i| i != slot).map(|i| st[i].slug.as_str()).collect();
                 let sel = if st[slot].slug.is_empty() { STAT_TRACKER_DEFAULT } else { st[slot].slug.as_str() };
-                for e in &cat.stat_tracker {
+                let ranks = super::standings::RANK_BADGES.map(super::standings::rank_item);
+                for e in cat.stat_tracker.iter().chain(ranks.iter().flatten()) {
                     if !((e.slug == STAT_TRACKER_DEFAULT || !hide.contains(&e.slug.as_str()))
                         && stat_tracker_available(cat, e))
                     {

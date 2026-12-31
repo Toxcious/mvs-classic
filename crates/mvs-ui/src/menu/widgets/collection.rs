@@ -420,19 +420,37 @@ impl Controller for CollectionPerks {
 
 // ---------- UI_CollectionCharacterRank ----------
 
-/// SetCharacter @311: SetLoading(true) @765 and LeaderboardManager.GetMyCharacterRank, which never answers offline:
-/// "Loading Rank..." stays up.
+/// Classic supplies the selected fighter’s public positions and Elo.
 #[derive(Debug, Default)]
-pub struct CollectionCharacterRank;
+pub struct CollectionCharacterRank {
+    read: super::standings::Read,
+}
 
 impl CollectionCharacterRank {
     pub fn make(_cx: &mut Cx<'_>) -> Box<dyn Controller> {
-        Box::new(CollectionCharacterRank)
+        Box::new(Self::default())
     }
 
     pub fn set_character(&mut self, cx: &mut Cx<'_>, c: Option<&RosterEntry>) {
-        if c.is_some() {
+        self.read = Default::default();
+        self.show(cx, None);
+        if let Some(key) = c.and_then(|c| c.fighter.as_deref()).filter(|f| mvs_protocol::roster::CHARACTERS.contains(f))
+        {
             self.set_loading(cx, true);
+            self.read.ask(cx, mvs_protocol::standings::Query::Cards { ids: vec![], fighter: key.into() });
+        }
+    }
+    fn show(&mut self, cx: &mut Cx<'_>, card: Option<&mvs_protocol::standings::Card>) {
+        self.set_loading(cx, false);
+        for (i, mode) in ["1v1", "2v2"].iter().enumerate() {
+            let r = card.map(|c| c.modes[i]).unwrap_or_default();
+            set_text(cx, &format!("{mode}rank"), &super::standings::position(r));
+            let elo = if r.games > 0 {
+                format!("{} {}", crate::menu::custom_text::standings::RATING, r.elo)
+            } else {
+                String::from("—")
+            };
+            set_text(cx, &format!("{mode}MMR"), &elo);
         }
     }
 
@@ -443,7 +461,19 @@ impl CollectionCharacterRank {
     }
 }
 
-impl Controller for CollectionCharacterRank {}
+impl Controller for CollectionCharacterRank {
+    fn tick(&mut self, cx: &mut Cx<'_>, _: f64) {
+        if let Some(answer) = self.read.poll(cx) {
+            self.show(
+                cx,
+                match &answer {
+                    Some(mvs_protocol::standings::Reply::Cards(c)) => c.first(),
+                    _ => None,
+                },
+            );
+        }
+    }
+}
 
 // ---------- UI_CollectionCharacterInfo ----------
 

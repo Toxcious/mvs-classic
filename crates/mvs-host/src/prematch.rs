@@ -836,6 +836,10 @@ impl Core {
                 }
             })
             .collect();
+        let rateable = self.open
+            && p.kind == PmKind::Queue
+            && !p.lobby
+            && matches!(p.mode, Some(QueueMode::OneVOne | QueueMode::TwoVTwo));
         let (team_style, lobby, map, game) = (p.team_style, p.kind == PmKind::Lobby, p.map.clone(), p.game);
         // Objective points and personal ring-outs can both exceed the lobby's ordinary target.
         let teams = setup.team_count();
@@ -872,6 +876,7 @@ impl Core {
         };
         let pending = peers.iter().map(|&k| self.c(k).slot).collect();
         let pl = Played {
+            rateable,
             facts,
             game: if lobby { 1 } else { game },
             rules,
@@ -948,6 +953,26 @@ impl Core {
         let record = build_record(&p.facts, &agreed, ended_at);
         let trackers = match_trackers(&record, agreed.report.as_ref(), &p.left);
         let (game, left_slots) = (p.game, p.left.clone());
+        // The career check also accepts partial teams. Standings require one
+        // matching full report from every occupied slot and a decisive win.
+        if p.rateable
+            && record.checked
+            && !record.custom
+            && record.winning_team >= 0
+            && p.left.is_empty()
+            && !p.forfeit
+            && p.reports.len() == record.players.len()
+            && !record
+                .players
+                .iter()
+                .any(|x| x.bot || x.id.is_empty() || !mvs_protocol::roster::CHARACTERS.contains(&x.character.as_str()))
+            && let Some(nums) = agreed.report.as_ref().and_then(|r| r.players.as_ref())
+        {
+            self.event(crate::HostEvent::Rated {
+                record: Box::new(record.clone()),
+                doubles: nums.iter().map(|n| n.doubles).collect(),
+            });
+        }
         let names: Vec<&str> = record.players.iter().map(|x| x.name.as_str()).collect();
         let line = format!(
             "match recorded {} {} team {} {}",

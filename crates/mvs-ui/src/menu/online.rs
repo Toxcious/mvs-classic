@@ -240,6 +240,8 @@ pub enum FighterPool {
 /// What the menus see of online play this frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OnlineView {
+    pub found_mode: Option<QueueMode>,
+    pub standings: std::sync::Arc<std::collections::VecDeque<(u32, Option<mvs_protocol::standings::Reply>)>>,
     /// A search keeps the roster it sent, even if the launcher changes meanwhile.
     pub fighter_pool: FighterPool,
     /// Online play's clock, ms: it runs on through the matches and is never set back, where a menu's own clock
@@ -293,6 +295,7 @@ pub enum PartyCmd {
 /// What a screen asks of online play, run by the program after the frame.
 #[derive(Clone, Debug, PartialEq)]
 pub enum OnlineCmd {
+    Standings(u32, mvs_protocol::standings::Query),
     /// Opens the page's session (the one open is left first) and greets it with the chosen name.
     Open(SessionTarget),
     /// A message to the session's host core.

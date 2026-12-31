@@ -1036,8 +1036,18 @@ impl Controller for CurrencyLabel {
 
 // ---------- WBP_GlobalNav (the main menu's sidebar) ----------
 
-const NAV_MODALS: [&str; 9] =
-    ["fighters", "battlepass", "collection", "guilds", "shop", "profile", "glossary", "settings", "currencyShop"];
+const NAV_MODALS: [&str; 10] = [
+    "fighters",
+    "battlepass",
+    "collection",
+    "guilds",
+    "shop",
+    "profile",
+    "glossary",
+    "leaderboards",
+    "settings",
+    "currencyShop",
+];
 /// The section buttons the port leaves out of the bar (Battle Pass and Shop;
 /// the shop's widgets stay ported, nothing opens them).
 const NAV_LEFT_OUT: [&str; 2] = ["battlepass", "shop"];
@@ -1047,6 +1057,7 @@ const NAV_MODAL_EXCEPTIONS: [&str; 4] = ["customGame", super::custom_game::SETTI
 /// and Shop have no button (`NAV_LEFT_OUT`).
 fn nav_modal_class(id: &str) -> Option<&'static str> {
     match id.to_lowercase().as_str() {
+        "leaderboards" => Some("UI_Leaderboards"),
         "collection" => Some("UI_CollectionsPanel"),
         "glossary" => Some("UI_GlossaryTooltipContainer"),
         _ => None,
@@ -1069,7 +1080,16 @@ const GN_FOCUS: u32 = 6;
 /// both; without a backend Battle Pass was a greyed tooltip-only icon and the Shop sold the stand-in's products.
 fn port_buttons(params: &[Value]) -> Option<Vec<Value>> {
     let id = |p: &Value| p.get(P_ID).and_then(Value::as_str).map(str::to_lowercase).unwrap_or_default();
-    let v: Vec<Value> = params.iter().filter(|p| !NAV_LEFT_OUT.contains(&id(p).as_str())).cloned().collect();
+    let mut v: Vec<Value> = params.iter().filter(|p| !NAV_LEFT_OUT.contains(&id(p).as_str())).cloned().collect();
+    if let Some(i) = v.iter().position(|p| id(p) == "glossary") {
+        let mut button = v[i].clone();
+        button[P_ID] = "leaderboards".into();
+        button[P_ICON] = "ui_icons_trophy_victory".into();
+        for key in [P_LABEL, P_TOOLTIP] {
+            button[key] = serde_json::json!({"CultureInvariantString":crate::menu::custom_text::standings::TITLE});
+        }
+        v.insert(i + 1, button);
+    }
     (v != params).then_some(v)
 }
 

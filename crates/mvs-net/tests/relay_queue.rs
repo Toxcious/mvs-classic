@@ -249,6 +249,68 @@ fn party_queues_together_over_the_relay() {
 }
 
 #[test]
+fn standings_round_trip_over_loopback() {
+    use mvs_net::service::api::NetRequest;
+    use mvs_protocol::standings::*;
+    let path = std::env::temp_dir().join(format!(
+        "loopback-standings-{}-{}.jsonl",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let local = tokio::task::LocalSet::new();
+    let result=local.block_on(&rt,async{
+let relay=start_relay(Options{port:0,host:"127.0.0.1".into(),..Default::default()}).unwrap();
+relay.with_core(|c,_|c.enable_standings(path.clone())).unwrap();
+let port=relay.port;
+let result=tokio::task::spawn_blocking(move||{
+let mut w=World::at(2,format!("127.0.0.1:{port}"));
+let read=|w:&mut World,id:u32,query:Query|->Reply{
+let now=w.now();
+let p=&mut w.all[0];
+p.svc.take(p.page,NetRequest::Standings{id,query},now);
+assert!(w.until(5000,|w|w.all[0].last("standings").is_some_and(|v|v["id"]==id)));
+serde_json::from_value(w.all[0].last("standings").unwrap()["reply"].clone()).unwrap()
+};
+queue(&mut w,0,"First",&["1v1"],17);
+queue(&mut w,1,"Second",&["1v1"],19);
+let found=all_found(&mut w,15000).unwrap();
+let ids=w.all.iter().map(|p|p.id.clone()).collect::<Vec<_>>();
+let Reply::Cards(cards)=read(&mut w,1,Query::Cards{ids,fighter:String::new()})else{panic!()};
+assert_eq!(cards.len(),2);
+assert_eq!(cards[0].modes[0].games,0);
+for i in 0..2{w.say(i,json!({"t":"pm.perks","perks":[]}));}
+assert!(w.until(5000,|w|w.all.iter().all(|p|!p.msgs("match.start").is_empty())));
+for i in 0..2{w.say(i,json!({"t":"match.loaded"}));}
+assert!(w.until(5000,|w|w.all.iter().all(|p|!p.msgs("match.go").is_empty())));
+let player=|slot:i32|json!({"slot":slot,"damage":10,"ringouts":0,"deaths":0,"score":0,"assists":0,"dodges":0,"assisted":0,"doubles":0});
+let team=&found[0]["players"][found[0]["me"].as_u64().unwrap() as usize]["team"];
+for i in 0..2{
+w.say(i,json!({"t":"match.result","team":team,"map":"map_a","players":[player(0),player(1)]}));
+w.say(i,json!({"t":"match.leave"}));
+}
+assert!(w.until(5000,|w|!w.all[0].msgs("match.record").is_empty()));
+let record=&w.all[0].msgs("match.record")[0];
+assert_eq!(record["record"]["checked"],true,"{record}");
+let game=record["record"]["id"].as_str().unwrap().to_string();
+let Reply::Result(Some(delta))=read(&mut w,2,Query::Result{game})else{panic!()};
+assert_eq!(delta[0].change,16);
+assert_eq!(delta[1].change,16);
+let filter=Filter{metric:Metric::Wins,fighter:"shaggy".into(),..Default::default()};
+let Reply::Page(page)=read(&mut w,3,Query::Page{filter,page:None})else{panic!()};
+assert_eq!(page.total,2);
+assert_eq!(page.mine.unwrap().rank,1);
+}).await;
+relay.close().await;
+result
+});
+    drop(local);
+    drop(rt);
+    std::fs::remove_file(path).unwrap();
+    result.unwrap();
+}
+
+#[test]
 fn queue_pairs_two_queuers_over_the_relay() {
     let mut w = World::new(2);
     queue(&mut w, 0, "Velma", &["1v1"], 7919);

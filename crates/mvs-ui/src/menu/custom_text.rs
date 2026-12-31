@@ -14,6 +14,7 @@ pub mod room;
 pub mod sandbox;
 pub mod seats;
 pub mod select;
+pub mod standings;
 pub(crate) mod watch;
 pub(crate) mod waves;
 

@@ -268,6 +268,7 @@ pub enum ServiceNote {
 /// The service's own asks of a backend, waiting for their answers.
 #[derive(Clone, Debug, PartialEq)]
 enum SvcAsk {
+    Standings(PageId, u32),
     Search(BackendKind),
     Who,
     Presence {
@@ -684,6 +685,14 @@ impl NetService {
             }
             NetRequest::Presence(p) => self.set_presence(&p, now),
             NetRequest::Who { id } => self.who(page, id, now),
+            NetRequest::Standings { id, query } => {
+                let ask = self.eos_of(BackendKind::Relay).and_then(|relay| lock(&relay).presence()?.standings(query));
+                if let Some(a) = ask {
+                    self.asks_out.insert((Via::Backend(BackendKind::Relay), a), SvcAsk::Standings(page, id));
+                } else {
+                    self.post(page, NetEvent::Standings { id, reply: None });
+                }
+            }
             NetRequest::PartyInvite { to, name } => self.party_invite(page, &to, &name, now),
             NetRequest::PartyJoin { code } => self.party_join(page, &code, now),
             NetRequest::PartyLeave => {
@@ -2293,6 +2302,10 @@ impl NetService {
                     s.answer = Some(answer);
                 }
                 self.answer_browses(now);
+            }
+            SvcAsk::Standings(page, id) => {
+                let reply = if let Ok(Answer::Standings(a)) = r { Some(a) } else { None };
+                self.post(page, NetEvent::Standings { id, reply });
             }
             SvcAsk::Who => {
                 let answer = match r {

@@ -196,6 +196,7 @@ struct Player {
     presence: Option<Presence>,
     presence_at: f64,
     whos: TokenBucket,
+    board_reads: TokenBucket,
 }
 
 /// A match refereed on the relay: its id ([`referee_id`]), its owner (the host id of the core that opened it) and the
@@ -400,6 +401,7 @@ pub struct Core {
     group_invites: Buckets,
     group_joins: Buckets,
     group_whos: Buckets,
+    standings: Option<crate::standings::Worker>,
     group_lobbies: IndexMap<String, u32>,
     /// A connection that drops without a bye parks its player ([`Core::park`]); false: it leaves (a direct host's
     /// guests, whose links are LAN ones).
@@ -486,6 +488,7 @@ impl Core {
         Core {
             group_invites: Buckets::per_minute(limits.invites_per_address),
             group_joins: Buckets::per_minute(limits.joins_per_address),
+            standings: None,
             group_whos: Buckets::per_minute(limits.who_per_address),
             limits,
             now: 0.0,
@@ -1143,6 +1146,26 @@ impl Core {
             Step::Out(HostOut::Log(line)) => self.log(&format!("{id} {line}")),
             // (the core is over: it goes after its steps)
             Step::Event(HostEvent::End(_)) | Step::Event(HostEvent::Found(_)) => {}
+            Step::Event(HostEvent::Rated { record, doubles }) => {
+                if id == QUEUE_HOST
+                    && let Some(worker) = &self.standings
+                {
+                    let icons = record
+                        .players
+                        .iter()
+                        .map(|p| {
+                            self.players
+                                .get(&p.id)
+                                .and_then(|p| p.presence.as_ref())
+                                .map(|p| p.icon.clone())
+                                .unwrap_or_default()
+                        })
+                        .collect();
+                    if !worker.game(crate::standings::Game { record: *record, doubles, icons }) {
+                        self.log("standings unavailable, result not queued");
+                    }
+                }
+            }
             Step::Event(HostEvent::Kicked(member)) => {
                 let Some(lobby) = self.hosts.get(id).and_then(|h| h.lobby.clone()) else { return };
                 self.kick_member(&lobby, &member);
@@ -1382,6 +1405,24 @@ impl Core {
         self.tell_members(lobby, member);
     }
 
+    /// Only a dedicated queue owner opts into durable standings.
+    pub fn enable_standings(&mut self, path: std::path::PathBuf) -> std::io::Result<()> {
+        self.standings = Some(crate::standings::Worker::start(path)?);
+        Ok(())
+    }
+    pub(crate) fn board_read(&mut self, s: &Session, id: i64, m: &mut Map<String, Value>, now: f64) -> bool {
+        if self.me(s).is_none() || !self.players[&s.id].board_reads.take(1., now) {
+            return false;
+        }
+        let Some(q) = m
+            .remove("query")
+            .and_then(|q| serde_json::from_value::<mvs_protocol::standings::Query>(q).ok())
+            .filter(|q| q.valid())
+        else {
+            return false;
+        };
+        self.standings.as_ref().is_some_and(|w| w.read(s.clone(), id, q))
+    }
     fn request_of(&mut self, me: &str, r: &Map<String, Value>) -> Result<Value, &'static str> {
         let now = self.now;
         let lobby_named = |r: &Map<String, Value>| r.get("lobby").and_then(Value::as_str).map(str::to_string);
@@ -1745,6 +1786,7 @@ impl Core {
             match_to: IndexMap::new(),
             presence: None,
             presence_at: 0.0,
+            board_reads: TokenBucket::new(4., 10., now),
             whos: TokenBucket::per_minute(l.who_per_minute, now),
         }
     }
@@ -2114,6 +2156,12 @@ impl Core {
     /// at the next pump.
     pub fn pump(&mut self, now: f64) {
         self.now = now;
+        for _ in 0..8 {
+            let Some((seat, msg)) = self.standings.as_ref().and_then(|w| w.answer()) else { break };
+            if self.me(&seat).is_some() {
+                self.tell(&seat.id, &msg);
+            }
+        }
         let rids: Vec<String> = self.refereed.keys().cloned().collect();
         for rid in rids {
             self.run(&rid, None);
