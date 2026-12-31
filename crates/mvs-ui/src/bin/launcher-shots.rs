@@ -504,6 +504,18 @@ fn main() -> Result<(), String> {
             none,
         ),
         (
+            "home-update-failed",
+            |m| {
+                m.screen = Screen::Home;
+                m.home.state = HomeState::Update;
+                m.home.status = (Tone::Warn, w::is_out("0.1.1"), w::INSTALLS_SOON.into());
+                m.home.update_by_hand = true;
+                let why = "C:\\Games\\MVS Classic\\MVSC Launcher.exe: Access is denied. (os error 5)";
+                m.home.update_problem = Some(w::update_not_installed("0.1.1", why));
+            },
+            none,
+        ),
+        (
             "home-update-menu",
             |m| {
                 m.screen = Screen::Home;

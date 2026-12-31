@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use flate2::Crc;
 use flate2::write::DeflateEncoder;
-use mvs_app::update::{self, Place, UpdateError, UpdateEvent, Updater};
+use mvs_app::update::{self, Failed, Place, UpdateError, UpdateEvent, Updater};
 use mvs_release::Release;
 use sha2::{Digest, Sha256};
 
@@ -332,13 +332,28 @@ fn a_failed_copy_puts_the_old_release_back() {
     }
     // (a file of the release no one can read: its copy fails for good, after the two names before it were done)
     let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.join("zz.txt")).unwrap();
-    assert!(matches!(update::finish::finish(&dir, &place.app_dir, None), Err(UpdateError::Io(_))));
-    drop(held);
     let app = &place.app_dir;
+    let finish = |from: &Path| update::finish::finish_noted(from, app, None, "0.1.1");
+    let Err(UpdateError::Io(why)) = finish(&dir) else { panic!("the copy did not fail") };
+    drop(held);
     assert_eq!(std::fs::read(app.join("mvs.exe")).unwrap(), b"exe 0.1.0");
     assert_eq!(std::fs::read(app.join("LICENSE.txt")).unwrap(), b"licence 0.1.0");
     assert!(!app.join("zz.txt").exists());
     assert_eq!(std::fs::read(app.join("data/settings.json")).unwrap(), b"{\"keep\": true}");
+    // the old release's launcher reads why, also once the stage is cleared
+    let note = app.join("data/update-failed.txt");
+    std::fs::rename(place.stage(), root.join("cleared")).unwrap();
+    let u = Updater::new(None, Some(place.clone()));
+    assert_eq!(u.failed("0.1.0"), Some(Failed { version: "0.1.1".into(), why }));
+    assert!(note.is_file());
+    // the same version installed by hand: nothing to tell
+    assert_eq!(u.failed("0.1.1"), None);
+    assert!(!note.exists());
+    // an update that then works takes the reason away
+    std::fs::rename(root.join("cleared"), place.stage()).unwrap();
+    std::fs::write(&note, "0.1.1\nheld\n").unwrap();
+    finish(&dir).unwrap();
+    assert!(!note.exists());
     let _ = std::fs::remove_dir_all(&root);
 }
 

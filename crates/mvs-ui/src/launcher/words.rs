@@ -562,6 +562,12 @@ pub fn check_unfinished(why: &str) -> String {
 pub fn update_unfinished(why: &str) -> String {
     format!("The update did not finish: {why}")
 }
+pub fn update_not_installed(v: &str, why: &str) -> String {
+    format!(
+        "Could not install {v}. {why}\n\nDownload it, close the launcher and unzip it over your MVS Classic folder."
+    )
+}
+pub const GET_UPDATE_PAGE: &str = "Download update";
 pub const CLOSE: &str = "Close";
 
 // Patch notes (the port's own): Home's cards of the latest releases, and a release's notes in a window over Home.

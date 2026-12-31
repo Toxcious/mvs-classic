@@ -12,7 +12,7 @@ use mvs_release::{DATA_DIR, GAME_DIR, OLD_TOP_LEVEL, RELEASE_FILES};
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 
-use super::{RM_PAUSE, RM_TRIES, UpdateError, remove};
+use super::{Failed, RM_PAUSE, RM_TRIES, UpdateError, remove};
 
 /// How long the old exe is waited for, ms.
 const WAIT_MS: u32 = 60_000;
@@ -197,6 +197,23 @@ pub fn finish(from: &Path, target: &Path, pid: Option<u32>) -> Result<(), Update
         }
     }
     Ok(())
+}
+
+/// [`finish`] for release `version`, a failed copy's reason left in `target` for its launcher to show: this process
+/// has no window and no output. Nothing is written in a folder that is not this release's to update.
+pub fn finish_noted(from: &Path, target: &Path, pid: Option<u32>, version: &str) -> Result<(), UpdateError> {
+    let r = finish(from, target, pid);
+    match &r {
+        Ok(()) => Failed::clear(target),
+        Err(UpdateError::NotUnder { .. }) => {}
+        Err(e) => {
+            let failed = Failed { version: version.to_owned(), why: e.to_string() };
+            if let Err(e) = failed.write(target) {
+                println!("finish-update: the reason was not saved: {e}");
+            }
+        }
+    }
+    r
 }
 
 /// Runs `f` until it succeeds, `COPY_TRIES` times at most, a second apart.

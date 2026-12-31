@@ -537,11 +537,14 @@ fn issues(c: &mut Canvas, m: &Model, st: &mut PageState, x: f32, sy: f32, out: &
             out.push(Action::DismissUpdateProblem);
         }
     }
-    // When the main button offers an update, keep Play without updating beside its failure.
+    // When the main button offers an update, keep Play without updating beside its failure. An update to unzip by hand
+    // has its download there, in view however long the reason: the arrow's menu still plays without updating.
     let action = if repair {
         None
     } else if failed.is_some() {
         Some((w::PLAY_WITHOUT_MODS, Action::PlayWithoutMods, false))
+    } else if play.is_none() && update.is_some() && m.home.update_by_hand && !m.home.check_failed {
+        Some((w::GET_UPDATE_PAGE, Action::OpenUpdatePage, false))
     } else if m.home.state == HomeState::Update && (play.is_some() || (update.is_some() && !m.home.check_failed)) {
         Some((w::PLAY_NOW, Action::PlayNow, m.home.testing))
     } else if update.is_some() && m.home.check_failed && m.home.check_updates == Some(true) {

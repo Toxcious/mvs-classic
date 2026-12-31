@@ -387,6 +387,10 @@ impl Launcher {
             l.m.checking = true;
             l.update.check(mvs_version::VERSION);
         }
+        if let Some(f) = l.update.failed(mvs_version::VERSION) {
+            l.log(&w::update_unfinished(&f.why), Tone::Warn, "");
+        }
+        l.show_failed_update();
         l.m.notes = notes::model(&l.notes, mvs_version::VERSION);
         l.fetch_notes(host);
         // (join links open this launcher; a developer's or a test's run, `--store`, `--data` or the dev tree's
@@ -417,10 +421,36 @@ impl Launcher {
 
     /// The menu's update check said this: Home's detail line shows it, Home drawn again when it is up.
     fn note_update(&mut self, host: &mut Host, note: String) {
-        self.m.home.update_problem = None;
+        self.show_failed_update();
         self.update_note = note;
         if self.m.screen == Screen::Home {
             self.home(host);
+        }
+    }
+
+    /// Home's update problem: the last update's failed copy with its download page, until the player closes it or
+    /// updates again; else none.
+    fn show_failed_update(&mut self) {
+        let failed = if fort::enabled() { self.update.failed(mvs_version::VERSION) } else { None };
+        let h = &mut self.m.home;
+        h.check_failed = false;
+        h.update_by_hand = failed.is_some();
+        h.update_problem = failed.map(|f| w::update_not_installed(&f.version, &f.why));
+    }
+
+    /// The web page of the release offered, else (the feed not read yet, or offline) of the one that failed.
+    fn open_update_page(&mut self) {
+        let page = self.update.page().or_else(|| {
+            let failed = self.update.failed(mvs_version::VERSION)?;
+            mvs_release::release_page(mvs_release::FEED?, &failed.version)
+        });
+        let opened = page.ok_or_else(|| w::NO_PAGE.to_owned()).and_then(|p| setup_os::web_page(&p));
+        if let Err(e) = opened {
+            self.log(&w::page_unopened(&e), Tone::Warn, "");
+            if fort::enabled() {
+                self.m.home.check_failed = false;
+                self.m.home.update_problem = Some(w::page_unopened(&e));
+            }
         }
     }
 
@@ -1464,14 +1494,7 @@ impl Launcher {
         self.m.home.play_problem = None;
         self.m.build.diagnostics = false;
         if !update::INSTALLS {
-            let opened = self.update.page().ok_or_else(|| w::NO_PAGE.to_owned()).and_then(|p| setup_os::web_page(&p));
-            if let Err(e) = opened {
-                self.log(&w::page_unopened(&e), Tone::Warn, "");
-                if fort::enabled() {
-                    self.m.home.check_failed = false;
-                    self.m.home.update_problem = Some(w::page_unopened(&e));
-                }
-            }
+            self.open_update_page();
             return;
         }
         // Deviation: refused while the game runs (its exe cannot be copied over while it runs; in launcher.ts the game
@@ -1480,6 +1503,7 @@ impl Launcher {
             self.log(w::GAME_RUNNING, Tone::Warn, "");
             return;
         }
+        self.update.clear_failed();
         self.updating = true;
         self.m.home.percent = 0.0;
         self.log(&w::downloading(&v), Tone::Plain, w::EM_UPDATE);
@@ -1493,6 +1517,7 @@ impl Launcher {
         self.log(&w::update_unfinished(message), Tone::Warn, "");
         if fort::enabled() {
             self.m.home.check_failed = false;
+            self.m.home.update_by_hand = false;
             self.m.home.update_problem = Some(message.to_owned());
         }
         if self.m.screen == Screen::Home {
@@ -1613,7 +1638,14 @@ impl Launcher {
                 self.m.build.diagnostics = false;
                 self.home(host);
             }
-            Action::DismissUpdateProblem => self.m.home.update_problem = None,
+            Action::DismissUpdateProblem => {
+                // (a failed check closed: the failed copy it covered is told again)
+                if !self.m.home.check_failed {
+                    self.update.clear_failed();
+                }
+                self.show_failed_update();
+            }
+            Action::OpenUpdatePage => self.open_update_page(),
             Action::CheckUpdates => {
                 if !self.updating && !self.update_asked && !self.checking {
                     self.update_asked = true;

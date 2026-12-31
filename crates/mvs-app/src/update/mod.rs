@@ -5,7 +5,8 @@
 //! checked, unpacked there, and the unpacked copy started with `--finish-update <exe dir> --wait-pid <pid>` while
 //! this one quits: a running exe cannot overwrite its own files. That copy waits for this one to end, copies its
 //! files over the exe's folder (`data\`, the player's, never), starts the folder's exe and ends. The next start
-//! clears `data\update\`. `--update-now` checks, downloads and hands over with no window.
+//! clears `data\update\`. A copy that failed leaves its reason in `data\update-failed.txt` ([`Failed`]) for that
+//! start to show. `--update-now` checks, downloads and hands over with no window.
 //!
 //! On Linux the check is the same, but nothing is downloaded or installed ([`INSTALLS`]): the launcher opens the
 //! release's page, and the player unzips the new version over the folder.
@@ -95,6 +96,44 @@ impl Place {
     /// Where a release is downloaded and unpacked: under `data\`, which the copy over the folder leaves alone.
     pub fn stage(&self) -> PathBuf {
         self.app_dir.join(DATA_DIR).join(UPDATE_DIR)
+    }
+}
+
+/// Under `data\`, beside the stage and not in it: a launcher from before this file clears the stage.
+const FAILED_FILE: &str = "update-failed.txt";
+
+/// An update whose copy over the release folder failed: the version on the file's first line, why on the rest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failed {
+    pub version: String,
+    pub why: String,
+}
+
+impl Failed {
+    fn file(app_dir: &Path) -> PathBuf {
+        app_dir.join(DATA_DIR).join(FAILED_FILE)
+    }
+
+    /// The failure left in the release folder `app_dir`, while its version is newer than `version`; one the player
+    /// has since installed by hand is removed.
+    pub fn read(app_dir: &Path, version: &str) -> Option<Failed> {
+        let text = std::fs::read_to_string(Self::file(app_dir)).ok()?;
+        let (v, why) = text.split_once('\n')?;
+        let (v, why) = (v.trim(), why.trim());
+        if !newer(v, version) {
+            Self::clear(app_dir);
+            return None;
+        }
+        Some(Failed { version: v.to_owned(), why: why.to_owned() })
+    }
+
+    #[cfg(windows)]
+    fn write(&self, app_dir: &Path) -> std::io::Result<()> {
+        std::fs::write(Self::file(app_dir), format!("{}\n{}\n", self.version, self.why))
+    }
+
+    pub fn clear(app_dir: &Path) {
+        let _ = std::fs::remove_file(Self::file(app_dir));
     }
 }
 
@@ -324,6 +363,18 @@ impl Updater {
         mvs_release::release_page(self.feed.as_deref()?, self.available()?)
     }
 
+    /// The last update's failed copy, newer than `version`.
+    pub fn failed(&self, version: &str) -> Option<Failed> {
+        Failed::read(&self.place.as_ref()?.app_dir, version)
+    }
+
+    /// The failed copy is not told again.
+    pub fn clear_failed(&self) {
+        if let Some(p) = &self.place {
+            Failed::clear(&p.app_dir);
+        }
+    }
+
     /// A download or its hand-over goes on.
     pub fn busy(&self) -> bool {
         self.busy
@@ -471,7 +522,7 @@ pub fn finish_update_main(target: &Path, pid: Option<u32>) -> u8 {
             return 1;
         }
     };
-    let code = match finish::finish(&place.app_dir, target, pid) {
+    let code = match finish::finish_noted(&place.app_dir, target, pid, mvs_version::VERSION) {
         Ok(()) => {
             say(&format!("copied into {}", target.display()));
             0

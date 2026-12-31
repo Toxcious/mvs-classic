@@ -216,6 +216,8 @@ pub struct HomeView {
     pub problem: String,
     pub play_problem: Option<PlayProblem>,
     pub update_problem: Option<String>,
+    /// (the port's own) The update problem is one the player gets past by unzipping the release: its page offered.
+    pub update_by_hand: bool,
     /// Release offered by the feed, independent of the cached patch notes.
     pub offered_version: Option<String>,
     pub checking_update: bool,
@@ -517,6 +519,8 @@ pub enum Action {
     CheckUpdates,
     DismissPlayProblem,
     DismissUpdateProblem,
+    /// (the port's own) The update problem's Download update: the release's web page.
+    OpenUpdatePage,
     /// (the port's own) The crash notice's close.
     DismissCrash,
     /// (the port's own) The crash notice's Open folder and the settings' Open crash reports: the reports' folder.
@@ -1200,6 +1204,16 @@ mod navigation_tests {
         m.home.play_problem = None;
         assert_eq!(click(&m, 90., 460.), [super::Action::CheckUpdates]);
         assert_eq!(click(&m, 350., 239.), [super::Action::DismissUpdateProblem]);
+
+        // a failed copy: its download in reach however long the reason, also before the feed offers the release
+        m.home.check_failed = false;
+        m.home.update_by_hand = true;
+        m.home.update_problem = Some(super::words::update_not_installed("0.1.1", &"long/".repeat(200)));
+        for state in [HomeState::Update, HomeState::Ready] {
+            m.home.state = state;
+            assert_eq!(click(&m, 90., 460.), [super::Action::OpenUpdatePage]);
+            assert_eq!(click(&m, 350., 239.), [super::Action::DismissUpdateProblem]);
+        }
     }
 
     #[test]
